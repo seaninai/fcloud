@@ -28,11 +28,11 @@ data:
   SANDBOX_IMAGE_PULL_TIMEOUT_MS: "900000"
   # 拉镜像期间往任务进度发一条提示的间隔（issue #66）
   SANDBOX_PULL_NOTICE_EVERY_MS: "30000"
-  # issue #109：与沙箱配额对齐 —— sandbox-quota 是 limits.cpu 1500m / 1536Mi，
-  # build 沙箱 500m/512Mi → 同时最多 3 个。这个值必须 ≤ 沙箱上限；改它时一起看
+  # issue #109：与沙箱配额对齐 —— sandbox-quota 是 pods 6 / limits.cpu 3000m / 3072Mi，
+  # build 沙箱 500m/512Mi → 同时最多 6 个。这个值必须 ≤ 沙箱上限；改它时一起看
   # k8s/01-sandbox-quota.yaml。（office 1Gi / render 1.5Gi 占得更多，混合时容量更紧，
   # 多领的任务会原地等容量、不丢位置，但会白占着消息、拉长排队感知时间。）
-  WORKER_PREFETCH: "3"
+  WORKER_PREFETCH: "6"
   # 容量不足时的退避与上限（issue #109，不写则用 worker 默认值）：
   #   WORKER_CAPACITY_RETRY_BASE_MS=5000 / WORKER_CAPACITY_RETRY_MAX_MS=30000
   #   WORKER_CAPACITY_MAX_WAIT_MS=1800000（30 分钟，超过才放回 retry 队列）
