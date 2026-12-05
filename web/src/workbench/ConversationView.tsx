@@ -1,0 +1,451 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
+import type { Message, ProgressEvent, Task, TaskType } from '@fcloud/shared';
+import { ArrowDown, Menu, PanelRight } from 'lucide-react';
+import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
+import type { TemplateKind } from './templates.js';
+import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
+import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
+
+type Submission = Awaited<ReturnType<typeof api.submitMessage>>;
+
+interface ConversationProps {
+  id: string;
+  title: string;
+  onMenu: () => void;
+  previewOpen: boolean;
+  setPreviewOpen: (open: boolean) => void;
+  onActive: (id: string, active: boolean) => void;
+  load: (id: string, signal: AbortSignal) => Promise<ConversationDetail>;
+  submit: (id: string, text: string, taskType?: TaskType) => Promise<Submission>;
+  /** 取走新建会话时第一条消息产生的对话回合（#43），没有则 undefined。 */
+  claimTurn?: (id: string) => ChatTurnRef | undefined;
+  /** issue #82：从「已用记忆」小标里删掉一条记忆（reject 由 MemorySources 显示提示）。 */
+  onDeleteMemory?: (id: number) => Promise<void>;
+  onUnauthorized: () => void;
+}
+
+interface TaskProgressProps {
+  id: string;
+  status: Task['status'];
+  force: boolean;
+  onEvent: (event: ProgressEvent) => void;
+  onConnection: (id: string, state: ProgressConnection) => void;
+  onSettled: (task?: Task) => void;
+  onUnauthorized: () => void;
+}
+
+function TaskProgress({ id, status, force, onEvent, onConnection, onSettled, onUnauthorized }: TaskProgressProps): null {
+  // 另一个任务的刷新可能先把状态更新成终态，而这条流还没回放完最后几个事件。
+  // force：用户展开已结束任务的过程时，订阅一次以回放 Redis 里的进度日志。
+  const [subscribe] = useState(() => force || !isTerminal(status));
+  useEffect(() => subscribe ? subscribeToProgress(id, {
+    event: onEvent,
+    connection: (state) => onConnection(id, state),
+    settled: onSettled,
+    unauthorized: onUnauthorized,
+  }) : undefined, [id, onEvent, onConnection, onSettled, onUnauthorized, subscribe]);
+  return null;
+}
+
+function mergeDetail(current: ConversationDetail | null, incoming: ConversationDetail): ConversationDetail {
+  if (!current) return incoming;
+  const messages = new Map(current.messages.map((message) => [message.id, message]));
+  const tasks = new Map(current.tasks.map((task) => [task.id, task]));
+  for (const message of incoming.messages) messages.set(message.id, message);
+  for (const task of incoming.tasks) {
+    const previous = tasks.get(task.id);
+    if (!previous || !isTerminal(previous.status) || isTerminal(task.status)) tasks.set(task.id, task);
+  }
+  return {
+    conversation: incoming.conversation,
+    messages: [...messages.values()].sort((left, right) => left.id - right.id),
+    tasks: [...tasks.values()].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)),
+    fetchedAt: current.fetchedAt ?? incoming.fetchedAt,
+  };
+}
+
+const textOf = (message: Message): string => message.content.type === 'text' ? message.content.text
+  : message.content.type === 'task_result' ? message.content.summary : `附件 · ${message.content.uploadIds.length} 个文件`;
+
+const EMPTY: ProgressEvent[] = [];
+
+export function ConversationView(props: ConversationProps): React.JSX.Element {
+  const { id, title, onMenu, previewOpen, setPreviewOpen, onActive, load, submit, claimTurn, onDeleteMemory, onUnauthorized } = props;
+  const [detail, setDetail] = useState<ConversationDetail | null>(null);
+  const [loadError, setLoadError] = useState<string>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [events, setEvents] = useState<Record<string, ProgressEvent[]>>({});
+  const [connections, setConnections] = useState<Record<string, ProgressConnection>>({});
+  const [cancelErrors, setCancelErrors] = useState<Record<string, string>>({});
+  const [stopping, setStopping] = useState<string[]>([]);
+  const [canceledLocally, setCanceledLocally] = useState<string[]>([]);
+  const [replay, setReplay] = useState<string[]>([]);
+  const [pending, setPending] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string>();
+  const [previewId, setPreviewId] = useState<string>();
+  const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
+  const [showJump, setShowJump] = useState(false);
+  // 正在流式回复的对话回合（#43）：text 是已收到的增量拼接
+  const [turn, setTurn] = useState<{ id: string; text: string; thought?: ChatThought } | null>(null);
+  const lifetime = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
+  const stoppingRef = useRef(new Set<string>());
+  const viewport = useRef<HTMLDivElement>(null);
+  const pinnedToBottom = useRef(true);
+
+  const handleError = useCallback((error: unknown, fallback: string): string => {
+    if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+    return error instanceof ApiRequestError ? error.message : fallback;
+  }, [onUnauthorized]);
+
+  const refresh = useCallback(async (signal: AbortSignal) => {
+    const next = await load(id, signal);
+    if (!signal.aborted) setDetail((current) => mergeDetail(current, next));
+  }, [id, load]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    setLoadError(undefined);
+    void refresh(controller.signal).then(() => {
+      // 新建会话的第一条消息若走了对话回合，载入后接着订阅它的流式回复
+      const first = controller.signal.aborted ? undefined : claimTurn?.(id);
+      if (first) setTurn({ id: first.id, text: '' });
+    }, (error: unknown) => {
+      if (!controller.signal.aborted) setLoadError(handleError(error, '无法加载会话，请重试。'));
+    });
+    return () => controller.abort();
+  }, [claimTurn, handleError, id, loadAttempt, refresh]);
+
+  // 只有用户本来就在底部附近，新内容才把视图带到底；往上翻历史时显示「↓」按钮。
+  useEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    if (pinnedToBottom.current) node.scrollTop = node.scrollHeight;
+    else setShowJump(true);
+  }, [detail, events, pending, turn]);
+
+  const onEvent = useCallback((event: ProgressEvent) => {
+    setEvents((current) => {
+      const list = current[event.taskId] ?? [];
+      if (list.some((item) => item.seq === event.seq)) return current;
+      return { ...current, [event.taskId]: [...list, event] };
+    });
+  }, []);
+
+  const onConnection = useCallback((taskId: string, next: ProgressConnection) => {
+    setConnections((current) => current[taskId] === next ? current : { ...current, [taskId]: next });
+  }, []);
+
+  const updateTask = useCallback((task: Task) => {
+    setDetail((current) => current && mergeDetail(current, { conversation: current.conversation, messages: [], tasks: [task] }));
+  }, []);
+
+  const onSettled = useCallback((task?: Task) => {
+    if (task) updateTask(task);
+    const signal = lifetime.current?.signal;
+    if (signal && !signal.aborted) void refresh(signal).catch((error: unknown) => {
+      if (!signal.aborted) handleError(error, '无法同步任务结果。');
+    });
+  }, [handleError, refresh, updateTask]);
+
+  const send = useCallback(async (text: string, taskType?: TaskType): Promise<boolean> => {
+    const signal = lifetime.current?.signal;
+    if (!detail || sendingRef.current || !signal || signal.aborted) return false;
+    sendingRef.current = true;
+    setSendError(undefined);
+    pinnedToBottom.current = true;
+    setPending(text); // 乐观更新：消息立刻出现
+    try {
+      const { message, task, turn: started } = await submit(id, text, taskType);
+      claimTurn?.(id); // 这条回合由这里直接接管，别让重新挂载时再订阅一次
+      if (signal.aborted) return true;
+      setDetail((current) => current &&
+        mergeDetail(current, { conversation: current.conversation, messages: [message], tasks: task ? [task] : [] }));
+      if (started) setTurn({ id: started.id, text: '' });
+      return true;
+    } catch (error) {
+      if (!signal.aborted) {
+        handleError(error, '无法发送消息，请重试。');
+        setSendError(submissionError(error));
+        if (error instanceof ApiRequestError && error.code === 'TASK_ENQUEUE_FAILED') {
+          void refresh(signal).catch(() => undefined);
+        }
+      }
+      return false;
+    } finally {
+      sendingRef.current = false;
+      if (!signal.aborted) setPending(null);
+    }
+  }, [claimTurn, detail, handleError, id, refresh, submit]);
+
+  // 订阅对话回合的流式回复；结束后刷新会话（拿到落库的助手消息，以及模型建的任务）
+  const turnId = turn?.id;
+  useEffect(() => {
+    if (!turnId) return;
+    return subscribeToTurn(turnId, id, {
+      delta: (text) => setTurn((current) => current?.id === turnId ? { ...current, text: current.text + text } : current),
+      thought: ({ ms, text, live, ts }) => setTurn((current) => {
+        if (current?.id !== turnId) return current;
+        // 结束快照之后再来的 live（乱序重放）忽略
+        if (live && current.thought && !current.thought.live) return current;
+        return { ...current, thought: { ms, text, live, since: current.thought?.since ?? Date.parse(ts) - ms } };
+      }),
+      done: (result) => {
+        if (result.status === 'failed') setSendError(result.error ?? '回复失败，请重试。');
+        const signal = lifetime.current?.signal;
+        const clear = (): void => setTurn((current) => current?.id === turnId ? null : current);
+        if (!signal || signal.aborted) return clear();
+        void refresh(signal).catch((error: unknown) => {
+          if (!signal.aborted) handleError(error, '无法同步回复。');
+        }).finally(clear);
+      },
+    });
+  }, [handleError, id, refresh, turnId]);
+
+  async function cancel(taskId: string): Promise<void> {
+    const signal = lifetime.current?.signal;
+    if (stoppingRef.current.has(taskId) || !signal || signal.aborted) return;
+    stoppingRef.current.add(taskId);
+    setStopping((current) => [...current, taskId]);
+    setCancelErrors((current) => ({ ...current, [taskId]: '' }));
+    try {
+      let task: Task;
+      try {
+        ({ task } = await api.cancelTask(taskId));
+        if (isTerminal(task.status) && !signal.aborted) setCanceledLocally((current) => [...current, taskId]);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof ApiRequestError) || error.code !== 'TASK_ALREADY_TERMINAL') throw error;
+        ({ task } = await api.task(taskId, signal));
+      }
+      if (signal.aborted) return;
+      if (isTerminal(task.status)) onSettled(task);
+      else updateTask(task);
+    } catch (error) {
+      if (!signal.aborted) {
+        const message = handleError(error, '无法停止任务，请重试。');
+        setCancelErrors((current) => ({ ...current, [taskId]: message }));
+        setStopping((current) => current.filter((value) => value !== taskId));
+      }
+      stoppingRef.current.delete(taskId);
+    }
+  }
+
+  const views = useMemo(() => (detail?.tasks ?? []).map((task) => ({
+    task, ...taskView(task, events[task.id] ?? EMPTY, detail?.fetchedAt),
+  })), [detail, events]);
+  const viewMap = new Map(views.map((view) => [view.task.id, view]));
+  const summaries = new Map<string, string>();
+  const verifications = new Map<string, Verification>();
+  const doneResultIds = new Set<string>();
+  for (const message of detail?.messages ?? []) {
+    if (message.content.type !== 'task_result') continue;
+    if (message.content.summary) summaries.set(message.content.taskId, message.content.summary);
+    // checks / screenshots 由 worker #40 写入；老任务没有，字段按可选读
+    const extra = message.content as { checks?: unknown; screenshots?: unknown };
+    const checks = Array.isArray(extra.checks) ? extra.checks.filter((c): c is Verification['checks'][number] =>
+      Boolean(c) && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { ok?: unknown }).ok === 'boolean') : [];
+    const screenshots = Array.isArray(extra.screenshots)
+      ? extra.screenshots.map((u) => typeof u === 'string' ? artifactUrl(u) : null).filter((u): u is string => Boolean(u)) : [];
+    if (checks.length || screenshots.length) verifications.set(message.content.taskId, { checks, screenshots });
+    const view = viewMap.get(message.content.taskId);
+    if (message.content.status === 'done') doneResultIds.add(message.content.taskId);
+    const url = message.content.status === 'done' ? artifactUrl(message.content.url) : null;
+    if (view && url && !view.url) view.url = url;
+  }
+  const previewItems = views.flatMap<PreviewItem>(({ task, url }) => {
+    if (!url) return [];
+    const verification = verifications.get(task.id);
+    const imageUrl = officePreviewUrl(task.type, verification);
+    if (isOfficeTaskType(task.type) && !imageUrl) return [];
+    let posterUrl: string | undefined;
+    if (task.type === 'video' && ['verify.video.blank', 'verify.video.static'].every((name) =>
+      verification?.checks.some((check) => check.name === name && check.ok))) {
+      const poster = new URL(url);
+      const parts = poster.pathname.split('/');
+      const taskStart = parts.indexOf(task.id);
+      if (taskStart !== -1) {
+        poster.pathname = [...parts.slice(0, taskStart + 1), 'poster.jpg'].join('/');
+        poster.search = '';
+        poster.hash = '';
+        posterUrl = poster.href;
+      }
+    }
+    return [{ id: task.id, type: task.type, url, title: task.prompt.slice(0, 40), imageUrl, posterUrl }];
+  });
+  const selectedPreview = previewItems.find((item) => item.id === previewId) ?? previewItems.at(-1);
+  const activeView = [...views].reverse().find((view) => !isTerminal(view.status) && !canceledLocally.includes(view.task.id));
+
+  useEffect(() => { onActive(id, Boolean(activeView)); }, [activeView, id, onActive]);
+
+  // 和桌面端一样：本次打开期间跑完的任务，产物出来时自动在右侧预览（手机上不自动弹底部面板）
+  const watching = useRef(new Set<string>());
+  useEffect(() => {
+    for (const view of views) {
+      if (!isTerminal(view.status)) { watching.current.add(view.task.id); continue; }
+      // done 事件可能比 task_result 消息先到，Office 等到验收截图元数据同步后再判断。
+      if (view.status === 'done' && isOfficeTaskType(view.task.type) && !doneResultIds.has(view.task.id)) continue;
+      if (!watching.current.delete(view.task.id) || view.status !== 'done' || !previewItems.some((item) => item.id === view.task.id)) continue;
+      if (window.matchMedia?.('(min-width: 821px)').matches) {
+        setPreviewId(view.task.id);
+        setPreviewOpen(true);
+      }
+    }
+  });
+
+  const onPreview = useCallback((taskId: string) => {
+    setPreviewId(taskId);
+    setPreviewOpen(true);
+  }, [setPreviewOpen]);
+  const onReplay = useCallback((taskId: string) => {
+    setReplay((current) => current.includes(taskId) ? current : [...current, taskId]);
+  }, []);
+
+  // 每个任务挂在它的第一条用户消息后面
+  const taskOfMessage = new Map<number, string>();
+  const seenTasks = new Set<string>();
+  for (const message of detail?.messages ?? []) {
+    if (message.taskId && message.role === 'user' && !seenTasks.has(message.taskId)) {
+      taskOfMessage.set(message.id, message.taskId);
+      seenTasks.add(message.taskId);
+    }
+  }
+
+  function renderTurn(taskId: string): React.JSX.Element | null {
+    const view = viewMap.get(taskId);
+    if (!view) return null;
+    return (
+      <AssistantTurn
+        key={`t-${taskId}`} task={view.task} status={view.status} url={view.url} events={events[taskId] ?? EMPTY}
+        summary={summaries.get(taskId)} verification={verifications.get(taskId)} title={view.task.prompt.slice(0, 40) || title} connection={connections[taskId]}
+        stopping={stopping.includes(taskId)} cancelError={cancelErrors[taskId]} onPreview={onPreview} onReplay={onReplay}
+      />
+    );
+  }
+
+  const empty = detail && detail.messages.length === 0 && views.length === 0 && !pending && !turn;
+
+  return (
+    <>
+      {views.filter(({ task }) => !canceledLocally.includes(task.id) || replay.includes(task.id)).map(({ task }) => (
+        <TaskProgress
+          key={`${task.id}-${replay.includes(task.id) ? 'r' : 'l'}`} id={task.id} status={task.status} force={replay.includes(task.id)}
+          onEvent={onEvent} onConnection={onConnection} onSettled={onSettled} onUnauthorized={onUnauthorized}
+        />
+      ))}
+      <main className="wb-main">
+        <header className="wb-hdr">
+          <button type="button" className="icon-btn only-m" aria-label="打开会话列表" onClick={onMenu}><Menu size={18} aria-hidden /></button>
+          <h1>{title}</h1>
+          {/* 预审第 4 条 (a)：无痕会话在标题栏标出来（会话数据里的 incognito） */}
+          {detail?.conversation.incognito && <span className="wb-incog">无痕</span>}
+          {activeView && <span className="busy">{activeView.status === 'verifying' ? 'FinalCheck 验收中…' : '运行中…'}</span>}
+          <span className="sp" />
+          <button
+            type="button" className="icon-btn" aria-label={previewOpen ? '收起产物预览' : '展开产物预览'}
+            aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}
+          >
+            <PanelRight size={16} aria-hidden />
+          </button>
+        </header>
+        <div
+          ref={viewport} className="wb-scroll"
+          onScroll={(event) => {
+            const node = event.currentTarget;
+            const near = node.scrollHeight - node.clientHeight - node.scrollTop < 120;
+            pinnedToBottom.current = near;
+            if (near && showJump) setShowJump(false);
+          }}
+        >
+          <div className="wb-thread">
+            {!detail ? (
+              loadError ? (
+                <div className="wb-center">
+                  <p className="wb-alert">{loadError}</p>
+                  <button type="button" className="btn-ghost" style={{ height: 30, padding: '0 12px', marginTop: 12 }} onClick={() => setLoadAttempt((v) => v + 1)}>重新加载</button>
+                </div>
+              ) : (
+                <div role="status" aria-label="正在加载会话" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="wb-sk" style={{ width: '42%', alignSelf: 'flex-end', height: 34, borderRadius: 14 }} />
+                  <div className="wb-sk" style={{ width: '28%' }} />
+                  <div className="wb-sk" style={{ width: '86%' }} />
+                  <div className="wb-sk" style={{ width: '64%' }} />
+                </div>
+              )
+            ) : empty ? (
+              <EmptyState onPick={(kind) => setPickerRequest({ kind, n: Date.now() })} />
+            ) : (
+              <>
+                {(() => {
+                  // 和桌面端一样「先说话、再干活」：模型宣布要动手的那句话（紧跟在用户消息后的普通回复）
+                  // 排在任务时间线前面，所以用户消息挂的任务先压住，遇到下一条用户消息或该任务的结果再放出来。
+                  const nodes: React.ReactNode[] = [];
+                  let deferred: string | undefined;
+                  const flush = (): void => {
+                    if (deferred) nodes.push(<div key={`turn-${deferred}`} style={{ display: 'contents' }}>{renderTurn(deferred)}</div>);
+                    deferred = undefined;
+                  };
+                  for (const message of detail.messages) {
+                    if (message.role === 'user') {
+                      flush();
+                      nodes.push(<UserBubble key={message.id} text={textOf(message)} />);
+                      deferred = taskOfMessage.get(message.id);
+                      continue;
+                    }
+                    if (message.content.type === 'task_result') {
+                      // task_result 的摘要并进对应的助手回合
+                      if (message.content.taskId === deferred) { flush(); continue; }
+                      if (seenTasks.has(message.content.taskId)) continue;
+                      if (viewMap.has(message.content.taskId)) {
+                        seenTasks.add(message.content.taskId);
+                        nodes.push(<div key={`turn-${message.content.taskId}`} style={{ display: 'contents' }}>{renderTurn(message.content.taskId)}</div>);
+                      }
+                      continue;
+                    }
+                    const text = textOf(message);
+                    // 对话回合存下的思考快照：刷新后照样显示 Thought 行（和桌面端一样）
+                    const saved = message.content.type === 'text' ? message.content.thought : undefined;
+                    if (text && saved && saved.text.trim()) {
+                      nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);
+                    }
+                    if (text) nodes.push(<AssistantText key={message.id} text={text} />);
+                    // issue #82：这条回复用到了哪些记忆 / 过去的对话（ChatGPT Sources 的做法）
+                    const used = message.content.type === 'text' ? message.content.sources : undefined;
+                    if (used && used.length > 0) {
+                      nodes.push(<MemorySources key={`src-${message.id}`} sources={used} onDelete={onDeleteMemory} />);
+                    }
+                  }
+                  flush();
+                  return nodes;
+                })()}
+                {views.filter(({ task }) => !seenTasks.has(task.id)).map(({ task }) => renderTurn(task.id))}
+                {pending && <UserBubble text={pending} pending />}
+                {turn?.thought && <TurnThought thought={turn.thought} />}
+                {turn && (turn.text !== '' || !turn.thought?.live) && <AssistantText text={turn.text} streaming />}
+              </>
+            )}
+          </div>
+        </div>
+        <div className="wb-dock">
+          <button
+            type="button" className={`wb-jump ${showJump ? 'show' : ''}`} aria-label="跳到最新" tabIndex={showJump ? 0 : -1}
+            onClick={() => { viewport.current?.scrollTo({ top: viewport.current.scrollHeight, behavior: 'smooth' }); setShowJump(false); }}
+          >
+            <ArrowDown size={14} aria-hidden />
+          </button>
+          {sendError && <p className="wb-alert wb-send-err" role="alert">{sendError}</p>}
+          <Composer
+            disabled={!detail || Boolean(turn)} running={Boolean(activeView)} stopping={activeView ? stopping.includes(activeView.task.id) : false}
+            onSend={(text) => send(text)} onStop={() => activeView && void cancel(activeView.task.id)} pickerRequest={pickerRequest}
+          />
+        </div>
+      </main>
+      <aside className="wb-preview" aria-label="产物预览" aria-hidden={!previewOpen}>
+        {previewOpen && (
+          <PreviewPanel items={previewItems} selected={selectedPreview} onSelect={setPreviewId} onClose={() => setPreviewOpen(false)} />
+        )}
+      </aside>
+    </>
+  );
+}

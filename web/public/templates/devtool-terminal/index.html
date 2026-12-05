@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d14">
+  <meta name="description" content="栈流开发者 CLI 概念演示。从本地数据库生成可审查、可回滚的预览数据。">
+  <title>栈流 · 数据库同步 CLI</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./main.js" defer></script>
+</head>
+<body>
+  <header id="top" class="site-header">
+    <div class="shell header-layout">
+      <a class="brand" href="#top" aria-label="栈流首页">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="6"/><path d="m8 10 5 6-5 6m8 0h8"/></svg>
+        <span>栈流</span>
+      </a>
+      <nav aria-label="主导航"><a href="#features">能力</a><a href="#comparison">对比</a><a href="#changelog">更新日志</a></nav>
+      <button class="header-doc" type="button" data-resource="docs">文档 <span aria-hidden="true">↗</span></button>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="shell hero-grid">
+        <div class="hero-copy">
+          <a class="release-link" href="#changelog"><span>v1.4.0</span> 预览差异已上线 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M9 4l4 4-4 4"/></svg></a>
+          <h1 id="hero-title">一条命令，<br><em>同步数据库。</em></h1>
+          <p>从本地 PostgreSQL 到云端预览环境。先看差异，再同步数据，每次操作都能追溯。</p>
+          <div class="install" role="group" aria-label="安装命令">
+            <code><span aria-hidden="true">$ </span>npm i -g @stackflow-demo/cli</code>
+            <button type="button" class="copy" data-copy aria-label="复制安装命令"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M5 13H4V4h9v1"/></svg><span>复制</span></button>
+          </div>
+          <p class="copy-status" role="status">虚构工具 · 安装命令仅供演示</p>
+        </div>
+
+        <div class="terminal" role="region" aria-label="数据库同步终端演示">
+          <div class="terminal-title">
+            <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>inventory — bash</span>
+            <button type="button" id="replay" class="replay" aria-label="重播终端演示" title="重播终端演示"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 7.2a6 6 0 1 1-.2 5M4 3.8v4.6h4.6"/></svg></button>
+          </div>
+          <div class="terminal-body">
+            <div class="term-context"><span>~/inventory</span><span>git:(main)</span></div>
+            <div class="term-command"><span class="term-dollar" aria-hidden="true">$</span> <span id="typed-command">stackflow push --env preview</span><span class="cursor" aria-hidden="true"></span></div>
+            <div class="term-divider" aria-hidden="true"></div>
+            <ol class="term-output" id="term-output">
+              <li><span class="ok" aria-hidden="true">✓</span><span>已连接 PostgreSQL <small>inventory</small></span></li>
+              <li><span class="ok" aria-hidden="true">✓</span><span>已生成差异 <small>3 张表 · 1,284 行</small></span></li>
+              <li><span class="term-dollar" aria-hidden="true">→</span><span>传输数据到 <small>preview</small></span></li>
+              <li class="progress-row"><div class="progress-track" aria-hidden="true"><span id="progress-fill"></span></div><span id="progress-value">100%</span></li>
+              <li class="term-success"><span class="ok" aria-hidden="true">✓</span><span>同步完成 <small>用时 1.8 s</small></span></li>
+            </ol>
+          </div>
+          <div class="terminal-footer"><span><i></i> 模拟会话</span><span>PostgreSQL <span class="terminal-slash">/</span> preview</span></div>
+        </div>
+      </div>
+      <div class="shell platform-line">
+        <span>兼容环境</span><span>PostgreSQL</span><span>桌面终端</span><span>服务端终端</span><span>本地子系统</span>
+      </div>
+    </section>
+
+    <section class="shell section" id="features" aria-labelledby="features-title">
+      <div class="section-head"><h2 id="features-title">从预览到回滚</h2><p>用同一个 CLI 检查变动、发布数据、恢复上一次快照。</p></div>
+      <div class="feature-grid">
+        <article class="feature">
+          <h3>先预览差异</h3>
+          <p>查看将要更新的表和行数，检查目标环境再执行。</p>
+          <div class="code-block" aria-label="预览差异示例">
+            <div class="code-head"><span>终端</span><span>01 — diff</span></div>
+            <ol><li><code><b>stackflow</b> diff</code></li><li><code>&nbsp; <em>--env</em> <mark>preview</mark></code></li><li><code><small># +32 行，更新 5 行</small></code></li></ol>
+          </div>
+        </article>
+        <article class="feature">
+          <h3>声明环境配置</h3>
+          <p>把需要同步的表写进项目配置，让整个团队复用。</p>
+          <div class="code-block" aria-label="配置同步表示例">
+            <div class="code-head"><span>stackflow.yml</span><span>02 — config</span></div>
+            <ol><li><code><b>target:</b> <mark>preview</mark></code></li><li><code><b>tables:</b> [<mark>catalog</mark>]</code></li><li><code><b>snapshot:</b> <em>true</em></code></li></ol>
+          </div>
+        </article>
+        <article class="feature">
+          <h3>恢复指定快照</h3>
+          <p>每次同步前保留快照，随时按版本恢复目标环境。</p>
+          <div class="code-block" aria-label="还原快照示例">
+            <div class="code-head"><span>终端</span><span>03 — restore</span></div>
+            <ol><li><code><b>stackflow</b> restore</code></li><li><code>&nbsp; <em>--snapshot</em> <mark>v038</mark></code></li><li><code><small># 已恢复预览环境</small></code></li></ol>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="compare-section" id="comparison" aria-labelledby="comparison-title">
+      <div class="shell section compare-grid">
+        <div class="section-head">
+          <h2 id="comparison-title">少跑几步</h2>
+          <p id="compare-note">同一次预览数据库同步的模拟数据，基线为手动导出、上传与导入。</p>
+        </div>
+        <table class="comparison-table" aria-describedby="compare-note">
+          <thead><tr><th scope="col">项目</th><th scope="col">栈流</th><th scope="col">手动流程</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">同步耗时</th><td><code>1.8 s</code></td><td><code>≈ 8 min</code></td></tr>
+            <tr><th scope="row">配置量</th><td><code>1</code> 个文件</td><td><code>4</code> 项设置</td></tr>
+            <tr><th scope="row">差异预览</th><td><span class="ok" aria-hidden="true">✓</span> 内置</td><td><span class="bad" aria-hidden="true">✗</span> 手动</td></tr>
+            <tr><th scope="row">快照恢复</th><td><span class="ok" aria-hidden="true">✓</span> 内置</td><td><span class="bad" aria-hidden="true">✗</span> 手动</td></tr>
+            <tr><th scope="row">价格</th><td><code>¥0</code> 本地版</td><td><code>¥0</code> 自行操作</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="shell section logs" id="changelog" aria-labelledby="changelog-title">
+      <div class="section-head"><h2 id="changelog-title">更新日志</h2><p>查阅版本改动和对应的迁移说明。</p></div>
+      <article class="log-entry">
+        <div><h3>v1.4.0</h3><time datetime="2026-11-18">2026-11-18</time></div>
+        <ul><li><span class="tag new">新增</span> 同步前可逐表查看新增、更新和删除的行数。</li><li><span class="tag fixed">修复</span> 网络短暂中断后，终端能正确显示重试进度。</li></ul>
+      </article>
+      <article class="log-entry">
+        <div><h3>v1.3.0</h3><time datetime="2026-10-28">2026-10-28</time></div>
+        <ul><li><span class="tag new">新增</span> 恢复快照前支持预览受影响的表。</li><li><span class="tag breaking">破坏性变更</span> <span>将 <code>--target</code> 改为 <code>--env</code>。</span></li></ul>
+      </article>
+    </section>
+
+    <section class="bottom-install">
+      <div class="shell bottom-inner">
+        <div><h2>安装命令</h2><p class="copy-status" role="status">虚构工具 · 安装命令仅供演示</p></div>
+        <div class="install" role="group" aria-label="安装命令">
+          <code><span aria-hidden="true">$ </span>npm i -g @stackflow-demo/cli</code>
+          <button type="button" class="copy" data-copy aria-label="复制安装命令"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M5 13H4V4h9v1"/></svg><span>复制</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell site-footer">
+    <div class="footer-copy"><a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="6"/><path d="m8 10 5 6-5 6m8 0h8"/></svg><span>栈流</span></a><span>数据库同步 CLI 概念演示</span></div>
+    <nav aria-label="资源"><button type="button" data-resource="source">代码仓库</button><button type="button" data-resource="docs">文档</button><button type="button" data-resource="community">社区</button></nav>
+  </footer>
+  <dialog id="resource-dialog" aria-labelledby="resource-title">
+    <div class="resource-heading"><h2 id="resource-title"></h2><form method="dialog"><button class="replay" aria-label="关闭" autofocus><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></form></div>
+    <p id="resource-description"></p>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,300 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# 同一分支的新推送会取消上一次运行，避免堆积。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 按改动范围决定跑哪些重 job（Actions 额度：e2e 一项占 53%）。
+  # - push 到 main：PR 阶段已经测过合并后的代码，只跑 check（镜像由 images.yml 构建）。
+  # - PR：只改文档 / *.md 时只跑 check；其余 job 按目录触发；改了 ci.yml 本身就全跑。
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.f.outputs.code }}
+      web: ${{ steps.f.outputs.web }}
+      sandbox: ${{ steps.f.outputs.sandbox }}
+      docker: ${{ steps.f.outputs.docker }}
+      k8s: ${{ steps.f.outputs.k8s }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            for k in code web sandbox docker k8s; do echo "$k=false" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE"...HEAD)
+          printf '%s\n' "$files"
+          has() { printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
+          all=$(has '^\.github/workflows/ci\.yml$')
+          pick() { [ "$all" = true ] && echo true || has "$1"; }
+          {
+            echo "code=$(pick '^(api|worker|web|packages|db|sandbox|scripts)/|^package(-lock)?\.json$|^tsconfig')"
+            echo "web=$(pick '^(web|packages/shared)/|^package(-lock)?\.json$|^tsconfig')"
+            echo "sandbox=$(pick '^sandbox/|^scripts/sandbox-image-check\.sh$')"
+            echo "docker=$(pick '^(api|worker)/Dockerfile$|^scripts/tini-stop-test\.sh$')"
+            echo "k8s=$(pick '^k8s/')"
+          } >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # 压测的 --as-user 靠 api 镜像里的 api/dist/stress-cli.js。tini job 只在 Dockerfile
+      # 变更时才跑，这里用一次真实 build 保证 tsup 的 entry 没漏（漏了 CLI 不会产出）。
+      - name: api 构建产物里有压测 CLI
+        run: |
+          npm run -w api build
+          test -f api/dist/stress-cli.js
+          # 无参数时 CLI 打印用法（exit 2 是预期的参数错误，不算失败）
+          cli_out=$(node api/dist/stress-cli.js 2>&1 || true)
+          printf '%s\n' "$cli_out"
+          printf '%s\n' "$cli_out" | grep -Fq 'stress-cli.js <submit|status|conversation>'
+      # 压测脚本的 --dry-run：只打印配置 / 任务计划，不碰集群、不提交。
+      # 两个 mode 都跑一遍，并确认没有创建报告目录（.stress）。
+      - name: stress dry-run（不碰集群 / 不提交）
+        run: |
+          set -euo pipefail
+          local_out=$(bash scripts/stress/heavy-token.sh --mode local --dry-run \
+            --cap 6 --concurrency 6 --tasks 10 --tokens-total 4 \
+            --mix "site=5,slides=2,docx=1,video=2" --kill-after 20)
+          printf '%s\n' "$local_out"
+          printf '%s\n' "$local_out" | grep -q '任务计划'
+          # --tokens-total 必须真的进到 dry-run 的计划里（曾经写死 3）
+          printf '%s\n' "$local_out" | grep -q 'HEAVY_TOKENS_TOTAL=4'
+          test ! -d .stress
+
+          existing_out=$(bash scripts/stress/heavy-token.sh --mode existing --dry-run \
+            --cap 10 --concurrency 10 --heavy on --tokens-total 6 --tasks 30 \
+            --mix "site=15,slides=6,docx=3,video=6" --apply-config --yes)
+          printf '%s\n' "$existing_out"
+          printf '%s\n' "$existing_out" | grep -q '线上计划'
+          # 带了 --apply-config 时必须逐项列出将要写入的配额值与 worker env，
+          # 不能只说「会改」——否则等于没有 dry-run。
+          printf '%s\n' "$existing_out" | grep -q 'ResourceQuota sandbox-quota'
+          printf '%s\n' "$existing_out" | grep -q 'pods            10'
+          printf '%s\n' "$existing_out" | grep -q 'limits.cpu      15000m'
+          printf '%s\n' "$existing_out" | grep -q 'limits.memory   15360Mi'
+          printf '%s\n' "$existing_out" | grep -q 'HEAVY_TOKENS_TOTAL=6'
+          printf '%s\n' "$existing_out" | grep -q 'WORKER_PREFETCH=10'
+          # 没加 --apply-config 时应明确说是只读跑
+          readonly_out=$(bash scripts/stress/heavy-token.sh --mode existing --dry-run \
+            --cap 6 --concurrency 6 --heavy on --tasks 10)
+          printf '%s\n' "$readonly_out" | grep -q '未加 --apply-config'
+
+          # --as-user：不登录、不需要账号池。dry-run 不能真的 kubectl exec ——
+          # 把 kubectl 指到不存在的命令，证明这条路径没有任何集群调用。
+          as_user_out=$(STRESS_KUBECTL=/nonexistent-kubectl bash scripts/stress/heavy-token.sh \
+            --mode existing --dry-run --as-user stress@example.test \
+            --cap 6 --concurrency 6 --heavy on --tasks 10 \
+            --mix "site=5,slides=2,docx=1,video=2" --apply-config --yes)
+          printf '%s\n' "$as_user_out"
+          printf '%s\n' "$as_user_out" | grep -q '提交方式：--as-user stress@example.test'
+          printf '%s\n' "$as_user_out" | grep -q '不登录、不建会话、不需要密码 / Cookie'
+          printf '%s\n' "$as_user_out" | grep -q '账号计划：1 个（--as-user'
+          printf '%s\n' "$as_user_out" | grep -q '提交方式=--as-user stress@example.test'
+          printf '%s\n' "$as_user_out" | grep -q 'max_running ≥ 10'
+          test ! -d .stress
+      - name: secret scan
+        run: |
+          if git grep -nIE '(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' -- . ':!*.md'; then
+            echo "::error::possible secret committed"; exit 1; fi
+
+  # 端到端（issue #41 A）：真 api + 真 worker + 真依赖服务，只有模型换成脚本化假模型。
+  # 单独 job：比单测慢（起 compose、拉 mysql/rabbitmq 镜像、跑 docker 沙箱容器），
+  # 但不注入任何真实 LLM 密钥——假模型只在 NODE_ENV=test 下可用（见 worker/src/llm/provider.ts）。
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: 安装 Chromium（无桌面环境，headless）
+        run: npx playwright install --with-deps chromium
+
+      # e2e 的沙箱容器要跑在 runner 的 docker 上；CI runner 自带 docker + compose v2。
+      - name: 预拉依赖服务与沙箱镜像
+        run: |
+          docker pull mysql:8.4 &
+          docker pull redis:7.4-alpine &
+          docker pull rabbitmq:4.1-alpine &
+          docker pull rustfs/rustfs:1.0.7 &
+          docker pull amazon/aws-cli:2.22.35 &
+          docker pull nginx:1.27-alpine &
+          docker pull node:22-bookworm-slim &
+          wait
+
+      # 栈的启动 / 就绪探测 / 清理全在 web/e2e/stack.ts（globalSetup / globalTeardown）。
+      - name: e2e（桌面 1440 + 手机 390）
+        run: npm run -w web e2e
+        env:
+          CI: 'true'
+
+      - name: Office 预览（真实 Docker 沙箱）
+        run: npm run -w worker test:int -- src/verify/document.int.test.ts
+        env:
+          SANDBOX_INT_TEST: '1'
+          SANDBOX_TEST_IMAGE: fcloud-sandbox-e2e:latest
+
+      - name: 视频抽帧验收（真实 Docker 沙箱）
+        run: npm run -w worker test:int -- src/verify/video.int.test.ts
+        env:
+          SANDBOX_INT_TEST: '1'
+          SANDBOX_TEST_IMAGE: fcloud-sandbox-e2e:latest
+
+      # 只在失败时留证：trace / 截图 / 录像，保留 7 天。
+      - name: 失败留证
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            web/test-results
+            web/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # 无论成败都把容器日志打出来，方便看 worker / api 为什么没起来。
+      - name: 输出 compose 日志（失败时）
+        if: failure()
+        run: |
+          docker compose -p fcloud-e2e --env-file web/e2e/.runtime/compose.env \
+            -f web/e2e/docker-compose.e2e.yml logs --tail 200 || true
+
+  # MySQL 备份 / 恢复（issue #105）：真 mysql:8.4 容器跑 dump、恢复到临时库逐表比对行数、
+  # 反向验证「数据对不上必须失败」、以及「只保留 7 份」。脚本见 k8s/scripts/backup-ci-test.sh。
+  backup:
+    needs: changes
+    if: needs.changes.outputs.k8s == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 备份 → 恢复演练（真 MySQL 容器）
+        run: bash k8s/scripts/backup-ci-test.sh
+      # 清单本身也要能过一遍客户端校验（服务器上 apply 前先在这里挡住拼错的字段）
+      - name: 校验 k8s 清单语法
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip3 install --quiet pyyaml
+          python3 - <<'PY'
+          import glob, yaml
+          for path in sorted(glob.glob('k8s/*.yaml')):
+              with open(path, encoding='utf-8') as f:
+                  docs = list(yaml.safe_load_all(f))
+              assert docs, path
+              print(f'{path}: {len(docs)} 个对象 OK')
+          PY
+
+  # web 镜像的真实构建（PR 上就拦住）。
+  #
+  # 背景：web/e2e/seed.ts 会 `import api/src/users.js`，而 web/Dockerfile 只 COPY web + shared。
+  # 曾经 `build` 用完整 tsconfig（含 e2e）→ 镜像里找不到该模块 → main 上的 images.yml 红，
+  # 但 PR 的 CI 全绿（PR 跑的是完整仓库，e2e 目录存在，静态检查发现不了缺 COPY）。
+  # 所以这里在 PR 上用**和线上一样的 Dockerfile** 真构建一次：不推送，用 gha 缓存
+  # （scope 与 images.yml 的 web 共用，main 构建过的层能复用）。
+  # 只构建 web：api/worker 已有 tini job 覆盖真构建。
+  web-image:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          push: false
+          load: true
+          tags: fcloud-web:ci-build
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      # 构建成功还不够：断言产物真的在镜像里（防止 Dockerfile 改坏后「构建通过但没拷 dist」）
+      - name: 镜像里必须有 index.html
+        run: docker run --rm --entrypoint sh fcloud-web:ci-build -c 'test -f /usr/share/nginx/html/index.html'
+
+  # 镜像的 PID 1（issue #120）：容器启动 100ms 内收到 SIGTERM，必须在 10 秒内退出。
+  #
+  # 为什么要真构建镜像：这是**运行时语义**，静态检查 Dockerfile 里有没有 `ENTRYPOINT ["tini","--"]`
+  # 测不出「node 当 PID 1 会忽略信号」——只有真起一个容器、真发 SIGTERM 才知道。
+  # worker 与 api 矩阵并行；buildx 的 gha 缓存与 images.yml 共用 scope，main 构建过的层能复用。
+  # 脚本：scripts/tini-stop-test.sh（断言 10 秒内退出 + 退出码 143）。
+  tini:
+    needs: changes
+    if: needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [worker, api]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          load: true
+          tags: fcloud-${{ matrix.service }}:tini-test
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - name: 启动 100ms 内 docker stop（PID 1 必须是 tini）
+        run: bash scripts/tini-stop-test.sh fcloud-${{ matrix.service }}:tini-test
+      # 压测的 --as-user 靠 api 镜像里的 stress-cli；不在镜像里的话线上才会发现（逐条提交全超时）。
+      - name: api 镜像里有压测 CLI
+        if: matrix.service == 'api'
+        run: docker run --rm --entrypoint sh fcloud-api:tini-test -c 'test -f api/dist/stress-cli.js'
+
+  # 沙箱镜像完整性：apt 重试循环在「三轮全失败」时仍以 0 退出，会构建出没有
+  # chromium / ffmpeg 的镜像（本机实测）。Dockerfile 里已经加了 command -v + 中文字体断言，
+  # 构建本身会失败；这里再以镜像默认用户（10001）跑一遍 scripts/sandbox-image-check.sh，
+  # 覆盖 PATH / 权限 / 动态库加载。与 sandbox-image.yml 共用 gha 默认缓存，PR 上也能提前拦住。
+  sandbox-image:
+    needs: changes
+    if: needs.changes.outputs.sandbox == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: sandbox
+          file: sandbox/Dockerfile
+          load: true
+          tags: fcloud-sandbox:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: 镜像内必需二进制 / 字体 / Remotion
+        run: bash scripts/sandbox-image-check.sh fcloud-sandbox:ci

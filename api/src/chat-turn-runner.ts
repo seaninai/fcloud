@@ -1,0 +1,533 @@
+// 对话回合执行器（issue #43）：接住 HTTP 202 之后在后台跑一次轻量回合。
+//
+// 一次回合的完整流程：
+//   1. 发 text 事件（流式 delta）到 `progress:<turnId>`
+//   2. 模型调了 build → 建 task（复用 conversations.ts 的建任务逻辑）+ 入队，taskId 记进 turn
+//   3. 写一条 assistant `text` 消息（完整回复）
+//   4. 发 done 事件（带 taskId，前端据此去订阅任务的进度）
+//
+// 全程不碰沙箱：只看/写 MySQL、Redis、RabbitMQ，所以能做「秒回」。
+import { REDIS_KEYS, taskMessage, tokensPerUserExpiryEpoch } from '@fcloud/shared';
+import type { BuildType, ChatTurn } from '@fcloud/shared';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Redis } from 'ioredis';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
+import { ulid } from 'ulid';
+import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
+import { buildAnnouncement, createTurnEmitter, historyEntries, runTurn, type ToolSource } from './chat-turn.js';
+import { budgetHistory, historyBudget } from './history-budget.js';
+import { defaultUserLimits, readUserLimits } from './user-limits.js';
+import { buildUserProfile, formatSearchHits } from './memory-profile.js';
+import { detectSensitive } from './memory-sensitive.js';
+import {
+  forgetMemory,
+  isIncognitoConversation,
+  loadProfileInputs,
+  readMemorySettings,
+  rememberMemory,
+  searchPastChats,
+  MEMORY_CONTENT_MAX_CHARS,
+  MEMORY_TOPIC_MAX_CHARS,
+} from './memory-store.js';
+import { reserveRunning, releaseRunning } from './quotas.js';
+import { publishTask } from './task-publisher.js';
+
+export interface TurnJob {
+  turnId: string;
+  conversationId: string;
+  messageId: string;
+  userId: number;
+  text: string;
+  taskTypeHint?: BuildType;
+}
+
+export interface TurnRunnerOptions {
+  mysql: Pool;
+  redis: Redis;
+  amqpUrl: string;
+  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  /** 全站每日 token 上限（总闸，与 worker 同一个 key，超了对话回合也不再调模型）。 */
+  dailyTokenBudget: number;
+  /** 单个用户每日 token 额度（issue #77；不传则不做用户级限制，只受全站总闸约束）。 */
+  dailyTokenBudgetPerUser?: number;
+  /**
+   * 历史预算（issue #74）：上下文窗口与「历史最多占窗口的几成」。
+   * 不传就用默认（200_000 × 0.5 = 100_000 估算 token）。
+   */
+  context?: { contextWindow?: number; historyBudgetRatio?: number };
+  /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
+  fakeLlm?: boolean;
+  /** 单回合总超时（毫秒），默认 60s（与 chat-llm 的默认一致）。 */
+  timeoutMs?: number;
+}
+
+/** 取会话历史（这个会话里本回合之前的消息）。 */
+async function readHistory(mysql: Pool, conversationId: string, userId: number): Promise<Array<{ role: string; content: unknown }>> {
+  const [rows] = await mysql.execute<RowDataPacket[]>(`
+    SELECT role, content FROM messages
+    WHERE conversation_id = ? ORDER BY id
+  `, [conversationId]);
+  void userId;
+  return rows.map((r) => ({ role: String(r.role), content: r.content }));
+}
+
+/**
+ * 读出历史并按预算裁剪（issue #74）。
+ *
+ * 原来这里是「全量读出、全量发给模型」——会话聊久了就超上下文。现在：
+ *   读 → 去掉本轮那条用户消息（提交时已落库）→ 按估算 token 裁到预算，
+ *   被截掉的较早轮次换成一条确定性摘要（不调模型，见 history-budget.ts）。
+ *
+ * 注意顺序：**先去掉本轮消息、再裁预算**，否则本轮那条会被当成历史的一部分。
+ */
+export async function readHistoryForTurn(
+  opts: TurnRunnerOptions,
+  job: TurnJob,
+): Promise<{
+  history: ChatMessage[];
+  dropped: number;
+  tokensBefore: number;
+  tokensAfter: number;
+}> {
+  const entries = historyEntries(await readHistory(opts.mysql, job.conversationId, job.userId));
+  const trimmed = trimLastUserEntries(entries, job.text);
+  const budget = historyBudget(opts.context?.contextWindow, opts.context?.historyBudgetRatio);
+  const result = budgetHistory(trimmed, { budgetTokens: budget });
+  return {
+    history: result.messages,
+    dropped: result.dropped,
+    tokensBefore: result.tokensBefore,
+    tokensAfter: result.tokensAfter,
+  };
+}
+
+/**
+ * 写一条 assistant 消息（对话回合的完整回复）。
+ * thought：结束时的思考快照，只为刷新后还能看到 Thought 行（和桌面端一样）；
+ * historyToChatMessages 只取 text，所以它不会进模型上下文。
+ * sources（issue #82）：本轮用到的记忆 / 过去对话，前端据此显示「已用记忆」。
+ */
+async function insertAssistantText(
+  mysql: Pool,
+  conversationId: string,
+  text: string,
+  thought?: { ms: number; text: string },
+  sources?: ToolSource[],
+): Promise<void> {
+  const content: Record<string, unknown> = { type: 'text', text };
+  if (thought) content.thought = thought;
+  if (sources && sources.length > 0) content.sources = sources;
+  await mysql.execute(`
+    INSERT INTO messages (conversation_id, task_id, role, content, created_at)
+    VALUES (?, NULL, 'assistant', ?, UTC_TIMESTAMP(3))
+  `, [conversationId, JSON.stringify(content)]);
+  await mysql.execute('UPDATE conversations SET updated_at = UTC_TIMESTAMP(3) WHERE id = ?', [conversationId]);
+}
+
+/**
+ * 建一个任务并把**本轮用户消息**挂到它上面（模型调了 build 时）。
+ *
+ * review 意见 2：必须复用直接路径的原子配额检查（同一个 running 集合 + maxRunningPerUser），
+ * 否则用户连发几句「帮我做个网站」就能同时起任意多个沙箱。
+ * 超额时不建任务，由调用方回一句人话。
+ *
+ * review 意见 3：建完要把本轮用户消息的 task_id 更新成新任务，否则任务在会话里是孤儿，
+ * 前端挂不上成果卡。
+ */
+async function createTaskForBuild(
+  opts: TurnRunnerOptions,
+  job: TurnJob,
+  build: { type: BuildType; brief: string },
+  log: FastifyBaseLogger,
+): Promise<{ taskId: string } | { quotaExceeded: true }> {
+  // 并发配额：先按 MySQL 活动任务数校准，再原子 INCR（频率已在 POST /messages 时计过，这里不再计）。
+  // 上限优先读该用户的覆盖（users.max_running），NULL 时回落全站默认。
+  const [countRows] = await opts.mysql.execute<RowDataPacket[]>(
+    "SELECT COUNT(*) AS active FROM tasks WHERE user_id = ? AND status IN ('queued','running','verifying')",
+    [job.userId],
+  );
+  const activeTasks = Number((countRows as RowDataPacket[])[0]!.active ?? 0);
+  const limits = await readUserLimits(opts.mysql, job.userId, defaultUserLimits(opts.dailyTokenBudgetPerUser ?? Number.POSITIVE_INFINITY));
+  const reservation = await reserveRunning(opts.redis, job.userId, activeTasks, limits.maxRunning);
+  if (reservation === 'TOO_MANY_RUNNING') return { quotaExceeded: true };
+
+  const taskId = ulid().toLowerCase();
+  try {
+    await opts.mysql.execute(`
+      INSERT INTO tasks (id, conversation_id, user_id, type, status, prompt, attempt, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'queued', ?, 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+    `, [taskId, job.conversationId, job.userId, build.type, build.brief]);
+    // review 意见 3：把本轮用户消息挂到新任务上（原来一直是 NULL → 任务成孤儿）
+    await opts.mysql.execute('UPDATE messages SET task_id = ? WHERE id = ?', [taskId, job.messageId]);
+    await opts.mysql.execute('UPDATE conversations SET updated_at = UTC_TIMESTAMP(3) WHERE id = ?', [job.conversationId]);
+    await publishTask(opts.amqpUrl, taskMessage(taskId, build.type, 1));
+  } catch (e) {
+    // 建任务/入队失败：回滚任务行 + 释放刚占的配额（否则这个槽位永远占着）
+    await opts.mysql.execute(`
+      UPDATE tasks SET status = 'failed', error = '任务未能入队', finished_at = UTC_TIMESTAMP(3)
+      WHERE id = ? AND status = 'queued'
+    `, [taskId]);
+    await releaseRunning(opts.redis, job.userId, activeTasks);
+    log.error({ taskId }, 'Failed to enqueue the built task');
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+  return { taskId };
+}
+
+/** 记忆相关的上下文（issue #82）：一轮对话能用哪些记忆工具、注入什么段。 */
+export interface MemoryContext {
+  /** 用户开了「生成并使用记忆」且本会话不是无痕 → 注入记忆、允许 remember/forget。 */
+  injectMemory: boolean;
+  /** 用户开了「搜索过去对话」且本会话不是无痕 → 允许 search_past_chats。 */
+  allowSearch: boolean;
+  /** 已拼好的「关于这个用户」段（没有可注入内容时为 null）。 */
+  userProfile: string | null;
+}
+
+/**
+ * 算出一轮对话的记忆上下文（issue #82 第 1 条）。
+ *
+ * 规则（与 ChatGPT / Claude 一致）：
+ *   - 无痕会话：**不读**（不注入）**不写**（不给 remember/forget）**不被搜**（不给 search 工具）
+ *   - users.memory_enabled = 0：不注入记忆，也不给 remember/forget
+ *   - users.chat_search_enabled = 0：不给 search_past_chats，但注入记忆照旧
+ *
+ * 使用画像（tasks 统计）与记忆分开：画像本身不是记忆，但开关关闭时也一律不注入
+ * （用户关掉记忆是「别拿我的历史来个性化」，画像也算个性化）。
+ */
+export async function buildMemoryContext(
+  mysql: Pool,
+  input: { userId: number; conversationId: string },
+): Promise<MemoryContext> {
+  const [settings, incognito] = await Promise.all([
+    readMemorySettings(mysql, input.userId),
+    isIncognitoConversation(mysql, input.conversationId, input.userId),
+  ]);
+
+  // 用户不存在 / 会话不存在（理论上不会发生）：按「不注入」处理，不抛错
+  if (!settings || incognito === null || incognito) {
+    return { injectMemory: false, allowSearch: false, userProfile: null };
+  }
+
+  const { entries, profile } = await loadProfileInputs(mysql, input.userId, {
+    memoryEnabled: settings.memoryEnabled,
+  });
+  const userProfile = settings.memoryEnabled ? buildUserProfile(entries, profile) : null;
+  return { injectMemory: settings.memoryEnabled, allowSearch: settings.chatSearchEnabled, userProfile };
+}
+
+/** 一轮对话可用的工具列表（issue #82）。 */
+export function memoryToolsFor(ctx: MemoryContext): ToolName[] {
+  const tools: ToolName[] = ['build'];
+  if (ctx.injectMemory) tools.push('remember', 'forget');
+  if (ctx.allowSearch) tools.push('search_past_chats');
+  return tools;
+}
+
+/**
+ * 执行一次非 build 的工具调用（issue #82）。
+ *
+ * 返回 { text, sources }：
+ *   - remember / forget：text 是给模型看的一句话结果（不回灌，只用于日志），sources 是受影响的记忆
+ *   - search_past_chats：text 是要回灌给模型的检索结果
+ *
+ * 敏感信息在这里被拒（第一道正则）；提示词是第二道。
+ */
+export async function runMemoryTool(
+  mysql: Pool,
+  input: { userId: number; conversationId: string; ctx: MemoryContext },
+  call: ToolCallOutcome,
+  log?: FastifyBaseLogger,
+): Promise<{ text: string; sources?: ToolSource[] }> {
+  const { userId, conversationId } = input;
+
+  if (call.name === 'remember') {
+    if (!input.ctx.injectMemory) return { text: '（记忆功能已关闭，没有记录）' };
+    const topic = call.call.topic.trim().slice(0, MEMORY_TOPIC_MAX_CHARS) || '其他';
+    const content = call.call.content.trim().slice(0, MEMORY_CONTENT_MAX_CHARS);
+    if (content === '') return { text: '（内容为空，没有记录）' };
+    // 第一道：应用侧正则。命中就拒，并明确告诉模型别换写法再试。
+    const sensitive = detectSensitive(`${topic} ${content}`);
+    if (sensitive) {
+      log?.info({ turnId: conversationId, kind: sensitive.kind }, 'Rejected memory: sensitive content');
+      return { text: `（没有记录：${sensitive.reason}，这类信息不会写进长期记忆。不要换个说法再试。）` };
+    }
+    const result = await rememberMemory(mysql, { userId, topic, content, sourceConversationId: conversationId });
+    if (result.action === 'limit') {
+      return { text: '（没有记录：记忆已满 50 条，请先在设置里删掉一些或合并同主题条目）' };
+    }
+    return {
+      text: result.action === 'updated' ? `已更新记忆：${topic}` : `已记住：${topic}`,
+      sources: [{ kind: 'memory', id: result.memory.id, topic }],
+    };
+  }
+
+  if (call.name === 'forget') {
+    if (!input.ctx.injectMemory) return { text: '（记忆功能已关闭）' };
+    const removed = await forgetMemory(mysql, {
+      userId,
+      ...('id' in call.call && call.call.id !== undefined ? { id: call.call.id } : {}),
+      ...('keyword' in call.call && call.call.keyword !== undefined ? { keyword: call.call.keyword } : {}),
+    });
+    return { text: removed > 0 ? `已忘掉 ${removed} 条记忆` : '没有找到要忘掉的记忆' };
+  }
+
+  if (call.name === 'search_past_chats') {
+    if (!input.ctx.allowSearch) return { text: '（搜索过去对话已关闭，没有检索）' };
+    const hits = await searchPastChats(mysql, {
+      userId,
+      query: call.call.query,
+      // 不搜当前会话（当前会话的内容模型已经看得到）
+      excludeConversationId: conversationId,
+    });
+    log?.info({ turnId: conversationId, hits: hits.length }, 'Searched past chats');
+    return {
+      text: formatSearchHits(hits),
+      sources: hits.map((h): ToolSource => ({ kind: 'chat', conversationId: h.conversationId, title: h.title })),
+    };
+  }
+
+  // build 走 createTaskForBuild，不在这里处理
+  return { text: '' };
+}
+export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: FastifyBaseLogger): Promise<ChatTurn> {
+  // submit 已发出第 1 条 status 事件，这里从 2 接着编号（否则 seq 重复，前端会漏事件）
+  const emitter = createTurnEmitter(job.turnId, opts.redis, 1);
+  const startedAt = Date.now();
+
+  let reply = '';
+  let build: { type: BuildType; brief: string } | null = null;
+  let usage = { promptTokens: 0, completionTokens: 0 };
+  let taskId: string | null = null;
+  let error: string | null = null;
+
+  try {
+    // review 小项 4：每日 token 上限对对话回合也生效（同一个 tokens:<date> key）
+    // issue #77：全站总闸与**该用户**额度任一命中即不再调模型。
+    // 每用户额度优先读 users.daily_token_budget 的覆盖，NULL 回落全站默认。
+    const limits = await readUserLimits(
+      opts.mysql,
+      job.userId,
+      defaultUserLimits(opts.dailyTokenBudgetPerUser ?? Number.POSITIVE_INFINITY),
+    );
+    if (
+      await overBudgetFor(opts.redis, {
+        userId: job.userId,
+        globalLimit: opts.dailyTokenBudget,
+        userLimit: limits.dailyTokenBudget,
+      })
+    ) {
+      reply = '今天的额度用完了，明天再来吧。';
+      await emitter.text(reply);
+      await insertAssistantText(opts.mysql, job.conversationId, reply);
+      await emitter.done('done', null);
+      return {
+        id: job.turnId,
+        conversationId: job.conversationId,
+        messageId: job.messageId,
+        status: 'done',
+        taskId: null,
+        reply,
+        error: null,
+        tokensIn: 0,
+        tokensOut: 0,
+        createdAt: new Date(startedAt).toISOString(),
+      };
+    }
+
+    let finalThought: { ms: number; text: string } | undefined;
+    // issue #82：无痕 / 开关关闭时不注入、也不给记忆工具。
+    const memoryContext = await buildMemoryContext(opts.mysql, {
+      userId: job.userId,
+      conversationId: job.conversationId,
+    });
+    // issue #74：历史按预算裁剪（较早轮次换成确定性摘要），不再全量发给模型。
+    // 注意本轮用户消息在提交时已落库，readHistoryForTurn 里会先去掉它，避免重复。
+    const historyResult = await readHistoryForTurn(opts, job);
+    if (historyResult.dropped > 0) {
+      log.info(
+        {
+          turnId: job.turnId,
+          dropped: historyResult.dropped,
+          tokensBefore: historyResult.tokensBefore,
+          tokensAfter: historyResult.tokensAfter,
+        },
+        'Chat history trimmed to budget',
+      );
+    }
+    let sources: ToolSource[] = [];
+    const outcome = await runTurn(
+      { redis: opts.redis, llm: opts.llm, ...(opts.fakeLlm ? { fake: true } : {}) },
+      {
+        turnId: job.turnId,
+        history: historyResult.history,
+        userText: job.text,
+        taskTypeHint: job.taskTypeHint,
+        ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
+        tools: memoryToolsFor(memoryContext),
+        executeTool: (call) =>
+          runMemoryTool(
+            opts.mysql,
+            { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
+            call,
+            log,
+          ),
+        onSources: (next) => {
+          sources = next;
+        },
+        onDelta: (delta) => void emitter.text(delta),
+        // 思考链（issue #51）：实时走进度通道；结束快照随回复存进消息（不进模型历史）
+        onThought: (data) => {
+          if (!data.live) finalThought = { ms: data.ms, text: data.text };
+          void emitter.thought(data);
+        },
+      },
+    );
+    // 注意：runTurn 内部有 60s 超时保护，这里不再额外计时
+    reply = outcome.text;
+    build = outcome.build;
+    usage = outcome.usage;
+    sources = outcome.sources;
+
+    if (build) {
+      const created = await createTaskForBuild(opts, job, build, log);
+      if ('quotaExceeded' in created) {
+        // review 意见 2：超额不建任务，回一句人话，done 里 taskId 为 null。
+        // 数字用该用户的有效上限（users.max_running 的覆盖，NULL 回落默认），与拒绝口径一致。
+        reply = `你已经有 ${limits.maxRunning} 个任务在做，等它们完成再开新的吧。`;
+        await emitter.text(reply);
+      } else {
+        taskId = created.taskId;
+        // 模型只调了工具、没说话时补一句，让用户知道已经开工
+        if (reply.trim() === '') {
+          reply = buildAnnouncement(build.type, build.brief);
+          await emitter.text(reply);
+        }
+      }
+    }
+    if (reply.trim() !== '') await insertAssistantText(opts.mysql, job.conversationId, reply, finalThought, sources);
+    // 兜底：既没建任务、又一句正文都没有（例如模型直接 stop 但内容为空）——
+    // 不能静默空回复，给用户一句人话（review 阻塞项）。
+    if (reply.trim() === '' && taskId === null) {
+      reply = '这次没能生成回复，换个说法再试试。';
+      await emitter.text(reply);
+      await insertAssistantText(opts.mysql, job.conversationId, reply);
+    }
+    // issue #77：全站与用户两个键都记（job.userId 一定有，回合总是属于某个用户）
+    await recordTokens(opts.redis, usage, job.userId);
+    await emitter.done('done', taskId);
+  } catch (e) {
+    // 对话层出错（模型挂了/超时）：给用户一句人话，回合标 failed，不重试（重试也修不了网关）
+    error = e instanceof ChatLlmError ? e.message : '回复失败，请稍后再试';
+    log.warn({ turnId: job.turnId, reason: e instanceof ChatLlmError ? e.message : 'unknown' }, 'Chat turn failed');
+    try {
+      await emitter.done('failed', null, error);
+    } catch {
+      /* 停止时 Redis 可能已关，忽略 */
+    }
+  }
+
+  return {
+    id: job.turnId,
+    conversationId: job.conversationId,
+    messageId: job.messageId,
+    status: error ? 'failed' : 'done',
+    taskId,
+    reply,
+    error,
+    tokensIn: usage.promptTokens,
+    tokensOut: usage.completionTokens,
+    createdAt: new Date(startedAt).toISOString(),
+  };
+}
+
+/** 去掉历史末尾那条与本轮相同的 user 消息（提交时已经写进库了）。 */
+export function trimLastUser(history: Array<{ role: string; content: string }>, text: string): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const out = history as Array<{ role: 'user' | 'assistant'; content: string }>;
+  const last = out[out.length - 1];
+  if (last && last.role === 'user' && last.content === text) return out.slice(0, -1);
+  return out;
+}
+
+/**
+ * 同 trimLastUser，但保留 `kind`（issue #74：摘要要靠 kind 区分用户原话与任务结果）。
+ * 导出以便单测直接覆盖「先进摘要再裁预算」的顺序。
+ */
+export function trimLastUserEntries<T extends { role: string; content: string }>(entries: T[], text: string): T[] {
+  const last = entries[entries.length - 1];
+  if (last && last.role === 'user' && last.content === text) return entries.slice(0, -1);
+  return entries;
+}
+
+/**
+ * 记 token：tasks 表之外，对话回合的消耗也要进当日总量（issue #43 第 4 条）。
+ *
+ * issue #77：同时写**全站**与**该用户**两个键。两个键必须在同一个往返里递增，
+ * 否则用户超额了但全站没记上，全站总闸就形同虚设。
+ */
+export async function recordTokens(
+  redis: Redis,
+  usage: { promptTokens: number; completionTokens: number },
+  userId?: number,
+): Promise<void> {
+  const total = usage.promptTokens + usage.completionTokens;
+  if (total <= 0) return;
+  const date = tokenDateKey();
+  const keys = [REDIS_KEYS.tokensDaily(date)];
+  if (userId !== undefined) keys.push(REDIS_KEYS.tokensDailyPerUser(date, userId));
+  // pipeline：一次往返写完两个键（少一次 RTT，且失败时一起失败）
+  const pipeline = redis.pipeline();
+  for (const key of keys) pipeline.incrby(key, total);
+  await pipeline.exec();
+  // 用户键带 TTL（次日 UTC 零点 + 1 小时自动过期）；EXPIRE 是幂等的，每次重设也没问题。
+  if (userId !== undefined) {
+    await redis.expire(REDIS_KEYS.tokensDailyPerUser(date, userId), secondsUntilPerUserExpiry());
+  }
+}
+
+function tokenDateKey(now: Date = new Date()): string {
+  return `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** 用户键的 TTL（秒）：到次日 UTC 零点 + 宽限 1 小时（与 shared 的 tokensPerUserExpiryEpoch 同一口径）。 */
+function secondsUntilPerUserExpiry(now: Date = new Date()): number {
+  return Math.max(1, tokensPerUserExpiryEpoch(now) - Math.floor(now.getTime() / 1000));
+}
+
+/**
+ * 全站每日 token 上限（review 小项 4）：对话回合也受同一个 key 约束。
+ * 超了就不再调模型，回一句人话（和 worker 暂停领任务的口径一致）。
+ *
+ * issue #77：这只是**总闸**；单个用户还要看 overUserDailyBudget。
+ */
+export async function overDailyBudget(redis: Redis, limit: number): Promise<boolean> {
+  const used = Number((await redis.get(REDIS_KEYS.tokensDaily(tokenDateKey()))) ?? 0);
+  return used >= limit;
+}
+
+/** 单个用户当日是否已超额（issue #77）。没有记录（键已过期或从未用过）算 0。 */
+export async function overUserDailyBudget(redis: Redis, userId: number, limit: number): Promise<boolean> {
+  const used = Number((await redis.get(REDIS_KEYS.tokensDailyPerUser(tokenDateKey(), userId))) ?? 0);
+  return used >= limit;
+}
+
+/**
+ * 这个用户现在还能不能继续用（issue #77）：全站总闸与用户额度任一命中即拒绝。
+ * api 在「建任务」和「对话回合」两处都用它，保证两条路径口径一致。
+ */
+export async function overBudgetFor(
+  redis: Redis,
+  opts: { userId: number; globalLimit: number; userLimit: number },
+): Promise<boolean> {
+  if (await overDailyBudget(redis, opts.globalLimit)) return true;
+  return await overUserDailyBudget(redis, opts.userId, opts.userLimit);
+}
+
+/** 后台调度：不阻塞 HTTP 响应。 */
+export function scheduleTurn(options: TurnRunnerOptions, log: FastifyBaseLogger, job: TurnJob): void {
+  // 不 await：HTTP 已经返回 202，回合在后台跑
+  void executeTurn(options, job, log).catch((e: unknown) => {
+    log.error({ turnId: job.turnId, error: (e as Error).message }, 'Chat turn runner crashed');
+  });
+}
+

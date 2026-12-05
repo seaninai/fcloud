@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+/* 全站主题 token（深 / 浅两套）+ 通用组件类，见 theme.css */
+@import './theme.css';
+
+/* 暗色模式用 class 切换（右上角按钮），而不是只跟随系统 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * 颜色 token 全部来自 theme.css 的 --fc-*，这里只做 Tailwind 映射。
+ * 设计语言与首页（landing.css）一致：石墨底 + 鎏金，通过绿只用于「成功 / 通过」。
+ */
+@theme {
+  --color-bg: var(--fc-bg);
+  --color-surface: var(--fc-surface);
+  --color-surface-2: var(--fc-surface-2);
+  --color-fg: var(--fc-fg);
+  --color-fg-muted: var(--fc-fg-muted);
+  --color-fg-subtle: var(--fc-fg-subtle);
+  --color-line: var(--fc-line);
+  --color-line-soft: var(--fc-line-soft);
+
+  --color-gold: var(--fc-gold);
+  --color-gold-hi: var(--fc-gold-hi);
+  --color-gold-deep: var(--fc-gold-deep);
+  --color-gold-fg: var(--fc-gold-fg);
+
+  --color-jade: var(--fc-jade);
+  --color-danger: var(--fc-danger);
+
+  /* /app 工作台等未改版页面继续用 brand（黑白语义） */
+  --color-brand: var(--fc-brand);
+  --color-brand-fg: var(--fc-brand-fg);
+
+  /* 字体：正文用系统栈（中文回落 PingFang / 微软雅黑），
+     标题用衬线（与首页 h1 一致），等宽用于代码与数字 */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
+    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-display: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', STSong, serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--fc-bg);
+  color: var(--fc-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 焦点样式统一（键盘可用性）：用金色描边，与输入框聚焦一致 */
+:focus-visible {
+  outline: 2px solid var(--fc-gold);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* 手机宽度（375px）不出现横向滚动：长单词/长链接一律换行 */
+* {
+  min-width: 0;
+}
+.break-anywhere {
+  overflow-wrap: anywhere;
+}
+
+/* 标题统一衬线（与首页同一个 display 字体栈） */
+.title-display {
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: -0.012em;
+  line-height: 1.15;
+  text-wrap: balance;
+}

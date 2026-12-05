@@ -1,0 +1,18 @@
+# 两个命名空间，按安全区域划分
+# fcloud         平台：api / worker / mysql / rabbitmq / minio / redis
+# fcloud-sandbox 沙箱：每个任务一个临时 Pod，用完就删
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fcloud
+  labels:
+    # baseline：禁止特权容器、宿主机网络/目录等明显危险的配置
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fcloud-sandbox
+  labels:
+    # restricted：最严格。必须非 root、去掉所有 Linux capabilities、启用 seccomp
+    pod-security.kubernetes.io/enforce: restricted

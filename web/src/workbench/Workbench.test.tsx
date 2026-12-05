@@ -1,0 +1,443 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Conversation, Message, ProgressEvent, Task } from '@fcloud/shared';
+import { api, type ConversationDetail } from '../api.js';
+import { Workbench } from './Workbench.js';
+
+const createdAt = '2026-01-01T12:00:00Z';
+const first: Conversation = { id: 'one', title: '项目一', createdAt, updatedAt: createdAt };
+const second: Conversation = { ...first, id: 'two', title: '项目二' };
+const task: Task = {
+  id: 'site-task', conversationId: first.id, type: 'site', prompt: '做网站', status: 'queued',
+  url: null, error: null, attempt: 1, tokensIn: 0, tokensOut: 0, createdAt, startedAt: null, finishedAt: null,
+};
+const message: Message = {
+  id: 1, conversationId: first.id, role: 'user', taskId: task.id, createdAt,
+  content: { type: 'text', text: task.prompt },
+};
+
+class EventSourceStub extends EventTarget {
+  static CLOSED = 2;
+  static instances: EventSourceStub[] = [];
+  close = vi.fn();
+  onerror?: () => void;
+  readyState = 1;
+
+  constructor(readonly url: string) {
+    super();
+    EventSourceStub.instances.push(this);
+  }
+
+  emit(event: ProgressEvent | Record<string, unknown>): void {
+    this.dispatchEvent(new MessageEvent('progress', { data: JSON.stringify(event) }));
+  }
+}
+
+let host: HTMLDivElement;
+let root: Root;
+
+async function render(path = '/app'): Promise<void> {
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <Workbench email="user@example.test" onUnauthorized={() => undefined} />
+      </MemoryRouter>,
+    );
+  });
+}
+
+function button(name: string): HTMLButtonElement {
+  const found = [...host.querySelectorAll('button')]
+    .find((element) => element.getAttribute('aria-label') === name || element.textContent?.trim() === name);
+  if (!found) throw new Error(`Missing button: ${name}`);
+  return found;
+}
+
+async function type(text: string): Promise<void> {
+  const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function click(name: string): Promise<void> {
+  await act(async () => button(name).click());
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('EventSource', EventSourceStub);
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  EventSourceStub.instances = [];
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('工作台', () => {
+
+  it('对话优先：新建会话说「你好」只流式回复、不建任务（#43）', async () => {
+    const fresh = { ...first, id: 'chat', title: '你好' };
+    const userMessage: Message = { id: 7, conversationId: 'chat', role: 'user', taskId: null, createdAt, content: { type: 'text', text: '你好' } };
+    const reply: Message = { id: 8, conversationId: 'chat', role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '你好！有什么可以帮你？' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] });
+    vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: fresh });
+    vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: userMessage, turn: { id: 'turn-1', conversationId: 'chat' } });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: fresh, messages: [userMessage], tasks: [] });
+
+    await render('/app');
+    await type('你好');
+    await click('发送');
+    const source = EventSourceStub.instances.find((item) => item.url.includes('/api/turns/turn-1/events'));
+    expect(source?.url).toContain('conversationId=chat');
+    expect(host.querySelector('[aria-label="正在回复"]')).not.toBeNull();
+
+    const base = { v: 1, turnId: 'turn-1', ts: createdAt };
+    await act(async () => {
+      source!.emit({ ...base, seq: 1, kind: 'text', data: { delta: '你好！' } });
+      source!.emit({ ...base, seq: 2, kind: 'text', data: { delta: '有什么可以帮你？' } });
+      source!.emit({ ...base, seq: 2, kind: 'text', data: { delta: '（重复的不该拼进来）' } });
+    });
+    expect(host.textContent).toContain('你好！有什么可以帮你？');
+    expect(host.textContent).not.toContain('重复的');
+
+    load.mockResolvedValue({ conversation: fresh, messages: [userMessage, reply], tasks: [] });
+    await act(async () => source!.emit({ ...base, seq: 3, kind: 'done', data: { status: 'done', taskId: null } }));
+    expect(source!.close).toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="正在回复"]')).toBeNull();
+    expect(host.textContent?.match(/有什么可以帮你/g)).toHaveLength(1);
+    expect(EventSourceStub.instances.some((item) => item.url.includes('/api/tasks/'))).toBe(false);
+  });
+
+  it('对话回合里模型决定动手：结束后刷新并订阅新任务（#43）', async () => {
+    const userMessage: Message = { id: 9, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '帮我做个咖啡馆网站' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: userMessage, turn: { id: 'turn-2', conversationId: first.id } });
+
+    await render('/app?conversation=one');
+    await type('帮我做个咖啡馆网站');
+    await click('发送');
+    const turnSource = EventSourceStub.instances.find((item) => item.url.includes('/api/turns/turn-2/events'))!;
+    load.mockResolvedValue({ conversation: first, messages: [{ ...userMessage, taskId: task.id }], tasks: [task] });
+    await act(async () => {
+      turnSource.emit({ v: 1, turnId: 'turn-2', ts: createdAt, seq: 1, kind: 'text', data: { delta: '好的，马上开始。' } });
+      turnSource.emit({ v: 1, turnId: 'turn-2', ts: createdAt, seq: 2, kind: 'done', data: { status: 'done', taskId: task.id } });
+    });
+    expect(EventSourceStub.instances.some((item) => item.url.endsWith(`/api/tasks/${task.id}/events`))).toBe(true);
+  });
+
+  it('对话回合失败时提示一句人话（#43）', async () => {
+    const userMessage: Message = { id: 10, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '在吗' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: userMessage, turn: { id: 'turn-3', conversationId: first.id } });
+    await render('/app?conversation=one');
+    await type('在吗');
+    await click('发送');
+    const source = EventSourceStub.instances.find((item) => item.url.includes('/api/turns/turn-3/events'))!;
+    await act(async () => source.emit({ v: 1, turnId: 'turn-3', ts: createdAt, seq: 1, kind: 'done', data: { status: 'failed', taskId: null, error: '大模型请求失败' } }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('大模型请求失败');
+  });
+  it('新建、切换、删除会话，忽略已切换会话的晚到响应', async () => {
+    const newConversation = { ...first, id: 'three', title: '新会话 1' };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: newConversation });
+    const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const submit = vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: { ...message, conversationId: 'three' }, task: { ...task, conversationId: 'three' } });
+    let firstResponse: ((detail: ConversationDetail) => void) | undefined;
+    vi.spyOn(api, 'conversation').mockImplementation((id) => {
+      if (id === first.id) return new Promise((resolve) => { firstResponse = resolve; });
+      return Promise.resolve({ conversation: id === second.id ? second : newConversation, messages: [], tasks: [] });
+    });
+
+    await render('/app?conversation=one');
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((item) => item.textContent?.startsWith('项目二'))?.click());
+    await act(async () => firstResponse?.({ conversation: first, messages: [message], tasks: [task] }));
+    expect(host.querySelector('h1')?.textContent).toBe('项目二');
+    expect(host.textContent).not.toContain('做网站');
+    expect(EventSourceStub.instances).toHaveLength(0);
+    await click('新对话');
+    expect(host.querySelector('h1')?.textContent).toBe('新对话');
+    await type('做一个咖啡馆网站');
+    await click('发送');
+    expect(create).toHaveBeenCalledWith('做一个咖啡馆网站');
+    expect(submit).toHaveBeenCalledWith('three', '做一个咖啡馆网站', undefined);
+    expect(host.querySelector('h1')?.textContent).toBe('新会话 1');
+    await click('删除会话「新会话 1」');
+    expect(remove).toHaveBeenCalledWith('three');
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+  });
+
+  it('恢复活动任务，呈现步骤和折叠的工具调用，再保留 SSE 终态和沙箱预览', async () => {
+    const detail = { conversation: first, messages: [message], tasks: [task] };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue(detail);
+    await render('/app?conversation=one');
+    const source = EventSourceStub.instances[0]!;
+    expect(source.url).toBe('/api/tasks/site-task/events');
+    expect(host.textContent).toContain('做网站');
+    expect(host.textContent).toContain('排队中');
+    // 和桌面端一样没有「产物类型」模式选择
+    expect(host.querySelector('[aria-label^="产物类型"]')).toBeNull();
+    const event = { v: 1, taskId: task.id, ts: createdAt } as const;
+    await act(async () => {
+      source.emit({ ...event, seq: 1, kind: 'status', data: { status: 'running' } });
+      source.emit({ ...event, seq: 2, kind: 'step', data: { title: '编写页面' } });
+      source.emit({ ...event, seq: 3, kind: 'tool', data: { name: 'write_file', summary: '写入页面', ok: true, durationMs: 8 } });
+    });
+    expect(host.textContent).toContain('运行中');
+    expect(host.textContent).toContain('编写页面');
+    const tool = host.querySelector('details');
+    expect(tool?.querySelector('summary')?.textContent).toContain('写入页面');
+    expect(tool?.querySelector('.detail')?.textContent).toContain('write_file');
+    expect(tool?.open).toBe(false);
+    await act(async () => {
+      source.emit({ ...event, seq: 4, kind: 'done', data: { status: 'done', url: 'https://files.example.test/site/' } });
+    });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain('已完成');
+    expect(host.querySelector('a[target="_blank"]')).toHaveProperty('href', 'https://files.example.test/site/');
+    expect(host.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(source.close).toHaveBeenCalled();
+    await click('收起产物预览');
+    expect(host.querySelector('iframe')).toBeNull();
+    await click('展开产物预览');
+    expect(host.querySelector('iframe')).not.toBeNull();
+  });
+
+  it('运行中停止后等待 worker 终态，并用原生控件预览完成的视频', async () => {
+    const running: Task = { ...task, status: 'running' };
+    const video: Task = { ...task, id: 'video-task', type: 'video', status: 'done', url: 'https://files.example.test/clip.mp4' };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [message], tasks: [running, video] });
+    const cancel = vi.spyOn(api, 'cancelTask').mockResolvedValue({ task: running });
+    await render('/app?conversation=one');
+    expect(host.querySelector('video')).toBeNull();
+    await click('预览');
+    expect(host.querySelector('video')?.controls).toBe(true);
+    expect(host.querySelector('video')?.hasAttribute('poster')).toBe(false);
+    expect(host.querySelector('iframe')).toBeNull();
+    await click('停止');
+    expect(cancel).toHaveBeenCalledWith(task.id);
+    expect(button('正在停止…').disabled).toBe(true);
+    const source = EventSourceStub.instances[0]!;
+    expect(source.close).not.toHaveBeenCalled();
+    await act(async () => {
+      source.emit({ v: 1, taskId: task.id, ts: createdAt, seq: 1, kind: 'done', data: { status: 'canceled', url: null } });
+    });
+    expect(host.textContent).toContain('已取消');
+    expect(host.textContent).not.toContain('正在停止');
+  });
+
+  it('已通过抽帧验收的视频从任务产物根目录加载封面', async () => {
+    const video: Task = {
+      ...task, type: 'video', status: 'done',
+      url: `https://files.example.test/p/${task.id}/output/%E5%AE%A3%E4%BC%A0.mp4?v=1#start`,
+    };
+    const result: Message = {
+      ...message, id: 2, role: 'assistant',
+      content: {
+        type: 'task_result', taskId: task.id, status: 'done', url: video.url, summary: '已生成视频',
+        checks: [{ name: 'verify.video.blank', ok: true }, { name: 'verify.video.static', ok: true }],
+      },
+    };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [message, result], tasks: [video] });
+    await render('/app?conversation=one');
+    await click('预览');
+    const player = host.querySelector('video');
+    expect(player?.getAttribute('src')).toBe(video.url);
+    expect(player?.getAttribute('poster')).toBe(`https://files.example.test/p/${task.id}/poster.jpg`);
+  });
+
+  it('一个任务结束触发的刷新不能打断另一个任务的原生重连和尾部回放', async () => {
+    const running: Task = { ...task, status: 'running' };
+    const other: Task = { ...running, id: 'other-task', type: 'review' };
+    const finishedTasks: Task[] = [{ ...running, status: 'done' }, { ...other, status: 'done' }];
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation')
+      .mockResolvedValueOnce({ conversation: first, messages: [message], tasks: [running, other] })
+      .mockResolvedValue({ conversation: first, messages: [message], tasks: finishedTasks });
+    vi.spyOn(api, 'task').mockResolvedValue({ task: other });
+    await render('/app?conversation=one');
+    const firstSource = EventSourceStub.instances.find((source) => source.url.endsWith('/site-task/events'))!;
+    const otherSource = EventSourceStub.instances.find((source) => source.url.endsWith('/other-task/events'))!;
+    await act(async () => {
+      otherSource.readyState = 0;
+      otherSource.onerror?.();
+      firstSource.emit({ v: 1, taskId: running.id, ts: createdAt, seq: 1, kind: 'done', data: { status: 'done', url: null } });
+    });
+    expect(firstSource.close).toHaveBeenCalledOnce();
+    expect(otherSource.close).not.toHaveBeenCalled();
+    expect(host.querySelector('section[aria-label="代码审查任务进度"] [role="status"]')?.textContent).toBe('已完成');
+    await act(async () => {
+      otherSource.readyState = 1;
+      otherSource.emit({ v: 1, taskId: other.id, ts: createdAt, seq: 1, kind: 'step', data: { title: '审查未读尾部' } });
+      otherSource.emit({ v: 1, taskId: other.id, ts: createdAt, seq: 2, kind: 'done', data: { status: 'done', url: null } });
+    });
+    expect(otherSource.close).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain('审查未读尾部');
+    expect(EventSourceStub.instances).toHaveLength(2);
+  });
+
+  it('成果卡显示 FinalCheck 验收项；老任务不冒充验收通过', async () => {
+    const done: Task = { ...task, status: 'done', url: 'https://files.example.test/site/', startedAt: createdAt, finishedAt: createdAt };
+    const old: Task = { ...done, id: 'old-task' };
+    const result = (taskId: string, extra: object): Message => ({
+      id: taskId === done.id ? 2 : 3, conversationId: first.id, role: 'assistant', taskId, createdAt,
+      content: { type: 'task_result', taskId, status: 'done', url: done.url, summary: '好了', ...extra },
+    });
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, tasks: [done, old],
+      messages: [message, result(done.id, {
+        checks: [{ name: 'verify.desktop.console', ok: true, detail: '控制台没有报错' }, { name: 'verify.mobile.overflow', ok: false, detail: '手机宽度下横向溢出 12px' }],
+        screenshots: ['https://files.example.test/site-task/__checks/desktop.png', 'javascript:alert(1)'],
+      }), result(old.id, {})],
+    });
+    await render('/app?conversation=one');
+    expect(host.textContent).toContain('FinalCheck：1 项需要留意');
+    expect(host.textContent).toContain('已上线');
+    await click('FinalCheck：1 项需要留意· 2 项检查 · 1 张截图');
+    expect(host.textContent).toContain('手机宽度下横向溢出 12px');
+    const shots = [...host.querySelectorAll('.shots a')].map((a) => a.getAttribute('href'));
+    expect(shots).toEqual(['https://files.example.test/site-task/__checks/desktop.png']);
+  });
+
+  it('打开所点 Office 成果的预览图，其他有图的文档可以切换，无图项保留下载', async () => {
+    const word: Task = {
+      ...task, id: 'word-task', type: 'docx', status: 'done', prompt: '做一份周报',
+      url: 'https://files.example.test/word-task/%E5%91%A8%E6%8A%A5.docx',
+    };
+    const excel: Task = {
+      ...task, id: 'excel-task', type: 'xlsx', status: 'done', prompt: '做一个预算表',
+      url: 'https://files.example.test/excel-task/%E9%A2%84%E7%AE%97.xlsx',
+    };
+    const old: Task = { ...word, id: 'old-word-task', url: 'https://files.example.test/old-word-task/history.docx' };
+    const wordPreview = 'https://files.example.test/word-task/__checks/preview.png';
+    const excelPreview = 'https://files.example.test/excel-task/__checks/preview.png';
+    const result = (office: Task, id: number, screenshots: string[]): Message => ({
+      id, conversationId: first.id, role: 'assistant', taskId: office.id, createdAt,
+      content: { type: 'task_result', taskId: office.id, status: 'done', url: office.url, summary: '已生成', screenshots },
+    });
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, tasks: [word, excel, old],
+      messages: [result(word, 2, ['javascript:alert(1)', wordPreview]), result(excel, 3, [excelPreview]), result(old, 4, ['javascript:alert(1)'])],
+    });
+
+    await render('/app?conversation=one');
+    expect(host.querySelectorAll('.wb-office-shot')).toHaveLength(2);
+    expect(host.querySelector('.btns a[download="history.docx"]')?.getAttribute('href')).toBe(old.url);
+    await click('放大预览：周报.docx');
+    const panel = host.querySelector('aside[aria-label="产物预览"]')!;
+    expect(panel.getAttribute('aria-hidden')).toBe('false');
+    expect(panel.querySelector('.u2')?.textContent).toBe('周报.docx');
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe(wordPreview);
+    expect(panel.querySelector('a[aria-label="新窗口打开"]')?.getAttribute('href')).toBe(wordPreview);
+    expect(panel.querySelector('iframe')).toBeNull();
+    const picker = panel.querySelector('select')!;
+    expect([...picker.options].map((option) => option.value)).toEqual([word.id, excel.id]);
+    await act(async () => panel.querySelector('img')!.dispatchEvent(new Event('error')));
+    expect(panel.querySelector('[role="status"]')?.textContent).toBe('预览图无法加载，可下载原文件查看。');
+    expect(panel.querySelector('img')).toBeNull();
+    expect(panel.querySelector('a[aria-label="新窗口打开"]')).toBeNull();
+    expect(host.querySelector('.btns a[download="周报.docx"]')?.getAttribute('href')).toBe(word.url);
+    expect(picker.value).toBe(word.id);
+    await act(async () => {
+      picker.value = excel.id;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(panel.querySelector('.u2')?.textContent).toBe('预算.xlsx');
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe(excelPreview);
+    expect(panel.querySelector('a[aria-label="新窗口打开"]')?.getAttribute('href')).toBe(excelPreview);
+  });
+
+  it.each([true, false])('文档任务结束后按截图元数据决定是否自动打开预览（有图 %s）', async (hasPreview) => {
+    const word: Task = { ...task, id: 'word-task', type: 'docx', status: 'running' };
+    const done: Task = { ...word, status: 'done', url: 'https://files.example.test/word-task/weekly.docx' };
+    const image = 'https://files.example.test/word-task/__checks/preview.png';
+    const result: Message = {
+      id: 2, conversationId: first.id, role: 'assistant', taskId: word.id, createdAt,
+      content: { type: 'task_result', taskId: word.id, status: 'done', url: done.url, summary: '已生成', screenshots: hasPreview ? [image] : [] },
+    };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [word] });
+    await render('/app?conversation=one');
+    const source = EventSourceStub.instances.find((item) => item.url.endsWith('/word-task/events'))!;
+    let settle!: (detail: ConversationDetail) => void;
+    load.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
+    await act(async () => source.emit({ v: 1, taskId: word.id, ts: createdAt, seq: 1, kind: 'done', data: { status: 'done', url: done.url } }));
+    const panel = host.querySelector('aside[aria-label="产物预览"]')!;
+    expect(panel.getAttribute('aria-hidden')).toBe('true');
+    await act(async () => settle({ conversation: first, messages: [result], tasks: [done] }));
+    expect(panel.getAttribute('aria-hidden')).toBe(String(!hasPreview));
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe(hasPreview ? image : undefined);
+  });
+
+  it('点空态的「做网页」打开模板，选模板后提示词进输入框，发送时不带类型（模型自己判断）', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] });
+    const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: { ...first, id: 'n1', title: '帮我做一个咖啡馆的介绍网站。' } });
+    const submit = vi.spyOn(api, 'submitMessage').mockResolvedValue({ message, task });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    await render('/app');
+    expect(host.textContent).toContain('有什么可以帮你');
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('做网页'))!.click());
+    expect(host.querySelector('[role="dialog"][aria-label="选择模板"]')).not.toBeNull();
+    await click('使用模板：街角咖啡馆');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息"]')!;
+    expect(area.value).toContain('[店名]');
+    await click('发送');
+    expect(create).toHaveBeenCalled();
+    expect(submit.mock.calls[0]?.[2]).toBeUndefined();
+    expect(submit.mock.calls[0]?.[1]).toContain('咖啡馆');
+  });
+
+  it('助手的普通回复按 Markdown 渲染并转义 HTML', async () => {
+    const reply: Message = { id: 9, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: ['你好！**可以**帮你：', '', '- 聊天', '- 做网页 <img src=x onerror=alert(1)>'].join('\n') } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [{ ...message, taskId: null }, reply], tasks: [] });
+    await render('/app?conversation=one');
+    const section = host.querySelector('section[aria-label="助手回复"]')!;
+    expect(section.querySelector('strong')?.textContent).toBe('可以');
+    expect(section.querySelectorAll('li')).toHaveLength(2);
+    expect(section.querySelector('img')).toBeNull();
+  });
+
+  it('历史回复带思考快照时，刷新后仍显示 Thought 行', async () => {
+    const reply: Message = { id: 9, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '答案', thought: { ms: 2400, text: '先想清楚再答' } } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [{ ...message, taskId: null }, reply], tasks: [] });
+    await render('/app?conversation=one');
+    const row = host.querySelector('.wb-turn-thought')!;
+    expect(row.textContent).toContain('Thought');
+    expect(row.textContent).toContain('2.4s');
+    expect(row.querySelector('.detail')?.textContent).toBe('先想清楚再答');
+  });
+
+  it('先说话再干活：模型宣布动手的那句话排在任务时间线前面', async () => {
+    const announce: Message = { id: 2, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '我先帮你做一版。' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [message, announce], tasks: [task] });
+    await render('/app?conversation=one');
+    const reply = host.querySelector('section[aria-label="助手回复"]')!;
+    const region = host.querySelector('section[aria-label$="任务进度"]')!;
+    expect(reply.textContent).toContain('我先帮你做一版');
+    expect(region).not.toBeNull();
+    expect(reply.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

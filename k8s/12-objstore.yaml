@@ -1,0 +1,78 @@
+# 对象存储：RustFS（S3 兼容，替代已停止发布镜像的 MinIO 社区版）
+# 代码一律用标准 S3 SDK 访问，以后换存储只改 endpoint。
+#
+# 依赖 Secret（不进 git，在服务器上直接创建）：
+#   kubectl -n fcloud create secret generic s3-credentials \
+#     --from-literal=access-key=... --from-literal=secret-key=...
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: fcloud
+spec:
+  type: ClusterIP
+  clusterIP: 10.43.100.20        # 固定 IP：宿主机 nginx 直接转发到这里
+  selector:
+    app: objstore
+  ports:
+    - { name: s3, port: 9000, targetPort: 9000 }
+    - { name: console, port: 9001, targetPort: 9001 }   # 管理后台，只能 port-forward 访问
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: objstore
+  namespace: fcloud
+spec:
+  serviceName: s3
+  replicas: 1
+  selector:
+    matchLabels:
+      app: objstore
+  template:
+    metadata:
+      labels:
+        app: objstore
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001             # 让挂进来的硬盘归 10001 所有，RustFS 才能写
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.7
+          ports:
+            - containerPort: 9000
+            - containerPort: 9001
+          env:
+            - { name: RUSTFS_VOLUMES, value: /data }
+            - { name: RUSTFS_ADDRESS, value: "0.0.0.0:9000" }
+            - { name: RUSTFS_CONSOLE_ENABLE, value: "true" }
+            - { name: RUSTFS_CONSOLE_ADDRESS, value: "0.0.0.0:9001" }
+            - { name: RUSTFS_OBS_LOGGER_LEVEL, value: warn }
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+            - name: RUSTFS_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: 9000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 9000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+  volumeClaimTemplates:            # 每个副本自动申请一块硬盘（PVC），Pod 重建后挂回同一块
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 20Gi

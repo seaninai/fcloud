@@ -1,0 +1,273 @@
+// 重活令牌接入 ops.withOp 的单测（开关默认关闭 → 行为与接入前一字不差）。
+//
+// 覆盖：
+//   1. 不传 heavyGate（= 开关关闭）→ 完全不申请令牌，行为与接入前一样
+//   2. 传了 heavyGate → 跑 fn 前后各申请 / 归还一次，且只对 isHeavy 的 kind 生效
+//   3. 拿不到令牌 → 照旧执行 fn（降级，不卡任务）
+//   4. 申请 / 归还抛错 → 都不影响任务（fn 的异常与返回值原样透传）
+//   5. fn 抛错时也要归还令牌（否则份额泄漏）
+//   6. 令牌排队耗时 / 降级标记（迁移 008）：拿到 / 超时降级 / 开关关 三种
+import { describe, expect, it } from 'vitest';
+import { createOpsRecorder, type OpsHeavyGate } from './ops.js';
+import type { Db } from '../db/mysql.js';
+
+interface Written {
+  kind: string;
+  ok: boolean;
+  tokenWaitMs?: number | null;
+  tokenDegraded?: boolean;
+}
+
+function harness() {
+  const written: Written[] = [];
+  const db = {
+    async insertTaskOp(op: Written) {
+      written.push(op);
+    },
+  } as unknown as Pick<Db, 'insertTaskOp'>;
+  return { db, written };
+}
+
+/** 记录申请 / 归还次数与 kind 的假闸门。 */
+function fakeGate(opts: {
+  heavy?: string[];
+  grant?: boolean;
+  throwOnAcquire?: boolean;
+  throwOnRelease?: boolean;
+} = {}) {
+  const heavy = new Set(opts.heavy ?? ['verify_browser', 'verify_document', 'render_video']);
+  const calls: Array<{ op: 'acquire' | 'release'; kind: string }> = [];
+  const gate: OpsHeavyGate = {
+    isHeavy: (kind) => heavy.has(kind),
+    async acquire(kind) {
+      calls.push({ op: 'acquire', kind });
+      if (opts.throwOnAcquire) throw new Error('模拟令牌系统挂了');
+      if (opts.grant === false) return null;
+      return async () => {
+        calls.push({ op: 'release', kind });
+        if (opts.throwOnRelease) throw new Error('模拟归还得失败');
+      };
+    },
+  };
+  return { gate, calls };
+}
+
+const sandbox = { sampleUsage: async () => ({ cpuUseMicros: 1, memPeakBytes: 1 }) };
+
+describe('heavy_wait 观测行（压测脚本按它算排队时间 / 降级次数）', () => {
+  it('拿到令牌：一行一个重活，带 task / kind / wait_ms / outcome', async () => {
+    const { db } = harness();
+    const { gate } = fakeGate();
+    const logs: string[] = [];
+    const recorder = createOpsRecorder(db, { warn() {}, info: (m) => logs.push(m) }, gate);
+
+    await recorder.withOp({ taskId: 'task-42', kind: 'render_video', sandbox }, async () => 'ok');
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^heavy_wait task=task-42 kind=render_video wait_ms=\d+ outcome=acquired$/);
+  });
+
+  it('降级：outcome=degraded，fn 照旧执行', async () => {
+    const { db } = harness();
+    const { gate } = fakeGate({ grant: false });
+    const logs: string[] = [];
+    const recorder = createOpsRecorder(db, { warn() {}, info: (m) => logs.push(m) }, gate);
+
+    await expect(
+      recorder.withOp({ taskId: 'task-7', kind: 'verify_document', sandbox }, async () => 'ok'),
+    ).resolves.toBe('ok');
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^heavy_wait task=task-7 kind=verify_document wait_ms=\d+ outcome=degraded$/);
+  });
+
+  it('非重活 kind 不打这一行（verify_video / exec_heavy 不占份额）', async () => {
+    const { db } = harness();
+    const { gate } = fakeGate();
+    const logs: string[] = [];
+    const recorder = createOpsRecorder(db, { warn() {}, info: (m) => logs.push(m) }, gate);
+
+    await recorder.withOp({ taskId: 't', kind: 'verify_video', sandbox }, async () => 'ok');
+    await recorder.withOp({ taskId: 't', kind: 'exec_heavy', sandbox }, async () => 'ok');
+
+    expect(logs).toEqual([]);
+  });
+});
+
+describe('开关关闭（不传 heavyGate）：行为与接入前一字不差', () => {
+  it('完全不申请令牌，只记一行 ops', async () => {
+    const { db, written } = harness();
+    const recorder = createOpsRecorder(db);
+    const result = await recorder.withOp(
+      { taskId: 't', kind: 'verify_browser', sandbox },
+      async () => 'report',
+    );
+    expect(result).toBe('report');
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ kind: 'verify_browser', ok: true });
+  });
+
+  // 迁移 008：开关关闭时 token_wait_ms 必须是 NULL（不适用），不是 0
+  it('开关关闭 → tokenWaitMs 为 null、tokenDegraded 为 false', async () => {
+    const { db, written } = harness();
+    const recorder = createOpsRecorder(db);
+    await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+    expect(written[0]!.tokenWaitMs).toBeNull();
+    expect(written[0]!.tokenDegraded).toBe(false);
+  });
+});
+
+describe('令牌排队耗时 / 降级（迁移 008）', () => {
+  it('拿到令牌：记录排队耗时，degraded = false', async () => {
+    const { db, written } = harness();
+    // 闸门里故意等 20ms，模拟「真的排了一小会儿队」
+    const gate: OpsHeavyGate = {
+      isHeavy: () => true,
+      async acquire() {
+        await new Promise((r) => setTimeout(r, 20));
+        return async () => {};
+      },
+    };
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+
+    const row = written[0]!;
+    expect(row.tokenDegraded).toBe(false);
+    expect(row.tokenWaitMs).not.toBeNull();
+    expect(row.tokenWaitMs!).toBeGreaterThanOrEqual(15); // 计时覆盖 acquire 本身
+    expect(row.tokenWaitMs!).toBeLessThan(200); // 只包 acquire，不把采样 / fn 算进去
+  });
+
+  it('立刻就拿到：记录 0（0 是有效样本，不是「不适用」）', async () => {
+    const { db, written } = harness();
+    const gate: OpsHeavyGate = { isHeavy: () => true, async acquire() { return async () => {}; } };
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+    expect(written[0]!.tokenWaitMs).toBe(0);
+    expect(written[0]!.tokenDegraded).toBe(false);
+  });
+
+  it('等超时降级（acquire 返回 null）：记录排队耗时，degraded = true，任务照常跑', async () => {
+    const { db, written } = harness();
+    const gate: OpsHeavyGate = {
+      isHeavy: () => true,
+      async acquire() {
+        await new Promise((r) => setTimeout(r, 20));
+        return null; // 等超时，没拿到
+      },
+    };
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    const result = await recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok');
+
+    expect(result).toBe('ok'); // 降级不卡任务
+    const row = written[0]!;
+    expect(row.tokenDegraded).toBe(true);
+    expect(row.tokenWaitMs!).toBeGreaterThanOrEqual(15);
+  });
+
+  it('申请抛错（令牌系统挂了）：按降级处理，degraded = true 且不抛', async () => {
+    const { db, written } = harness();
+    const gate: OpsHeavyGate = {
+      isHeavy: () => true,
+      async acquire() {
+        throw new Error('Redis 挂了');
+      },
+    };
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    const result = await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+
+    expect(result).toBe('ok');
+    expect(written[0]!.tokenDegraded).toBe(true);
+    expect(written[0]!.tokenWaitMs).not.toBeNull(); // 也记了「等了多久才失败」
+  });
+
+  it('非重活 kind：不申请令牌，tokenWaitMs 为 null', async () => {
+    const { db, written } = harness();
+    const gate: OpsHeavyGate = { isHeavy: () => false, async acquire() { return async () => {}; } };
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    await recorder.withOp({ taskId: 't', kind: 'verify_video', sandbox }, async () => 'ok');
+    expect(written[0]!.tokenWaitMs).toBeNull();
+    expect(written[0]!.tokenDegraded).toBe(false);
+  });
+});
+
+describe('开关打开：过闸门', () => {
+  it('重活 kind 申请并归还一次令牌', async () => {
+    const { db, written } = harness();
+    const { gate, calls } = fakeGate();
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    const result = await recorder.withOp(
+      { taskId: 't', kind: 'verify_browser', sandbox },
+      async () => 'report',
+    );
+
+    expect(result).toBe('report');
+    expect(calls).toEqual([
+      { op: 'acquire', kind: 'verify_browser' },
+      { op: 'release', kind: 'verify_browser' },
+    ]);
+    expect(written).toHaveLength(1);
+  });
+
+  it('非重活 kind（verify_video / exec_heavy）不过闸门', async () => {
+    const { db } = harness();
+    const { gate, calls } = fakeGate();
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    await recorder.withOp({ taskId: 't', kind: 'verify_video', sandbox }, async () => 'ok');
+    await recorder.withOp({ taskId: 't', kind: 'exec_heavy', sandbox }, async () => 'ok');
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('拿不到令牌（返回 null）→ 照旧执行 fn，不记错也不卡任务', async () => {
+    const { db, written } = harness();
+    const { gate } = fakeGate({ grant: false });
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    const result = await recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok');
+
+    expect(result).toBe('ok');
+    expect(written).toHaveLength(1);
+  });
+
+  it('申请令牌抛错 → 按拿不到处理，照旧执行 fn', async () => {
+    const { db } = harness();
+    const { gate } = fakeGate({ throwOnAcquire: true });
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    const result = await recorder.withOp({ taskId: 't', kind: 'verify_document', sandbox }, async () => 42);
+    expect(result).toBe(42);
+  });
+
+  it('归还抛错 → 不影响结果（租约到期会自动回收）', async () => {
+    const { db } = harness();
+    const { gate } = fakeGate({ throwOnRelease: true });
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    const result = await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+    expect(result).toBe('ok');
+  });
+
+  it('fn 抛错时也要归还令牌（否则份额泄漏），异常原样抛给上层', async () => {
+    const { db, written } = harness();
+    const { gate, calls } = fakeGate();
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+
+    await expect(
+      recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => {
+        throw new Error('验收脚本崩了');
+      }),
+    ).rejects.toThrow('验收脚本崩了');
+
+    // 归还发生在 finally 里：必须有一次 release
+    expect(calls).toEqual([
+      { op: 'acquire', kind: 'verify_browser' },
+      { op: 'release', kind: 'verify_browser' },
+    ]);
+    // 仍然记了一行 ok=false
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ kind: 'verify_browser', ok: false });
+  });
+});

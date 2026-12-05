@@ -1,0 +1,15 @@
+# 数据服务（MySQL / Redis / RabbitMQ / 对象存储）只允许 fcloud 命名空间里的 Pod 访问。
+# 宿主机 nginx 访问对象存储走节点本地流量，不受 Pod 级 NetworkPolicy 限制。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: data-same-namespace-only
+  namespace: fcloud
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [mysql, redis, rabbitmq, objstore] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}

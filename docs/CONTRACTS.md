@@ -1,0 +1,409 @@
+# 接口约定（CONTRACTS）
+
+各模块之间的**唯一约定**。api、worker、web 分别由不同的 agent 开发，只要都遵守这份文档，代码就能对上。
+修改本文档必须在 PR 中单独说明，并同步更新 `packages/shared` 里的类型。
+
+---
+
+## 1. 标识符
+
+| 对象 | 格式 | 例 |
+|---|---|---|
+| task id | ULID，**小写**，26 位 | `01jf3k8m2q7v9w0x4y5z6a7b8c` |
+| conversation id | ULID，小写 | 同上 |
+| user id / message id / artifact id | BIGINT 自增 | `42` |
+
+task id 会出现在产物网址里：`<FILES_BASE_URL>/<taskId>/`。
+
+---
+
+## 2. 数据库（MySQL 8.4）
+
+权威定义：`db/migrations/*.sql`（按文件名顺序执行，只增不改；要改表结构就新加一个迁移文件）。
+
+| 表 | 说明 |
+|---|---|
+| `users` | 用户。`role` = `user` / `admin`。三列可空的按用户限制覆盖（`max_running` / `submits_per_minute` / `daily_token_budget`，**NULL = 用全站默认**；0 非法；见 §7 的 PATCH 接口） |
+| `invite_codes` | 邀请码。`used_count < max_uses` 且未过期才可用 |
+| `conversations` | 会话（左侧列表里的一项），一个会话包含多轮 |
+| `messages` | 对话消息。`content` 是 JSON，见 §6 |
+| `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1） |
+| `artifacts` | 任务产物索引（对象存储中的文件） |
+
+**任务实测占用（issue #110）**：`tasks` 上有四列，worker 在写终态前从沙箱 cgroup 读一次，
+按环节记账，攒数据后再按类型调 requests / limits / 配额。
+
+| 列 | 含义 |
+|---|---|
+| `sandbox_cpu_ms` | **agent 阶段**的 CPU 毫秒（开始验收前的累计值 − 沙箱建好时） |
+| `sandbox_verify_cpu_ms` | **验收阶段**的 CPU 毫秒（任务结束时 − 开始验收前；真没跑验收 = 0） |
+| `sandbox_mem_peak_bytes` | cgroup 的 `memory.peak`（任务结束时读） |
+| `sandbox_wall_ms` | 任务 wall time（开始执行到写终态） |
+
+**四列都允许 NULL，含义是「读不到」（cgroup v1 老内核 / 权限 / 沙箱已崩），与 0 不同**
+（0 = 读到了但没消耗）。读不到**绝不能让任务失败**：采样失败只记一条 warn，任务照常写终态。
+
+**task 状态机**：
+
+```
+queued ──▶ running ──▶ verifying ──▶ done
+   │          │            │
+   └──────────┴────────────┴──▶ failed / canceled
+```
+
+- 只有 api 写 `queued`、`canceled`；其他状态只有 worker 写。
+- 终态（`done` / `failed` / `canceled`）不可再改。
+
+---
+
+## 3. 消息队列（RabbitMQ）
+
+| 队列 | durable | 说明 |
+|---|---|---|
+| `fcloud.tasks` | ✅ | 网站 / 幻灯片 / 审查任务。worker prefetch = 3（与沙箱配额对齐，issue #109） |
+| `fcloud.render` | ✅ | 视频渲染任务。worker prefetch = 1 |
+| `fcloud.retry` | ✅ | 延迟重试：`x-message-ttl=30000`，过期后死信回到 `x-dead-letter-routing-key` 指定的原队列 |
+
+使用默认 exchange（`""`），routing key = 队列名。**队列由 worker 启动时声明**（`assertQueue`，参数必须与上表一致）。
+
+**消息体**（JSON，`persistent: true`）：
+
+```json
+{ "v": 1, "taskId": "01jf...", "type": "site", "attempt": 1 }
+```
+
+- `type`：`site` | `video` | `slides` | `review` | `docx` | `xlsx`。`video` 进 `fcloud.render`，其余进 `fcloud.tasks`。
+  `docx` / `xlsx`（issue #44）产出单个 Office 文件，与 `site` / `slides` 共用任务队列。
+- 消息里**只放 id**，任务详情一律从 MySQL 读。
+- **worker 规则**：
+  1. 收到消息先查 MySQL：任务已是终态 → 直接 ack 并跳过（保证幂等）。
+  2. 任务结束（写入终态）之后才 ack。
+  3. 沙箱容量不足（`SandboxCapacityError`，issue #109）：**不 ack**，消息留在 worker 手里；任务状态回到 `queued`（`started_at` 清空，`/api/tasks/:id/queue` 因此仍显示排队位置），worker 内按退避（5s→30s）原地重试创建沙箱，同一队列内先来先做。超过上限（默认 30 分钟）才退回旧流程：`attempt` 保持不变发到 `fcloud.retry`，然后 ack 原消息。
+  4. 其他异常：`attempt < 3` → `attempt+1` 发到 `fcloud.retry`；否则写 `failed`。
+
+`fcloud.retry` 的声明：`{ durable: true, arguments: { "x-message-ttl": 30000, "x-dead-letter-exchange": "", "x-dead-letter-routing-key": "fcloud.tasks" } }`。（视频任务重试也回 `fcloud.tasks`，worker 收到 `type=video` 时再转发到 `fcloud.render`。）
+
+---
+
+## 4. Redis
+
+| key / 频道 | 类型 | 写入方 | 说明 |
+|---|---|---|---|
+| `auth:sess:<token>` | string(JSON) | api | `{"userId":1,"role":"user"}`，TTL 7 天 |
+| `progress:<taskId>` | pub/sub 频道 | worker | 实时进度事件（§5） |
+| `progress-log:<taskId>` | list | worker | 同样的事件 `RPUSH` 一份，`LTRIM -500 -1`，TTL 1 天。SSE 连接时先回放它，再订阅频道 |
+| `running:<userId>` | int | api `INCR` / worker `DECR` | 进行中的任务数。上限 = `users.max_running`，NULL 时用 2（`LIMITS.maxRunningPerUser`）。worker 在任务进入终态时 `DECR`；api 取消排队中的任务时 `DECR` |
+| `rl:submit:<userId>:<YYYYMMDDHHmm>` | int | api | 每分钟提交次数。上限 = `users.submits_per_minute`，NULL 时用 6（`LIMITS.submitsPerMinute`）；TTL 120s |
+| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每轮 agent 循环检查 |
+| `tokens:<YYYYMMDD>` | int | api / worker | 当日 token 总用量（`INCRBY`），超过 `DAILY_TOKEN_BUDGET`（全站总闸）后 worker 暂停领新任务 |
+| `tokens:<YYYYMMDD>:u:<userId>` | int | api / worker | **单个用户**当日用量（issue #77），超过该用户的 `daily_token_budget`（NULL 时用 `DAILY_TOKEN_BUDGET_PER_USER`）只拦这个用户。TTL = 次日 UTC 零点 + 1 小时，跨天自动过期 |
+
+---
+
+## 5. 进度事件（worker → Redis → api → 浏览器 SSE）
+
+```ts
+interface ProgressEvent {
+  v: 1;
+  taskId: string;
+  seq: number;          // 每个任务内从 1 递增
+  ts: string;           // ISO 时间
+  kind: 'status' | 'step' | 'tool' | 'log' | 'artifact' | 'error' | 'done';
+  data: unknown;        // 见下表
+}
+```
+
+| kind | data | 说明 |
+|---|---|---|
+| `status` | `{ status: TaskStatus }` | 状态变化 |
+| `step` | `{ title: string }` | 给人看的步骤，如"正在写 index.html" |
+| `tool` | `{ name: string, summary: string, ok: boolean, durationMs: number }` | 工具调用摘要（不含大段输出） |
+| `log` | `{ text: string }` | 截断到 2000 字符 |
+| `artifact` | `{ kind: ArtifactKind, url: string \| null }` | 产物已上传 |
+| `error` | `{ message: string }` | 出错（任务不一定结束） |
+| `text` | `{ delta: string }` | **对话回合的流式文本增量**（issue #43，见下） |
+| `done` | `{ status: 'done' \| 'failed' \| 'canceled', url: string \| null }` | 最后一个事件，SSE 收到后关闭 |
+
+api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；支持 `Last-Event-ID` 断线续传。
+
+### 5.1 对话回合（issue #43）
+
+普通消息先跑一个**不起沙箱**的轻量回合；只有模型调用 `build` 工具才建任务。
+
+**回合事件**（`turnId` 替代 `taskId`，其余字段形状不变）：
+
+```ts
+{ v: 1, turnId: string, seq: number, ts: string, kind: 'text', data: { delta: string } }
+```
+
+- `delta` 是**新增的那一小段**文本（不是累积全文）。前端按 `seq` 顺序拼接即得完整回复。
+- 订阅后**第一条事件是 `status`**（`data: { status: 'running' }`），在 202 返回前就已写入，
+  所以拿到 `turn.id` 立刻订阅不会 404。
+- 结束事件 `kind: 'done'`，`data` 为 `{ status: 'done' | 'failed', taskId: string | null, error?: string }`：
+  - `taskId` 非 null → 模型决定动手，已建好任务；前端应转到 `/api/tasks/<taskId>/events` 订阅任务进度。
+  - `taskId` 为 null → 这轮只是聊天，没有起沙箱（或建任务时 running 配额已满，此时 text 里会说清）。
+- 回合结束后写一条 `assistant` + `{ type: 'text', text: <完整回复> }` 消息（刷新页面还能看到）。
+- 事件存在 `progress-log:<turnId>`（同样的 LTRIM 500 / TTL 1 天），所以晚连也能回放。
+
+**订阅**：`GET /api/turns/:turnId/events?conversationId=<id>`（SSE，格式同上，见 §7）。
+
+**历史预算（issue #74）**：发给模型的历史按估算 token 裁剪，不再全量发送。
+
+- 预算 = `LLM_CONTEXT_WINDOW × CHAT_HISTORY_BUDGET_RATIO`（默认 200000 × 0.5 = 100000 估算 token）。
+- 估算口径与 worker 一致：CJK 1 字符 ≈ 1 token，其余 4 字符 ≈ 1 token。
+- 按**整轮**保留最近若干轮（最后一条用户消息及其之后无条件保留）；更早的部分换成一条
+  `role: 'user'` 的确定性摘要（开头 `[历史摘要]`），内容是较早轮次里用户原话前 80 字
+  + 每个任务的 `task_result.summary` 一行。**不调模型**。
+- 单条超长的用户消息截短（保留开头与结尾，中间标注省略字数），不整条丢掉。
+- 裁剪后历史的第一条一定是 `user`（摘要本身，或最早保留的那轮用户消息）。
+
+---
+
+## 6. 消息内容（messages.content）
+
+```ts
+type MessageContent =
+  | { type: 'text'; text: string
+      // issue #82 新增（可选，向后兼容）：
+      thought?: { ms: number; text: string }              // 对话回合的思考快照（只用于显示）
+      sources?: MemorySource[] }                           // 本轮用到的记忆 / 过去的对话（§7.1）
+  | { type: 'task_result'; taskId: string; status: 'done' | 'failed' | 'canceled'; url: string | null; summary: string
+      // issue #40 新增（可选，向后兼容）：
+      checks?: Array<{ name: string; ok: boolean; detail?: string }>   // FinalCheck 验收结果
+      screenshots?: string[] }                                          // 桌面/手机截图 URL
+  | { type: 'uploads'; uploadIds: string[] };
+```
+
+`role`：`user` | `assistant` | `tool` | `system`。worker 写入 agent 的最终回复（`assistant` + `task_result`）；中间的工具调用记录可以存 `tool`，web 默认折叠显示。
+
+### 6.1 产物 URL 口径（issue #44）
+
+| 任务类型 | `task.url` 指向 | 说明 |
+|---|---|---|
+| `site` / `slides` | `<FILES_BASE_URL>/<taskId>/` | 目录，服务端补 `index.html` |
+| `video` | `<FILES_BASE_URL>/<taskId>/` | 目录，前端在其中找 `*.mp4` |
+| `docx` / `xlsx` | `<FILES_BASE_URL>/<taskId>/<文件名>` | **文件本身**，可直接下载 |
+
+`docx` / `xlsx` 的卡片预览图与其它类型一致，走 `task_result.screenshots`
+（LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里会有 `verify.docx.*` / `verify.xlsx.*`。
+
+---
+
+## 7. HTTP API（api 服务）
+
+- 前缀 `/api`，JSON。登录态：Cookie `fc_sess`（HttpOnly、Secure、SameSite=Lax），值是 `auth:sess:<token>` 里的 token。
+- 错误统一格式：`{ "error": { "code": "RATE_LIMITED", "message": "..." } }`。
+- 状态码：400 参数错误，401 未登录，403 无权限，404 不存在，409 状态冲突，429 超出限制。
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/healthz` | — | `{ ok: true }`（不在 `/api` 下，k8s 探针用） |
+| POST | `/api/auth/register` | `{ inviteCode, email, password }` | 201 `{ user }` + Cookie |
+| POST | `/api/auth/login` | `{ email, password }` | 200 `{ user }` + Cookie |
+| POST | `/api/auth/logout` | — | 204 |
+| GET | `/api/me` | — | `{ user }` |
+| GET | `/api/conversations` | — | `{ conversations: Conversation[] }`（按 updated_at 倒序） |
+| POST | `/api/conversations` | `{ title? }` | 201 `{ conversation }` |
+| GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks }` |
+| DELETE | `/api/conversations/:id` | — | 204（软删除） |
+| POST | `/api/conversations/:id/messages` | `{ text, taskType?: TaskType, uploadIds?: string[] }` | 不带 `taskType`：202 `{ message, turn }`（**对话回合，不起沙箱**）；带 `taskType`：202 `{ message, task }`（直接建任务并入队） |
+| GET | `/api/turns/:turnId/events?conversationId=<id>` | — | SSE `event: progress`（对话回合事件流，§5.1）。必须带 `conversationId` 且该会话属于当前用户，否则 404 |
+| GET | `/api/tasks/:id` | — | `{ task }` |
+| GET | `/api/tasks/:id/events` | — | SSE（§5） |
+| GET | `/api/tasks/:id/queue` | — | 200 `{ position, etaMinutes }`（#84）。position = 同一队列（video 走 render，其余走 tasks）里比本任务早创建、仍 queued 的任务数；etaMinutes = position × 最近 20 个 done 任务平均运行时长，无样本为 null；本任务不在 queued 时两者都为 null。只给数字，不含别人任务内容 |
+| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每轮检查 |
+| POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn }`（预签名 PUT，上限 50MB） |
+| GET | `/api/admin/stats` | — | 用户数、今日任务数、各状态数量、今日 token、存储占用 |
+| GET | `/api/admin/users` | — | `{ users }`。每行是公开字段 + `limits: { maxRunning, submitsPerMinute, dailyTokenBudget }`（**原始覆盖值，null = 用全站默认**） |
+| PATCH | `/api/admin/users/:id/limits` | `{ maxRunning?, submitsPerMinute?, dailyTokenBudget? }`（正整数或 null；只带要改的项） | 200 `{ user }`（形状同上）。null = 恢复默认；非管理员 403；用户不存在 404；值非法 / 未知字段 / 空请求体 400。改动写日志（adminId / targetUserId / before → after） |
+| GET | `/api/admin/tasks?status=&limit=` | — | `{ tasks }` |
+| POST | `/api/admin/invites` | `{ maxUses?: number, expiresInDays?: number }` | 201 `{ invite }`（含 code） |
+| GET | `/api/admin/invites` | — | `{ invites }` |
+
+`/api/admin/*` 要求 `role = admin`。第一个管理员用命令行创建：`npm run -w api create-admin -- <email>`（打印一次性密码）。
+
+---
+
+## 7.1 长期记忆（issue #82）
+
+照 ChatGPT saved memories / Claude memory：记忆是**主题条目列表**，独立于会话存储；删会话不删记忆；
+无痕会话**不读、不写、不被搜索**。
+
+```ts
+interface UserMemory { id: number; topic: string; content: string;            // content ≤ 200 字
+                       sourceConversationId: string | null; createdAt: string; updatedAt: string }
+interface MemorySettings { memoryEnabled: boolean; chatSearchEnabled: boolean } // 默认都是 true
+type MemorySource = { kind: 'memory'; id: number; topic: string }
+                  | { kind: 'chat'; conversationId: string; title: string };
+```
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/memory` | — | `{ settings, memories, maxMemories }`（每人上限 50） |
+| PUT | `/api/memory/settings` | `{ memoryEnabled?, chatSearchEnabled? }` | `{ settings }` |
+| DELETE | `/api/memory/:id` | — | 204（别人的 id → 404，**不是** 200） |
+| DELETE | `/api/memory` | — | 204（清空） |
+
+- 创建会话时 `POST /api/conversations` 可带 `incognito: true`；会话对象里返回 `incognito`。
+- 写入只发生在**对话回合**里（模型自己调 `remember({topic, content})` / `forget({id? | keyword?})`），
+  任务里没有写记忆的工具（worker 只读）。
+- 对话模型在需要时调 `search_past_chats({query})`：只搜**本人**、**非无痕**的其它会话，
+  最多 5 条片段。`chatSearchEnabled=false` 时不提供该工具。
+- 回合用到记忆 / 检索结果时，`assistant` 的 `text` 消息带 `sources: MemorySource[]`（前端显示「已用记忆」）。
+- 注入的「关于这个用户」段（记忆 + 从 tasks 表统计的最常做类型 / 最近 3 个任务）总长 ≤ 500 估算 token，
+  **不调模型**；`memoryEnabled=false` 或会话无痕时不注入。
+- 敏感信息（证件号 / 手机号 / 银行卡 / 密码密钥令牌 / 健康医疗）**永远不写入**：应用侧正则拦截 +
+  提示词明确禁止，两层都覆盖。
+
+---
+
+## 8. 对象存储（S3 兼容）
+
+| bucket | 路径 | 写入方 | 公开 |
+|---|---|---|---|
+| `sites` | `<taskId>/...` | worker | ✅ 通过 `FILES_BASE_URL/<taskId>/` 只读 |
+| `src` | `<conversationId>.tar.gz` | worker | ❌ 会话的最新源码，下一轮任务从这里恢复 |
+| `uploads` | `<uploadId>/<filename>` | 浏览器（预签名 PUT） | ❌ |
+
+- 上传到 `sites` 时**必须设置正确的 `Content-Type`**（html / css / js / mp4 / png ...），否则浏览器无法正确显示。
+- 一律使用 `@aws-sdk/client-s3`，`forcePathStyle: true`。
+
+### 8.1 任务记忆（issue #81）
+
+每个任务是一次性 agent，结束后工作上下文就没了。为了「再改一下」的下一轮能知道
+**为什么这么设计、哪些方案试过失败、验收出过什么问题**，worker 维护两份记忆：
+
+| 记忆 | 位置 | 生命周期 | 对外 |
+|---|---|---|---|
+| 工程笔记 | 沙箱 `/workspace/.fcloud/NOTES.md` + `src/<conversationId>.tar.gz` 里 | 每轮覆盖更新 | **绝不发布** |
+| 交接摘要 | MySQL `tasks.handoff` | 每个任务一行，只带**最近一个** | 不外露 |
+
+**工程笔记**：固定四节（做了什么 / 关键设计决定及原因 / 试过但放弃的方案 / 已知问题与下一步），
+≤ 1500 字，**覆盖更新**而不是追加。所有任务类型的系统提示词都带这条要求
+（`worker/src/agent/prompts.ts` 的 `systemPromptForTask` 统一追加）。
+任务开始时若从 `src` 恢复出了笔记，内容会作为「上一轮的工程笔记」注入到**本轮提示词之前**，
+并要求模型先读完再动手。
+
+**交接摘要**：agent 在任务中触发上下文压缩时，把最后一份 9 段摘要（`compact.ts`）存进
+`tasks.handoff`（≤ 4000 字）。同一会话的下一个任务带最近一个已结束任务的 handoff。
+
+**验收回修**：验收不通过的那几轮，问题清单由程序确定性写入笔记的「已知问题与下一步」
+（`mergeFixIssues`），不依赖模型自觉记录。
+
+**安全**：笔记里禁止写密钥 / 令牌 / 内网地址（提示词明确要求）。上传产物时
+**必须排除 `.fcloud/`**（`filterArtifactFiles`）—— 它只在沙箱和私有 `src` 桶里，
+一旦漏进 `sites` 就等于把内部设计笔记公开了。
+
+---
+
+## 9. 沙箱接口（worker 内部）
+
+worker 的 agent 逻辑**只能通过这个接口**操作沙箱。开发环境用 Docker 实现（`SANDBOX_DRIVER=docker`），线上用 k8s 实现（`SANDBOX_DRIVER=k8s`，由维护者实现）。
+
+```ts
+interface SandboxDriver {
+  /**
+   * 容量不足时抛 SandboxCapacityError；等就绪超时抛 SandboxReadyTimeoutError（issue #66）。
+   * onProgress 是慢启动阶段的提示（线上首次拉沙箱镜像要几分钟），
+   * 驱动在拉镜像期间每 30 秒调一次；worker 把它转成 `step` 事件。
+   */
+  create(opts: {
+    taskId: string;
+    profile: 'build' | 'office' | 'render';
+    onProgress?: (message: string) => void | Promise<void>;
+  }): Promise<Sandbox>;
+}
+
+interface Sandbox {
+  readonly id: string;
+  /**
+   * 在 /workspace 下执行 shell 命令。超时会杀掉进程并返回 exitCode = -1。
+   *
+   * **含管道（`|`）的命令用 `bash -o pipefail` 执行**（issue #138）：管道里任一段失败
+   * 都会体现在 exitCode 上。之前的 `sh -c` 只取管道最后一段的状态，于是
+   * `python3 ... | tail` 在 python3 不存在时也报 exit 0，模型误以为成功。
+   * 不含管道的命令仍走 `sh`（`grep` 无匹配仍是 1、`cmd || true` 仍是 0，行为不变）。
+   */
+  exec(cmd: string, opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }): Promise<ExecResult>;
+  writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  readFile(path: string): Promise<Uint8Array>;
+  /** 把 tar.gz 解压到沙箱目录 */
+  putArchive(dir: string, tarGz: Uint8Array): Promise<void>;
+  /** 把沙箱目录打包成 tar.gz */
+  getArchive(dir: string): Promise<Uint8Array>;
+  /**
+   * 读 cgroup 实测占用（issue #110 第 2 步）：CPU 累计微秒 + 内存峰值字节。
+   * **读不到返回 null，不要抛**：它在任务收尾路径上被调用，抛错会毁掉一个本来成功的任务。
+   * 可选方法：老驱动没有时调用方按「读不到」处理。
+   */
+  sampleUsage?(): Promise<{ cpuUseMicros: number | null; memPeakBytes: number | null }>;
+  /** 必须在 finally 中调用 */
+  destroy(): Promise<void>;
+}
+
+interface ExecResult { exitCode: number; stdout: string; stderr: string; durationMs: number }
+```
+
+- 沙箱工作目录 `/workspace`，以非 root 用户运行，可访问公网（npm），**不能**访问任何内部服务。
+- 沙箱里**没有任何密钥**。LLM 调用、S3 上传都在 worker 进程里做。
+- `site`、`slides`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx` 使用 `office`（1Gi / 0.5 核），`video` 使用 `render`（1.5Gi / 1.5 核）。
+
+### 9.1 按工具调用记录重活占用（issue #115）
+
+`task_ops` 表（迁移 007）每行 = 一次重活，kind 取值
+`verify_browser` / `verify_document` / `verify_video` / `render_video` / `exec_heavy`。
+`cpu_ms` / `mem_peak_bytes` / `wall_ms` 都可为 NULL（cgroup 读不到），**NULL ≠ 0**。
+
+**给其他模块用的接口——Codex 的 `render_video` 工具（#114）请照这个签名调用：**
+
+```ts
+// worker/src/agent/ops.ts
+type OpKind = 'verify_browser' | 'verify_document' | 'verify_video' | 'render_video' | 'exec_heavy';
+
+interface RecordOpInput {
+  taskId: string;
+  kind: OpKind;
+  start?: SandboxSample | null;   // 开始前采样；读不到 / 不传都按 null
+  end?: SandboxSample | null;     // 结束后采样
+  wallMs?: number | null;         // 这一段的挂钟耗时
+  ok?: boolean;                   // 默认 true
+  detail?: string | null;         // 附加说明（exec_heavy 放命令），自动截断到 200 字
+}
+
+interface OpsRecorder {
+  /** 只落库；**从不抛**（失败只 warn）。 */
+  recordOp(input: RecordOpInput): Promise<void>;
+  /** 开始采样 → fn() → 结束采样 → 落库。fn 的异常原样抛出，采样 / 落库失败吞成 warn。 */
+  withOp<T>(input: WithOpInput, fn: () => Promise<T>): Promise<T>;
+}
+
+// lifecycle 里建好并暴露：const { handle, finish, ops } = createLifecycle(deps)
+```
+
+`withOp` 的 `ok` 可以传函数（验收报告这类「fn 正常返回但结果不合格」的场景）：
+`withOp({ taskId, kind: 'render_video', sandbox, ok: (r) => (r as {ok:boolean}).ok }, () => renderVideo(...))`。
+`fn` 抛错时仍会记一行 `ok=false`，然后异常继续往上抛——**统计绝不影响任务结局**。
+
+两个接口（管理员）：
+
+| 方法 | 路径 | 响应 |
+|---|---|---|
+| GET | `/api/admin/tasks/:id/ops` | `{ ops: TaskOp[] }`（按 id 升序；任务 ID 非法 → 400） |
+| GET | `/api/admin/ops-stats` | `{ days: 7, kinds: OpKindStats[] }`。每个 kind 都有：`count`（含 NULL 样本）、`cpuSamples/memSamples/wallSamples`（有值样本数）、`cpuMs/memPeakBytes/wallMs` 各自的 `{ avg, p90 }`；以及**令牌两项**：`tokenWaitSamples`（有排队样本数）、`tokenWaitMs` 的 `{ avg, p90 }`、`tokenDegraded`（降级次数） |
+| GET | `/api/admin/heavy-tokens` | `{ enabled, total, used, queued, error? }`。重活令牌的实时状态：`enabled` 来自 `HEAVY_TOKEN_ENABLED`（与 worker 同源，没设 = false）；未启用时 `total/used/queued` 都是 `null`；启用时 `used` 只算未过期租约（`heavy:leases` + `heavy:leases:w`），`queued` 只算存活条目（`heavy:queue` + `heavy:alive:*`）。读 Redis 失败仍返回 200 并带 `error`（不让后台整页报错） |
+
+**令牌指标的列语义（迁移 008）**：`task_ops.token_wait_ms` 是「拿令牌排队等了多久」，
+`token_degraded` = 1 表示「等超时没拿到令牌就照常执行」。
+
+- `token_wait_ms` **NULL = 不适用**（开关关闭、或该 kind 不占令牌）；`0` 是有效样本（申请了立刻就拿到）。
+- `token_degraded` 不区分开关关闭：没降级就是 0。
+- `/api/admin/ops-stats`：`tokenWaitMs` 的 `{ avg, p90 }` 里 NULL 不计入（与 cpu_ms 同口径）；
+  `tokenDegraded` 是**次数**而不是 avg/p90。
+
+P90 用最近秩法（排序后第 `ceil(0.9*n)` 个）；NULL 不计入 avg / p90，没有样本时两者都是 `null`（不是 0）。
+
+---
+
+## 10. 环境变量
+
+见 `.env.example`。线上由 k8s Secret / ConfigMap 注入，代码里不得写死任何地址或密钥。

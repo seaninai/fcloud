@@ -1,0 +1,95 @@
+# api：HTTP 接口 + 网页静态文件。宿主机 nginx 通过固定 ClusterIP 转发到这里。
+# 镜像标签部署时替换为具体 commit（scripts/deploy.sh），不用 latest。
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: fcloud
+spec:
+  type: ClusterIP
+  clusterIP: 10.43.100.10
+  selector:
+    app: api
+  ports:
+    - { name: http, port: 8000, targetPort: 8000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: fcloud
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # 先起新的再停旧的，不断线
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      # 「系统」页要读节点 / Pod / 指标（issue #37），所以挂上 SA token（见 04-api-monitor-rbac.yaml）。
+      # 权限是只读的：两个命名空间的 pods/resourcequotas + 集群级 nodes + metrics.k8s.io。
+      serviceAccountName: fcloud-api
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      # 每次部署先跑数据库迁移（幂等，有锁），失败则新版本不启动
+      initContainers:
+        - name: migrate
+          image: ghcr.io/seaninai/fcloud-api:IMAGE_TAG
+          command: ["node", "api/dist/migrate.js"]
+          envFrom:
+            - configMapRef: { name: fcloud-config }
+            - secretRef: { name: fcloud-app }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+      containers:
+        - name: api
+          image: ghcr.io/seaninai/fcloud-api:IMAGE_TAG
+          ports:
+            - { name: http, containerPort: 8000 }
+          envFrom:
+            - configMapRef: { name: fcloud-config }
+            - secretRef: { name: fcloud-app }
+            # #43 对话回合在 api 里直接调模型；与 worker 共用同一份密钥，缺了只是对话回一句人话、不崩
+            - secretRef: { name: fcloud-llm, optional: true }
+          env:
+            # 「系统」页用 fetch 调 API server 时要校验集群 CA（SA 目录由 kubelet 挂载）。
+            # Node 对不存在的 NODE_EXTRA_CA_CERTS 只会静默忽略，所以路径固定、不拼变量。
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            # Argon2 每次哈希约 19MiB，留余量；cpu 请求 200m：满载时网页 / 接口仍优先于沙箱
+            requests: { cpu: 200m, memory: 128Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }

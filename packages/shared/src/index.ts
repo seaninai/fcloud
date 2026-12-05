@@ -1,0 +1,412 @@
+// @fcloud/shared — 与 docs/CONTRACTS.md 一一对应的类型和常量。
+// 修改这里必须同时修改 CONTRACTS.md，并在 PR 中说明。
+
+// ---------- 基本枚举 ----------
+// docx / xlsx 是 Office 文档类产物（issue #44）：worker 生成真实 .docx / .xlsx，
+// 验收阶段解析回读 + LibreOffice 转图预览。与 site / slides 走同一条任务队列。
+export const TASK_TYPES = ['site', 'video', 'slides', 'review', 'docx', 'xlsx'] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+/** 产出单个 Office 文件的任务类型（不是站点、不是视频）。 */
+export const OFFICE_TASK_TYPES = ['docx', 'xlsx'] as const;
+export type OfficeTaskType = (typeof OFFICE_TASK_TYPES)[number];
+export const isOfficeTaskType = (type: TaskType): type is OfficeTaskType =>
+  (OFFICE_TASK_TYPES as readonly string[]).includes(type);
+
+export const TASK_STATUSES = ['queued', 'running', 'verifying', 'done', 'failed', 'canceled'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TERMINAL_STATUSES: readonly TaskStatus[] = ['done', 'failed', 'canceled'];
+export const isTerminal = (s: TaskStatus): boolean => TERMINAL_STATUSES.includes(s);
+
+// docx / xlsx 是「下载类」产物（issue #44）：URL 直接指向文件本身，不是目录。
+export const ARTIFACT_KINDS = ['site', 'video', 'docx', 'xlsx', 'report', 'src', 'upload', 'screenshot'] as const;
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+
+export type UserRole = 'user' | 'admin';
+export type MessageRole = 'user' | 'assistant' | 'tool' | 'system';
+
+// ---------- 队列（CONTRACTS §3） ----------
+export const QUEUES = {
+  tasks: 'fcloud.tasks',
+  render: 'fcloud.render',
+  retry: 'fcloud.retry',
+} as const;
+
+export const QUEUE_OPTIONS = {
+  [QUEUES.tasks]: { durable: true },
+  [QUEUES.render]: { durable: true },
+  [QUEUES.retry]: {
+    durable: true,
+    arguments: {
+      'x-message-ttl': 30_000,
+      'x-dead-letter-exchange': '',
+      'x-dead-letter-routing-key': QUEUES.tasks,
+    },
+  },
+} as const;
+
+export const MAX_TASK_ATTEMPTS = 3;
+
+/**
+ * 队列消息体（CONTRACTS §3）。**唯一**定义在这里：
+ * api 用它构造、worker 用它解析（issue #67）。
+ *
+ * 历史教训：这两边曾经各写一份格式，worker 里还有一份写死的类型清单；
+ * #44 加 docx/xlsx 时 worker 那份没改，线上 xlsx 任务被当毒消息 ack 掉、
+ * 永远停在 queued（#63）。所以类型与解析都收在这里，别处不要再写第二份。
+ */
+export interface TaskMessage {
+  v: 1;
+  taskId: string;
+  type: TaskType;
+  attempt: number;
+}
+
+/** 构造一条任务消息（api 发消息时用；字段顺序固定，便于日志对比）。 */
+export function taskMessage(taskId: string, type: TaskType, attempt: number): TaskMessage {
+  return { v: 1, taskId, type, attempt };
+}
+
+/**
+ * 解析任务消息：输入 broker 给的 Buffer（或等价的字符串），
+ * 形状不对返回 null（调用方据此判毒消息）。
+ *
+ * 纯函数：不碰网络、不抛异常、不依赖 Buffer 以外的东西，
+ * 所以 api 的集成测试可以直接拿真实队列里的消息喂它（issue #67 的验收方式）。
+ */
+export function parseTaskMessage(raw: Buffer | string | null | undefined): TaskMessage | null {
+  if (raw === null || raw === undefined) return null;
+  const text = typeof raw === 'string' ? raw : raw.toString();
+  if (text.trim() === '') return null;
+  try {
+    const obj = JSON.parse(text) as Partial<TaskMessage> | null;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    if (obj.v !== 1) return null;
+    if (typeof obj.taskId !== 'string' || obj.taskId === '') return null;
+    // 类型清单只认 TASK_TYPES 一处：新增类型时这里自动跟上
+    if (typeof obj.type !== 'string' || !(TASK_TYPES as readonly string[]).includes(obj.type)) return null;
+    const attempt = Number(obj.attempt);
+    if (!Number.isFinite(attempt) || attempt < 0) return null;
+    return { v: 1, taskId: obj.taskId, type: obj.type as TaskType, attempt: Math.trunc(attempt) };
+  } catch {
+    return null;
+  }
+}
+
+export const queueForType = (type: TaskType): string =>
+  type === 'video' ? QUEUES.render : QUEUES.tasks;
+
+// ---------- Redis（CONTRACTS §4） ----------
+export const REDIS_KEYS = {
+  authSession: (token: string) => `auth:sess:${token}`,
+  progressChannel: (taskId: string) => `progress:${taskId}`,
+  progressLog: (taskId: string) => `progress-log:${taskId}`,
+  running: (userId: number | string) => `running:${userId}`,
+  rateLimitSubmit: (userId: number | string, minute: string) => `rl:submit:${userId}:${minute}`,
+  cancel: (taskId: string) => `cancel:${taskId}`,
+  /** 全站当日 token 总量（issue #77 之前就有的口径）。 */
+  tokensDaily: (yyyymmdd: string) => `tokens:${yyyymmdd}`,
+  /**
+   * 单个用户当日 token 用量（issue #77）。
+   * 带 TTL（到次日 UTC 零点 + 1 小时），跨天自动过期，不需要定时清理。
+   */
+  tokensDailyPerUser: (yyyymmdd: string, userId: number | string) => `tokens:${yyyymmdd}:u:${userId}`,
+} as const;
+
+export const LIMITS = {
+  maxRunningPerUser: 2,
+  submitsPerMinute: 6,
+  sessionTtlSeconds: 7 * 24 * 3600,
+  progressLogMax: 500,
+  progressLogTtlSeconds: 24 * 3600,
+  logTextMax: 2000,
+  uploadMaxBytes: 50 * 1024 * 1024,
+  /**
+   * 按用户每日 token 计数的键在「次日 UTC 零点」之后还留多久（issue #77）。
+   * 留 1 小时是为了让跨天边界附近的请求仍能读到当天的值，而不是零点一到就丢。
+   */
+  tokensPerUserTtlGraceSeconds: 3600,
+} as const;
+
+/**
+ * 按用户 token 键的过期时间（unix 秒）：次日 UTC 零点 + 宽限 1 小时（issue #77）。
+ * 两个服务都要算同一个值，所以放在 shared 里，避免 api / worker 各写一份漂移。
+ */
+export function tokensPerUserExpiryEpoch(now: Date = new Date()): number {
+  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0);
+  return Math.floor(midnight / 1000) + LIMITS.tokensPerUserTtlGraceSeconds;
+}
+
+// ---------- 进度事件（CONTRACTS §5） ----------
+export type ProgressEvent =
+  | ProgressBase<'status', { status: TaskStatus }>
+  | ProgressBase<'step', { title: string }>
+  /** target：工具的关键参数（文件路径 / 命令 / 网址），前端据此显示成「Write index.html」这类行；老事件没有。 */
+  | ProgressBase<'tool', { name: string; summary: string; ok: boolean; durationMs: number; target?: string }>
+  /** 模型思考：live=true 是进行中的快照（只带结尾一小段），否则是一轮结束（耗时 + 截断正文），前端显示成「Thought · Ns」。 */
+  | ProgressBase<'thought', { ms: number; text: string; live?: boolean }>
+  | ProgressBase<'log', { text: string }>
+  | ProgressBase<'artifact', { kind: ArtifactKind; url: string | null }>
+  | ProgressBase<'error', { message: string }>
+  | ProgressBase<'done', { status: 'done' | 'failed' | 'canceled'; url: string | null }>
+  /**
+   * 对话回合的流式文本增量（issue #43）。`delta` 是**新增的那一小段**，
+   * 前端按顺序拼接即得完整回复。整段结束后 worker/api 会写一条 assistant `text` 消息。
+   */
+  | ProgressBase<'text', { delta: string }>;
+
+interface ProgressBase<K extends string, D> {
+  v: 1;
+  taskId: string;
+  seq: number;
+  ts: string;
+  kind: K;
+  data: D;
+}
+
+// ---------- 消息内容（CONTRACTS §6） ----------
+
+/**
+ * 单项验收结果（issue #40）。
+ * name 用 verify.* 命名（与进度事件 tool.name 一致），detail 是给人看的一句话。
+ */
+export interface VerifyCheck {
+  name: string;
+  ok: boolean;
+  detail?: string;
+}
+
+export type MessageContent =
+  /** thought：对话回合结束时的思考快照（只用于显示，不进模型上下文）。 */
+  | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[] }
+  | {
+      type: 'task_result';
+      taskId: string;
+      status: 'done' | 'failed' | 'canceled';
+      url: string | null;
+      summary: string;
+      /**
+       * FinalCheck 浏览器验收的结构化结果（issue #40）。
+       * 前端按它渲染「FinalCheck 验收通过 · 打开页面 · 截图 · 链接检查」。
+       * 可选：老任务没有这项，视频任务只有 verify.video 一条。
+       */
+      checks?: VerifyCheck[];
+      /** 截图产物 URL（桌面 / 手机各一张）。顺序与 checks 无关。 */
+      screenshots?: string[];
+    }
+  | { type: 'uploads'; uploadIds: string[] };
+
+// ---------- 对话回合（CONTRACTS §8.6，issue #43） ----------
+/**
+ * 一条用户消息的「对话回合」：先跑一个**不起沙箱**的轻量 LLM 回合，
+ * 直接流式回答；只有当模型调用 `build` 工具时才建 task、起沙箱、走 agent + 验收。
+ */
+/**
+ * 对话回合里模型可以选的产物类型（`build` 工具的 `type` 枚举）。
+ *
+ * issue #44 / #57：docx / xlsx 也是可发起的产物——用户说「做一份周报 Word」
+ * 或「做一个预算表」时，模型应当调 build 而不是只用文字回答。
+ * 它必须始终是 TaskType 的子集（build 出来的任务要能落库），下面有编译期断言。
+ */
+export const BUILD_TYPES = ['site', 'slides', 'video', 'review', 'docx', 'xlsx'] as const;
+export type BuildType = (typeof BUILD_TYPES)[number];
+
+/** 编译期保证 BUILD_TYPES ⊆ TaskType（漏加或拼错会在这里报错）。 */
+const BUILD_TYPES_ARE_TASK_TYPES: readonly TaskType[] = BUILD_TYPES;
+void BUILD_TYPES_ARE_TASK_TYPES;
+
+export interface ChatTurn {
+  /** 回合 id（ULID）。流式事件与 SSE 订阅都用它。 */
+  id: string;
+  conversationId: string;
+  /** 用户那条消息的 id（ULID 字符串形式）。 */
+  messageId: string;
+  status: 'streaming' | 'done' | 'failed';
+  /** 模型决定动手时才有：建好的 task id。 */
+  taskId: string | null;
+  /** 最终回复全文（结束时写进 assistant text 消息）。 */
+  reply: string;
+  error: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  createdAt: string;
+}
+
+export interface ChatTurnResult {
+  turn: ChatTurn;
+  /** 本轮新建的消息（用户消息 + 可能已产生的 assistant 回复）。 */
+  message: Message;
+}
+export interface User {
+  id: number;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** issue #82：无痕会话（不读不写记忆、不被搜索过去对话）。老响应没有这个字段。 */
+  incognito?: boolean;
+}
+
+/** issue #82：一条长期记忆（主题条目）。 */
+export interface UserMemory {
+  id: number;
+  topic: string;
+  content: string;
+  sourceConversationId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** issue #82：记忆相关的两个用户开关。 */
+export interface MemorySettings {
+  memoryEnabled: boolean;
+  chatSearchEnabled: boolean;
+}
+
+/** issue #82：一条记忆的来源标记（assistant 消息的 sources 里用它，前端显示「已用记忆」）。 */
+export type MemorySource =
+  | { kind: 'memory'; id: number; topic: string }
+  | { kind: 'chat'; conversationId: string; title: string };
+
+export interface Message {
+  id: number;
+  conversationId: string;
+  taskId: string | null;
+  role: MessageRole;
+  content: MessageContent;
+  createdAt: string;
+}
+
+export interface Task {
+  id: string;
+  conversationId: string;
+  type: TaskType;
+  status: TaskStatus;
+  prompt: string;
+  url: string | null;
+  error: string | null;
+  attempt: number;
+  tokensIn: number;
+  tokensOut: number;
+  /**
+   * issue #110 第 2 步：沙箱实测占用（按环节记录）。
+   *
+   * `sandboxCpuMs` = agent 阶段（写代码、等模型）的 CPU；`sandboxVerifyCpuMs` = 验收阶段
+   * （截图 / 转 PDF / 渲染）的 CPU；`sandboxMemPeakBytes` = cgroup 的 memory.peak；
+   * `sandboxWallMs` = 任务 wall time。
+   * **读不到 cgroup 时是 null**（与 0 含义不同：0 = 读到了但没消耗），老任务也全是 null。
+   */
+  sandboxCpuMs?: number | null;
+  sandboxVerifyCpuMs?: number | null;
+  sandboxMemPeakBytes?: number | null;
+  sandboxWallMs?: number | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface Invite {
+  id: number;
+  code: string;
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiError {
+  error: { code: string; message: string };
+}
+
+// ---------- 对象存储（CONTRACTS §8） ----------
+export const BUCKETS = { sites: 'sites', src: 'src', uploads: 'uploads' } as const;
+
+// ---------- 沙箱（CONTRACTS §9） ----------
+export type SandboxProfile = 'build' | 'office' | 'render';
+
+export interface ExecResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
+export interface Sandbox {
+  readonly id: string;
+  exec(
+    cmd: string,
+    opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> },
+  ): Promise<ExecResult>;
+  writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  readFile(path: string): Promise<Uint8Array>;
+  putArchive(dir: string, tarGz: Uint8Array): Promise<void>;
+  getArchive(dir: string): Promise<Uint8Array>;
+  /**
+   * 读 cgroup 的实测占用（issue #110 第 2 步）：CPU 累计微秒 + 内存峰值字节。
+   *
+   * 采集点：agent 开始前、验收前、销毁前各读一次，由调用方做差得到分环节 CPU。
+   * **读不到必须返回 null，不能抛**：这会跑在任务收尾路径上，抛错会把
+   * 一个本来成功的任务判成失败（issue 明确要求「读不到记 null，不能让任务失败」）。
+   * 老驱动 / 假实现没这个方法时调用方按「读不到」处理。
+   */
+  sampleUsage?(): Promise<{ cpuUseMicros: number | null; memPeakBytes: number | null }>;
+  /**
+   * 沙箱容器是否被 OOMKilled（issue #141）。
+   *
+   * 为什么需要：`task_ops` 只能看到 `memory.peak`，看不到「有没有被内核杀过」。
+   * site 的 build profile 是 512Mi，实测 `memory.peak` 经常正好顶到 512Mi，
+   * 但没有任何证据说明那是「正好用满」还是「被 OOM 杀过一场」—— 没有这个数据就无法
+   * 判断要不要把规格提到 768Mi。
+   *
+   * k8s 驱动读 Pod 的 `containerStatuses[*].lastState.terminated.reason`（以及
+   * `state.terminated.reason`）里的 `OOMKilled`；docker 驱动读 `docker inspect` 的
+   * `State.OOMKilled`。**读不到返回 null，绝不抛**（同 sampleUsage 的理由）。
+   */
+  sampleOom?(): Promise<SandboxOomSample>;
+  destroy(): Promise<void>;
+}
+
+/** 一次 OOM 采样（issue #141）。两个字段都可能为 null：读不到 / 不支持。 */
+export interface SandboxOomSample {
+  /** 容器是否被 OOMKilled 过（null = 读不到）。 */
+  oomKilled: boolean | null;
+  /** 内核 OOM 计数（cgroup `memory.oom.group` / v1 `memory.oom_control` 的 oom_kill，可选）。 */
+  oomCount?: number | null;
+}
+
+/**
+ * 建沙箱的参数（issue #66）。
+ *
+ * `onProgress` 是**慢启动阶段的进度提示**：线上 k8s 首次拉沙箱镜像（约 2.4GB）
+ * 可能要几分钟，驱动在这期间每 30 秒调一次，让任务进度里能看到「正在准备运行环境」
+ * 而不是一直卡在 running。可选：调用方不关心进度就不传，docker 驱动不用它。
+ */
+export interface SandboxCreateOptions {
+  taskId: string;
+  profile: SandboxProfile;
+  /**
+   * 慢启动阶段的进度提示。返回 Promise 时驱动会等它落盘再继续轮询
+   * （保证进度事件的 seq 顺序与真实先后一致）。
+   */
+  onProgress?: (message: string) => void | Promise<void>;
+}
+
+export interface SandboxDriver {
+  create(opts: SandboxCreateOptions): Promise<Sandbox>;
+}
+
+export class SandboxCapacityError extends Error {
+  constructor(message = 'sandbox capacity exhausted') {
+    super(message);
+    this.name = 'SandboxCapacityError';
+  }
+}
+
+export const SANDBOX_WORKDIR = '/workspace';

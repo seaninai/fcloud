@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="岚籽杂货的店铺经营看板，演示销售、订单和渠道数据。">
+  <title>经营概览 · 岚籽杂货</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./data.js"></script>
+  <script defer src="./dashboard.js"></script>
+</head>
+<body>
+  <svg class="icon-library" aria-hidden="true">
+    <symbol id="i-brand" viewBox="0 0 24 24"><path d="M5 18V7m7 11V4m7 14V10M4 20h16" stroke-width="2"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-pie" viewBox="0 0 24 24"><path d="M11 4a8 8 0 1 0 9 9h-9zm4-1v6h6a7 7 0 0 0-6-6z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0m3-14a3 3 0 0 1 0 6m0 3c2 .5 3 2 3 5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-7 2v4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 10h16"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="岚籽杂货经营首页"><span class="brand-mark"><svg><use href="#i-brand"/></svg></span><span>岚籽杂货<small>商家工作区</small></span></a>
+    <nav class="navigation" aria-label="经营导航">
+      <a href="#overview" aria-current="location"><svg><use href="#i-grid"/></svg>概览</a>
+      <a href="#channels"><svg><use href="#i-pie"/></svg>渠道</a>
+      <a href="#users"><svg><use href="#i-users"/></svg>用户</a>
+      <button type="button" id="settings-open"><svg><use href="#i-settings"/></svg>设置</button>
+    </nav>
+    <div class="sidebar-footer"><span class="account-avatar">岚</span><div><b>岚籽杂货</b><small>模拟店铺</small></div></div>
+  </aside>
+
+  <main class="content" id="overview">
+    <header class="overview-heading">
+      <div>
+        <p class="breadcrumb"><span>数据分析</span><svg><use href="#i-chevron"/></svg>经营概览</p>
+        <h1>店铺经营概览</h1>
+        <p class="date-caption"><svg><use href="#i-calendar"/></svg><span id="date-range">2026.05.01 — 2026.05.30</span><span class="sample-label"><i></i>模拟数据</span></p>
+      </div>
+      <div class="range-control" aria-label="数据时间范围">
+        <button type="button" data-days="7" aria-pressed="false">7 天</button>
+        <button type="button" data-days="30" aria-pressed="true">30 天</button>
+        <button type="button" data-days="90" aria-pressed="false">90 天</button>
+      </div>
+    </header>
+
+    <section class="summary-grid" aria-label="核心经营指标">
+      <article class="card kpi"><h2>销售额</h2><p class="metric-value" data-metric="sales"></p><div class="metric-change"><span></span><small>较上一周期</small></div><svg class="spark" viewBox="0 0 104 39" aria-hidden="true"></svg></article>
+      <article class="card kpi"><h2>订单数</h2><p class="metric-value" data-metric="orders"></p><div class="metric-change"><span></span><small>较上一周期</small></div><svg class="spark" viewBox="0 0 104 39" aria-hidden="true"></svg></article>
+      <article class="card kpi"><h2>客单价</h2><p class="metric-value" data-metric="average"></p><div class="metric-change"><span></span><small>较上一周期</small></div><svg class="spark" viewBox="0 0 104 39" aria-hidden="true"></svg></article>
+      <article class="card kpi"><h2>转化率</h2><p class="metric-value" data-metric="rate"></p><div class="metric-change"><span></span><small>较上一周期</small></div><svg class="spark" viewBox="0 0 104 39" aria-hidden="true"></svg></article>
+    </section>
+
+    <div class="chart-grid">
+      <section class="card trend-card" aria-labelledby="trend-title">
+        <div class="card-heading trend-heading"><div><h2 id="trend-title">销售额走势</h2><p>实付金额，已扣除退款</p></div><div class="trend-legend"><span><i></i>本期</span><span id="previous-key"><i></i>上期</span></div></div>
+        <div class="trend-wrap" id="trend-wrap">
+          <svg id="trend" tabindex="0" role="img" aria-label="销售额折线图，聚焦后用方向键逐日查看"></svg>
+          <div class="trend-tooltip" id="trend-tooltip" hidden><time></time><b></b><small></small></div>
+        </div>
+      </section>
+
+      <section class="card channel-card" id="channels" aria-labelledby="channel-title">
+        <div class="card-heading"><h2 id="channel-title">渠道构成</h2><p>各渠道销售额占比</p></div>
+        <div class="channel-visual">
+          <div class="donut-wrap">
+            <svg id="donut" viewBox="0 0 148 148" role="img" aria-label="各渠道的销售额占比"></svg>
+            <div class="donut-label"><b id="channel-count">5</b><span>个渠道</span></div>
+          </div>
+          <ul id="channel-legend" class="channel-legend"></ul>
+        </div>
+      </section>
+    </div>
+
+    <section class="card heat-card" id="users" aria-labelledby="heat-title">
+      <div class="card-heading heat-heading">
+        <div><h2 id="heat-title">用户活跃时段</h2><p>按下单时间统计 · 北京时间</p></div>
+        <div class="heat-key"><span>低</span><i></i><i></i><i></i><i></i><i></i><span>高</span></div>
+      </div>
+      <div class="heat-layout">
+        <div class="heat-chart" id="heat-chart">
+          <div class="day-labels" aria-hidden="true"><span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span></div>
+          <div class="heat-figure">
+            <svg id="heat" viewBox="0 0 480 105" preserveAspectRatio="none" role="img" aria-label="一周 24 小时订单活跃热力图"></svg>
+            <div class="hour-labels" aria-hidden="true"><span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>23:00</span></div>
+          </div>
+          <p id="heat-tooltip" class="heat-tooltip" hidden></p>
+        </div>
+        <div class="peak"><span>下单高峰</span><b id="peak-time"></b><small id="peak-count"></small></div>
+      </div>
+    </section>
+
+    <section class="card order-card" id="orders" aria-labelledby="order-title">
+      <div class="card-heading order-heading">
+        <div><h2 id="order-title">订单明细</h2><p>查看所选时间范围内的订单与退款记录</p></div>
+        <label class="table-search"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="order-search" type="search" placeholder="搜索订单号、商品或渠道" aria-label="搜索订单号、商品或渠道"></label>
+      </div>
+      <div class="order-scroll" tabindex="0" role="region" aria-label="订单明细表格，可水平滚动">
+        <table>
+          <thead><tr>
+            <th scope="col"><button data-sort="id" type="button">订单编号<span aria-hidden="true">↕</span></button></th>
+            <th scope="col"><button data-sort="product" type="button">商品<span aria-hidden="true">↕</span></button></th>
+            <th scope="col"><button data-sort="channel" type="button">渠道<span aria-hidden="true">↕</span></button></th>
+            <th scope="col" aria-sort="descending"><button data-sort="date" type="button">支付时间<span aria-hidden="true">↓</span></button></th>
+            <th scope="col" class="amount"><button data-sort="amount" type="button">实付金额<span aria-hidden="true">↕</span></button></th>
+            <th scope="col"><button data-sort="status" type="button">状态<span aria-hidden="true">↕</span></button></th>
+          </tr></thead>
+          <tbody id="order-body"></tbody>
+        </table>
+      </div>
+      <div class="table-footer">
+        <p id="order-range" aria-live="polite"></p>
+        <div class="pagination"><button type="button" id="page-prev" aria-label="上一页"><svg><use href="#i-chevron"/></svg></button><span id="page-number"></span><button type="button" id="page-next" aria-label="下一页"><svg><use href="#i-chevron"/></svg></button></div>
+      </div>
+    </section>
+    <footer class="content-footer">本页面用于演示，数据来自固定样本。</footer>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="settings-content">
+      <header><h2 id="settings-title">显示设置</h2><form method="dialog"><button class="icon-button" aria-label="关闭设置"><svg><use href="#i-close"/></svg></button></form></header>
+      <label class="settings-row"><span><b>显示上期对照</b><small>在销售额走势中显示上一周期折线</small></span><input type="checkbox" id="show-previous" checked></label>
+    </div>
+  </dialog>
+</body>
+</html>

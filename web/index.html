@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>fcloud — 说一句话，得到一个验收过的网站</title>
+    <meta name="description" content="fcloud：在云端沙箱里让 agent 写代码、自检，最后给你一个能直接打开的网址。" />
+    <!-- favicon：F✓C 标志（issue #34）。内联 SVG，省一个请求；与 SiteHeader 用同一份路径数据 -->
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111113'/%3E%3Cg transform='translate(-6.9 8.4) scale(0.088)' fill='none' stroke='%23d6a85c' stroke-width='30' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M140 362 V196 q0 -44 44 -44 H226'/%3E%3Cpath d='M140 258 H208'/%3E%3Cpath d='M392 200 A88 88 0 1 0 374 338'/%3E%3Cpath d='M356 272 L384 300 L436 240'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <!-- 首屏跟着系统主题，避免亮/暗切换闪一下 -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('fcloud-theme');
+          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = saved === 'dark' || (saved === null && prefersDark);
+          document.documentElement.classList.toggle('dark', dark);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

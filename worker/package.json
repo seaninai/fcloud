@@ -1,0 +1,27 @@
+{
+  "name": "@fcloud/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run --passWithNoTests",
+    "test:int": "vitest run --config vitest.int.config.ts",
+    "build": "tsup",
+    "run-once": "tsx src/run-once.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "@fcloud/shared": "*",
+    "amqplib": "^0.10.9",
+    "ioredis": "^5.8.2",
+    "mysql2": "^3.26.1",
+    "ulid": "^3.0.2"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.8",
+    "tsup": "^8.5.1",
+    "tsx": "^4.19.2"
+  }
+}

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="芽时是一款轻量习惯应用，让你按自己的节奏练习每天的小事。">
+  <title>芽时｜轻量习惯记录</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./demo.js" defer></script>
+</head>
+<body>
+  <svg class="icon-source" aria-hidden="true">
+    <symbol id="icon-mark" viewBox="0 0 24 24"><path d="M12 2c0 5.52 4.48 10 10 10-5.52 0-10 4.48-10 10 0-5.52-4.48-10-10-10 5.52 0 10-4.48 10-10Z" fill="currentColor"/><circle cx="19.5" cy="4.5" r="2" fill="currentColor"/></symbol>
+    <symbol id="icon-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 18h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-tablet" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 16.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="icon-drop" viewBox="0 0 24 24"><path d="M12 3 6.7 9.5a7 7 0 1 0 10.6 0L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 15a3 3 0 0 0 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-shoe" viewBox="0 0 24 24"><path d="M3 19v-6l4-3 4 4 2-1 2 3 4 1a3 3 0 0 1 2 3H4l-1-1ZM6 7l2-3m3 5 3-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M12 6v14m0 0c-3-3-6-3-9-2V5c3-1 6-1 9 2 3-3 6-3 9-2v13c-3-1-6-1-9 2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.8A8.7 8.7 0 0 1 8.2 4 8.7 8.7 0 1 0 20 15.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3v-9Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-trend" viewBox="0 0 24 24"><path d="M4 20V4m0 16h16M8 16v-3m5 3V9m5 7V6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 20v-1a7 7 0 0 1 14 0v1H5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="site-header" id="top">
+    <div class="nav glass">
+      <a class="brand" href="#top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>芽时</a>
+      <nav class="nav-links" aria-label="页面导航"><a href="#features">亮点</a><a href="#steps">使用流程</a><a href="#reviews">评价</a></nav>
+      <a class="nav-action" href="#download">获取芽时 <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="layout hero" aria-labelledby="main-title">
+      <div class="hero-copy">
+        <p class="hero-label"><span></span> 轻量习惯记录</p>
+        <h1 id="main-title">把每一天过成<br><em>自己的节奏。</em></h1>
+        <p class="hero-description">从一杯水、十分钟阅读开始。芽时帮你安排想坚持的小事，轻松打卡，慢慢看见自己的变化。</p>
+        <div class="download-actions">
+          <button type="button" class="store store-primary" data-download="phone"><svg aria-hidden="true"><use href="#icon-phone"/></svg><span><small>手机端</small>下载体验说明</span></button>
+          <button type="button" class="store glass" data-download="tablet"><svg aria-hidden="true"><use href="#icon-tablet"/></svg><span><small>平板端</small>下载体验说明</span></button>
+        </div>
+        <a class="hero-jump" href="#features">看看怎么玩 <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+      </div>
+
+      <div class="showcase" id="showcase">
+        <div class="scene" aria-hidden="true">
+          <div class="orb"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
+          <svg class="star star-one"><use href="#icon-mark"/></svg><svg class="star star-two"><use href="#icon-mark"/></svg>
+        </div>
+        <div class="floating floating-today glass" aria-hidden="true">
+          <span class="floating-icon"><svg><use href="#icon-sun"/></svg></span><span><b>今日练习</b><small>慢一点也很好</small></span>
+        </div>
+        <div class="floating floating-trend glass" aria-hidden="true">
+          <div class="float-heading"><b>本周进展</b><span>7 天</span></div>
+          <div class="chart-bars chart-mini"><i style="--value:42%"></i><i style="--value:64%"></i><i style="--value:51%"></i><i style="--value:82%"></i><i style="--value:65%"></i><i style="--value:94%"></i><i style="--value:77%"></i></div>
+        </div>
+        <div class="phone-mover">
+          <div class="phone" aria-label="芽时手机界面演示">
+            <div class="phone-screen">
+              <div class="phone-status"><b>9:41</b><span class="sensor"></span><span class="phone-indicators"><svg viewBox="0 0 42 13" aria-hidden="true"><path d="M2 11V8m4 3V6m4 5V4m4 7V2m5 4a8 8 0 0 1 10 0m-8 2a5 5 0 0 1 6 0m-4 2h2m5-7h9v7h-9zm10 2v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+              <div class="phone-view" id="phone-day">
+                <p class="phone-date">9 月 24 日 · 星期四</p>
+                <h2>早上好，小满 <svg aria-hidden="true"><use href="#icon-sun"/></svg></h2>
+                <div class="progress-surface">
+                  <div><p>今日进度</p><b id="progress-value" aria-live="polite">3 / 5</b><small id="progress-copy">做得很好，继续按自己的节奏。</small></div>
+                  <div class="progress-ring" id="progress-ring" style="--progress:60%" aria-hidden="true"><svg><use href="#icon-mark"/></svg></div>
+                </div>
+                <h3 class="phone-list-title">今日习惯</h3>
+                <div class="habit-list">
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon blue"><svg aria-hidden="true"><use href="#icon-drop"/></svg></span><span>喝一杯水</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon mint"><svg aria-hidden="true"><use href="#icon-shoe"/></svg></span><span>散步十五分钟</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon peach"><svg aria-hidden="true"><use href="#icon-sun"/></svg></span><span>拉伸五分钟</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="false"><span class="habit-icon peach"><svg aria-hidden="true"><use href="#icon-book"/></svg></span><span>读一章书</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="false"><span class="habit-icon lilac"><svg aria-hidden="true"><use href="#icon-moon"/></svg></span><span>睡前放下手机</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                </div>
+              </div>
+              <div class="phone-view phone-side" id="phone-trend" hidden>
+                <p class="phone-date">9 月 21 日—27 日</p><h2>这一周</h2>
+                <div class="phone-mini-card"><b>每天的打卡</b><div class="chart-bars"><i style="--value:42%"></i><i style="--value:64%"></i><i style="--value:51%"></i><i style="--value:82%"></i><i style="--value:65%"></i><i style="--value:94%"></i><i style="--value:77%"></i></div><div class="chart-days"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div></div>
+                <p>回顾这一周，看看哪些小事已成了日常。</p>
+              </div>
+              <div class="phone-view phone-side" id="phone-me" hidden>
+                <p class="phone-date">我的芽时</p><h2>嗨，小满</h2>
+                <div class="phone-mini-card"><span class="profile-avatar">满</span><b>习惯清单</b><p>今天安排了 5 件小事。</p></div>
+                <p>你可以在「今天」试着完成其中一件。</p>
+              </div>
+              <div class="phone-tabs" role="group" aria-label="演示界面导航">
+                <button type="button" aria-pressed="true" aria-controls="phone-day"><svg aria-hidden="true"><use href="#icon-home"/></svg>今天</button>
+                <button type="button" aria-pressed="false" aria-controls="phone-trend"><svg aria-hidden="true"><use href="#icon-trend"/></svg>趋势</button>
+                <button type="button" aria-pressed="false" aria-controls="phone-me"><svg aria-hidden="true"><use href="#icon-user"/></svg>我的</button>
+              </div>
+              <div class="phone-home-indicator" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="layout section features" id="features" aria-labelledby="feature-title">
+      <header class="section-head"><h2 id="feature-title">坚持，可以很轻。</h2><p>从设置到回顾，几个简单的动作就够了。</p></header>
+      <div class="feature-grid">
+        <article class="feature-card glass">
+          <div class="feature-preview preview-list" aria-hidden="true">
+            <div class="preview-row"><span class="habit-icon lilac"><svg><use href="#icon-drop"/></svg></span><b>喝一杯水</b><span class="checked"><svg><use href="#icon-check"/></svg></span></div>
+            <div class="preview-row"><span class="habit-icon peach"><svg><use href="#icon-book"/></svg></span><b>午后阅读</b><span class="unchecked"></span></div>
+          </div>
+          <h3>轻点就打卡</h3><p>把习惯列出来，完成一件就点一下。随时打开，就知道接下来想做什么。</p>
+        </article>
+        <article class="feature-card glass">
+          <div class="feature-preview preview-reminder" aria-hidden="true">
+            <div class="remind-icon"><svg><use href="#icon-moon"/></svg></div>
+            <div><b>睡前放下手机</b><small>每天 22:30</small></div>
+            <span class="switch"></span>
+          </div>
+          <h3>按自己的时间提醒</h3><p>早起喝水，午休散步，睡前阅读。你决定几点练习，也可以随时暂停提醒。</p>
+        </article>
+        <article class="feature-card glass">
+          <div class="feature-preview preview-chart" aria-hidden="true">
+            <b>每周记录</b><div class="chart-bars"><i style="--value:34%"></i><i style="--value:70%"></i><i style="--value:55%"></i><i style="--value:82%"></i><i style="--value:64%"></i><i style="--value:94%"></i><i style="--value:81%"></i></div>
+          </div>
+          <h3>看见自己的变化</h3><p>在每周视图里回顾节奏，找到容易坚持的时间和动作。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="layout section steps" id="steps" aria-labelledby="steps-title">
+      <header class="section-head"><h2 id="steps-title">从一个小习惯开始。</h2></header>
+      <ol class="step-grid">
+        <li><span class="step-number">1</span><h3>选一件想做的事</h3><p>比如午饭后走五分钟。给它起个一眼就懂的名字。</p></li>
+        <li><span class="step-number">2</span><h3>找一个适合的时刻</h3><p>挑你手边有空的时间。想收到提醒时，再把它打开。</p></li>
+        <li><span class="step-number">3</span><h3>做完时点一下</h3><p>记录今天的进度。空了几天，也可以从今天继续。</p></li>
+      </ol>
+    </section>
+
+    <section class="layout section reviews" id="reviews" aria-labelledby="reviews-title">
+      <header class="section-head review-head">
+        <div><h2 id="reviews-title">他们的习惯日常</h2><p>虚构用户的使用场景示例。</p></div>
+        <div class="review-actions"><button type="button" class="glass review-prev" aria-label="上一条评价" aria-controls="review-track"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button><button type="button" class="glass review-next" aria-label="下一条评价" aria-controls="review-track"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button></div>
+      </header>
+      <div class="review-track" id="review-track" tabindex="0" aria-label="可横向滚动的评价列表">
+        <article class="review glass"><div class="review-stars" aria-label="5 星，共 5 星">★★★★★</div><blockquote>「有了午饭后的散步提醒，我已经记得在会议前出去走一圈了。」</blockquote><div class="review-person"><span>陈</span><b>陈舟</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 星，共 5 星">★★★★★</div><blockquote>「我先只加了睡前阅读。试了几天，发现十分钟刚刚好。」</blockquote><div class="review-person"><span>周</span><b>周晴</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 星，共 5 星">★★★★★</div><blockquote>「看到哪几天我总是忘记喝水，就把提醒从下午挪到了上午。」</blockquote><div class="review-person"><span>陆</span><b>陆轻</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 星，共 5 星">★★★★★</div><blockquote>「出差断了三天。回来打开清单，还能接着做原来的几件小事。」</blockquote><div class="review-person"><span>许</span><b>许禾</b></div></article>
+      </div>
+    </section>
+
+    <section class="layout section download" id="download" aria-labelledby="download-title">
+      <div class="download-panel glass">
+        <span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>
+        <h2 id="download-title">给自己留一点时间。</h2>
+        <p>今天想做的第一件小事是什么？</p>
+        <div class="download-actions">
+          <button type="button" class="store store-primary" data-download="phone"><svg aria-hidden="true"><use href="#icon-phone"/></svg><span><small>手机端</small>下载体验说明</span></button>
+          <button type="button" class="store glass" data-download="tablet"><svg aria-hidden="true"><use href="#icon-tablet"/></svg><span><small>平板端</small>下载体验说明</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="layout footer"><a class="brand" href="#top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>芽时</a><p>虚构应用 · 静态演示</p><a class="back-to-top" href="#top">回到顶部 ↑</a></footer>
+
+  <dialog class="download-dialog glass" aria-labelledby="download-platform">
+    <div class="dialog-top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span><form method="dialog"><button class="close" type="submit" aria-label="关闭" autofocus>×</button></form></div>
+    <h2 id="download-platform"></h2>
+    <p>芽时是静态演示，可以保存本平台的体验说明，也可以直接试用页面上的手机界面。</p>
+    <a class="store store-primary" id="download-guide" download><span>保存体验说明</span><svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+  </dialog>
+</body>
+</html>

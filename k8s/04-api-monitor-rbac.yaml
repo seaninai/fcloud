@@ -1,0 +1,60 @@
+# api 的身份：只读监控权限，给管理后台「系统」页用（issue #37）。
+# - fcloud / fcloud-sandbox：读 Pod 状态和 Pod 资源用量、读沙箱配额
+# - 集群级（用户 2026-12-04 同意）：只读节点信息和节点资源用量
+# 不给 nodes/proxy：它能经 kubelet 执行命令，读磁盘用量不值得冒这个险。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fcloud-api
+  namespace: fcloud
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fcloud-api-monitor-ns
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "resourcequotas"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fcloud-api-monitor
+  namespace: fcloud
+subjects:
+  - { kind: ServiceAccount, name: fcloud-api, namespace: fcloud }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fcloud-api-monitor-ns }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fcloud-api-monitor
+  namespace: fcloud-sandbox
+subjects:
+  - { kind: ServiceAccount, name: fcloud-api, namespace: fcloud }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fcloud-api-monitor-ns }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fcloud-api-monitor-nodes
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fcloud-api-monitor-nodes
+subjects:
+  - { kind: ServiceAccount, name: fcloud-api, namespace: fcloud }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fcloud-api-monitor-nodes }

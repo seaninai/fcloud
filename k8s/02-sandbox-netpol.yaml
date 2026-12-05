@@ -1,0 +1,39 @@
+# 沙箱网络策略
+# 入站：全部禁止（没人需要连沙箱，worker 通过 k8s API exec，不走 Pod 网络）
+# 出站：只允许 DNS + 公网；禁止集群内网、宿主机、私有网段、云厂商元数据地址
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: fcloud-sandbox
+spec:
+  podSelector: {}            # 作用于命名空间里所有 Pod
+  policyTypes: [Ingress, Egress]
+  ingress: []                # 不允许任何入站
+  egress:
+    # 1. DNS：只允许访问 kube-system 里的 coredns
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # 2. 公网：除了下面这些网段，其他都可以（npm 下载依赖、git clone 等）
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8          # 包含 Pod 网段 10.42/16、Service 网段 10.43/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16      # 云厂商元数据地址 169.254.169.254
+              - 127.0.0.0/8
+              # 宿主机自己的公网 IP（nginx / ssh 所在机器）。
+              # 部署前必须替换成真实值：仓库里不能写真实 IP（见 k8s/README.md「部署前替换占位符」）。
+              # 占位符保持 32 位掩码形状，便于 sed 直接替换整个 "HOST_PUBLIC_IP/32"。
+              - HOST_PUBLIC_IP/32

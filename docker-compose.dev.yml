@@ -1,0 +1,67 @@
+# 本地开发依赖：docker compose -f docker-compose.dev.yml up -d
+# 端口只绑 127.0.0.1。数据在命名卷里，down -v 可清空。
+name: fcloud-dev
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: fcloud
+      MYSQL_USER: fcloud
+      MYSQL_PASSWORD: fcloud
+    ports: ["127.0.0.1:3306:3306"]
+    volumes:
+      - mysql:/var/lib/mysql
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro   # 首次启动自动建表
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:6379:6379"]
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: fcloud
+      RABBITMQ_DEFAULT_PASS: fcloud
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"   # 管理页面 http://127.0.0.1:15672
+
+  s3:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_ACCESS_KEY: fclouddev
+      RUSTFS_SECRET_KEY: fclouddev-secret
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"     # 管理页面 http://127.0.0.1:9001
+    volumes: [s3:/data]
+
+  s3-init:                         # 建桶 + sites 匿名只读
+    image: amazon/aws-cli:2.22.35
+    depends_on: [s3]
+    environment:
+      AWS_ACCESS_KEY_ID: fclouddev
+      AWS_SECRET_ACCESS_KEY: fclouddev-secret
+      AWS_DEFAULT_REGION: us-east-1
+    volumes: [./dev/s3-init.sh:/s3-init.sh:ro]
+    entrypoint: ["sh", "/s3-init.sh"]
+    restart: "no"
+
+  files:                           # 模拟线上 fcloud-files：http://127.0.0.1:8088/p/<taskId>/
+    image: nginx:1.27-alpine
+    depends_on: [s3]
+    ports: ["127.0.0.1:8088:80"]
+    volumes: [./dev/files.nginx.conf:/etc/nginx/conf.d/default.conf:ro]
+
+volumes:
+  mysql:
+  s3:

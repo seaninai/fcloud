@@ -1,0 +1,394 @@
+// 对话回合编排（issue #43）。
+//
+// 一条用户消息的处理顺序：
+//   1. 读会话历史（messages 表）→ 拼成 LLM 消息
+//   2. 跑一个**不起沙箱**的轻量回合，流式把 delta 发到 Redis（kind:'text'）
+//   3. 模型调了 build → 建 task（复用现有的建任务 + 入队逻辑），把 taskId 通过 done 事件告诉前端
+//   4. 写 assistant `text` 消息（完整回复）、记 token、发 done 结束
+//
+// SSE 复用现有的 progress 通道：`progress:<turnId>`，前端订阅 `/api/turns/:turnId/events`。
+import { LIMITS, REDIS_KEYS } from '@fcloud/shared';
+import type { BuildType, ChatTurn } from '@fcloud/shared';
+import type { Redis } from 'ioredis';
+import { ChatLlmError, runChatTurn, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
+import { FAKE_CHAT_USAGE, fakeChatOutcome } from './fake-chat.js';
+
+/** 把假模型的整段文本拆成两三段，模拟真实流式（前端按 delta 拼接，不该依赖单条 chunk）。 */
+function splitForStream(text: string): string[] {
+  if (text.length <= 8) return [text];
+  const third = Math.ceil(text.length / 3);
+  return [text.slice(0, third), text.slice(third, third * 2), text.slice(third * 2)].filter((s) => s !== '');
+}
+
+/** 对话回合的系统提示词（先对话、不清楚就问、不自作主张）。 */
+export function chatSystemPrompt(taskTypeHint?: BuildType, opts: { memory?: boolean; chatSearch?: boolean } = {}): string {
+  const lines = [
+    '你是 fcloud 的助手。fcloud 能做出可交付的成果：网页（site）、演示文稿（slides）、视频（video）、',
+    '评审报告（review）、Word 文档（docx）、表格（xlsx），做完后会自动跑一遍浏览器/文件验收。',
+    '',
+    '# 默认就是聊天',
+    '- 用户打招呼、问问题、让你解释概念、闲聊，**直接用文字回答**，不要调用任何工具。',
+    '- **不要自作主张做东西**：没被明确要求时，绝不调用 build。',
+    '',
+    '# 什么时候才调用 build',
+    '- 只有用户**明确要求产出**上面那几类成果时才调用（例如「帮我做一个咖啡馆介绍网页」「做个 5 页 PPT」）。',
+    '- 需求不清楚就不要调，先用一句话追问：主题是什么、给谁看、要哪些内容、有没有风格偏好。',
+    '- 用户给的模板里如果有占位符（例如 [品牌名]、[产品名]）没填，先问清楚再动手。',
+    '- 一次只调一次 build，brief 要写具体（做什么、给谁、包含哪些板块、风格），执行方看不到这段对话以外的上下文。',
+    '',
+    '# 选哪种类型（docx / xlsx 最容易和 site 混）',
+    '- **docx**：要「一份文档」——周报 / 月报、方案书、项目计划、通知公文、分析报告、',
+    '  说明书、会议纪要。触发词：报告、文档、方案、计划、公文、Word、.docx、书面材料。',
+    '- **xlsx**：要「一张表格」——预算表、开销记账、清单、排期表、对比表、数据汇总、',
+    '  统计表。触发词：表格、预算、清单、明细、统计、Excel、.xlsx、算合计。',
+    '- **site**：要一个**能点开访问的网页 / 网站**（落地页、产品页、个人主页）。',
+    '- **slides**：要**演示文稿 / PPT / 幻灯片**。',
+    '- **video**：要**一段视频 / 短片 / 片头**。',
+    '- **review**：要**代码审查 / 仓库体检**。',
+    '',
+    '判断要点：',
+    '- 「Word」「文档」「周报」「报告」→ docx；「Excel」「表格」「预算」「清单」→ xlsx。',
+    '- **不要**把要 Word 的请求做成网页：用户要的是一份能下载的文件，不是链接。',
+    '- 既有表格又有说明时看主体：「以表格为主」→ xlsx；「以成文报告为主」→ docx。',
+    '- 只说「帮我整理一下」这类含糊请求，先问清是要文档、表格还是网页，不要直接 build。',
+    '',
+    '# 风格',
+    '- 回答简短、直接、用中文；解释类问题给要点，不要长篇大论。',
+    '- 决定动手时，先用一句话告诉用户你要做什么，再调用 build。',
+  ];
+  if (taskTypeHint) {
+    lines.push('');
+    lines.push(
+      `用户这次在界面上选择了「${taskTypeHint}」类型，说明他想要这类产物——` +
+        '但**仍然**要判断需求是否足够具体：够了就调用 build，不够就先追问。',
+    );
+  }
+  if (opts.memory) {
+    // issue #82：照 ChatGPT saved memories / Claude memory 的做法——
+    // 「值得记」与「不值得记」都写清；敏感信息不给，宁可少记。
+    lines.push('');
+    lines.push('# 长期记忆');
+    lines.push('- 聊天过程中遇到**长期有用**的信息，主动调用 remember 记下来，不需要用户说「记住」。');
+    lines.push('- **值得记**：用户的职业 / 行业、长期偏好（风格、配色、语气、尺寸规格）、反复出现的习惯、');
+    lines.push('  常用的品牌 / 店名 / 项目名、他纠正过你的事、正在长期跟进的任务。');
+    lines.push('- **不值得记**：一次性要求（「这次用红色」「这次短一点」）、临时情绪、与你无关的闲聊、');
+    lines.push('  能从「关于这个用户」或过去对话里直接读到的重复内容。');
+    lines.push('- **绝对不记**（会被服务端拒绝，也不要尝试）：身份证号、手机号、银行卡号、密码 / 密钥 / 令牌、');
+    lines.push('  健康与医疗信息、宗教信仰、政治立场、性取向等敏感信息。这些即使他主动要求记住也不记。');
+    lines.push('- 同一主题已有相似条目时，用**同一个 topic** 再调用 remember（服务端会更新那一条，不新增）。');
+    lines.push('- 用户说「忘掉 / 别记关于 X 的事」时调用 forget（按 id 或关键词）。');
+    lines.push('- 记完不需要在正文里汇报「我记住了」——程序会自动在回复下方显示一条小提示。');
+  }
+  if (opts.chatSearch) {
+    lines.push('');
+    lines.push('# 搜索过去的对话');
+    lines.push('- 用户提到「上次 / 之前说过 / 那个项目 / 你记得吗」，而「关于这个用户」里没有对应信息时，');
+    lines.push('  调用 search_past_chats 用**短关键词**去查（不要用整句），再基于搜到的片段回答。');
+    lines.push('- 没搜到就说没找到，不要编造；搜到的内容要说明是「你之前提到过」。');
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 历史条目：比 ChatMessage 多一个 `kind`，用来区分「用户原话」和「任务结果摘要」。
+ *
+ * issue #74：历史超预算时要拿较早的轮次写确定性摘要，必须知道哪条是用户说的、
+ * 哪条是任务结果（task_result.summary）。转成 ChatMessage 后这个区别就丢了，所以在这里留一层。
+ */
+export interface HistoryEntry {
+  role: 'user' | 'assistant';
+  content: string;
+  kind: 'user-text' | 'assistant-text' | 'task-summary';
+}
+
+/** 把 messages 表里的历史转成带来源标记的条目（只取 user 的 text 与 assistant 的 text / task_result）。 */
+export function historyEntries(rows: Array<{ role: string; content: unknown }>): HistoryEntry[] {
+  const out: HistoryEntry[] = [];
+  for (const row of rows) {
+    const c = row.content as { type?: string; text?: string; summary?: string } | null;
+    if (row.role === 'user' && c?.type === 'text' && typeof c.text === 'string') {
+      out.push({ role: 'user', content: c.text, kind: 'user-text' });
+    } else if (row.role === 'assistant') {
+      // 对话回合写的 assistant text → 直接作为上下文
+      if (c?.type === 'text' && typeof c.text === 'string' && c.text !== '') {
+        out.push({ role: 'assistant', content: c.text, kind: 'assistant-text' });
+      } else if (c?.type === 'task_result' && typeof c.summary === 'string' && c.summary !== '') {
+        // 任务的最终总结也带上，让模型知道上一轮做过什么
+        out.push({ role: 'assistant', content: c.summary, kind: 'task-summary' });
+      }
+    }
+    // tool / system 不进对话上下文
+  }
+  return out;
+}
+
+/** 把 messages 表里的历史转成 LLM 消息（只取 user 的 text 与已有 assistant 的纯文本问答）。 */
+export function historyToChatMessages(rows: Array<{ role: string; content: unknown }>): ChatMessage[] {
+  return historyEntries(rows).map((e) => ({ role: e.role, content: e.content }));
+}
+
+/** 进度事件发射器：每个回合自己的 seq 从 1 递增（CONTRACTS §5）。 */
+export function createTurnEmitter(
+  turnId: string,
+  redis: Pick<Redis, 'multi'>,
+  /** 已发出的事件条数（submit 先发 status 时传 1，runner 接着从 2 编号）。 */
+  startSeq = 0,
+): {
+  status: (status: 'running') => Promise<void>;
+  /** 思考链（issue #51），形状与 worker 的 thought 事件完全一致。 */
+  thought: (data: { ms: number; text: string; live?: boolean }) => Promise<void>;
+  text: (delta: string) => Promise<void>;
+  done: (status: 'done' | 'failed', taskId: string | null, error?: string) => Promise<void>;
+  seq: () => number;
+} {
+  let seq = startSeq;
+  const publish = async (event: Record<string, unknown>): Promise<void> => {
+    const channel = REDIS_KEYS.progressChannel(turnId);
+    const logKey = REDIS_KEYS.progressLog(turnId);
+    const payload = JSON.stringify(event);
+    const pipe = redis.multi();
+    pipe.publish(channel, payload);
+    pipe.rpush(logKey, payload);
+    pipe.ltrim(logKey, -LIMITS.progressLogMax, -1);
+    pipe.expire(logKey, LIMITS.progressLogTtlSeconds);
+    await pipe.exec();
+  };
+  return {
+    seq: () => seq,
+    /**
+     * 回合开始（review 意见 1）：必须在返回 202 **之前**发出去。
+     * 否则 progress-log 还是空的，前端拿到 turn.id 立刻订阅会 404 —— 第一条 text
+     * 要等模型首个 token（1–3 秒），这段窗口就是竞态。
+     */
+    async status(status) {
+      seq += 1;
+      await publish({ v: 1, turnId, seq, ts: new Date().toISOString(), kind: 'status', data: { status } });
+    },
+    async text(delta) {
+      if (delta === '') return;
+      seq += 1;
+      await publish({ v: 1, turnId, seq, ts: new Date().toISOString(), kind: 'text', data: { delta } });
+    },
+    async thought(data) {
+      if (data.text === '') return;
+      seq += 1;
+      await publish({
+        v: 1,
+        turnId,
+        seq,
+        ts: new Date().toISOString(),
+        kind: 'thought',
+        // 与 worker（#50）一致：{ ms, text, live? }，live 只在进行中的快照里出现
+        data: data.live === undefined ? { ms: data.ms, text: data.text } : { ms: data.ms, text: data.text, live: data.live },
+      });
+    },
+    async done(status, taskId, error) {
+      seq += 1;
+      await publish({
+        v: 1,
+        turnId,
+        seq,
+        ts: new Date().toISOString(),
+        kind: 'done',
+        data: { status, taskId, ...(error ? { error } : {}) },
+      });
+    },
+  };
+}
+
+/** 本轮用到的来源（issue #82 第 3 条：前端显示「已用记忆」）。 */
+export type ToolSource =
+  | { kind: 'memory'; id: number; topic: string }
+  | { kind: 'chat'; conversationId: string; title: string };
+
+/** search_past_chats 结果回灌后，最多再问模型几轮（避免工具循环打不住）。 */
+export const MAX_TOOL_ROUNDS = 2;
+
+export interface ChatTurnDeps {
+  redis: Redis;
+  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
+  fake?: boolean;
+}
+
+/** 思考模型把输出全用在推理上、正文与工具调用都为空时，给用户的一句人话。 */
+export const LENGTH_EMPTY_REPLY = '这个问题想得太久了，换个说法再试试。';
+
+/**
+ * 思考链的展示参数（issue #51），与 worker（#50）完全一致：
+ * 进行中每 4 秒最多一条（只带结尾 240 字），结束时一条头尾截断到 4000 字。
+ */
+export const THOUGHT_MAX = 4000;
+export const THOUGHT_LIVE_EVERY_MS = 4000;
+export const THOUGHT_LIVE_CHARS = 240;
+
+/** 头尾截断：开头是思路、结尾是决定，中间省略（与 worker 同一算法）。 */
+export function clipThought(text: string): string {
+  if (text.length <= THOUGHT_MAX) return text;
+  return `${text.slice(0, THOUGHT_MAX - 600)}\n…\n${text.slice(-500)}`;
+}
+
+/** 跑一次对话回合，返回文本 / build 决策 / usage。出错转成中文短句。 */
+export async function runTurn(deps: ChatTurnDeps, opts: {
+  turnId: string;
+  history: ChatMessage[];
+  userText: string;
+  taskTypeHint?: BuildType;
+  /** 注入的「关于这个用户」段（issue #82，已拼好；为空就不加）。 */
+  userProfile?: string | null;
+  /** 这一轮允许调用的工具；默认只有 build。 */
+  tools?: ToolName[];
+  /**
+   * 执行非 build 的工具调用（issue #82）：remember / forget 就地生效，
+   * search_past_chats 的结果会作为 tool 消息回灌给模型再问一次（最多 MAX_TOOL_ROUNDS 轮）。
+   * 不传就跳过这些调用（例如 memory 关闭时）。
+   */
+  executeTool?: (call: ToolCallOutcome) => Promise<{ text: string; sources?: ToolSource[] }>;
+  /** 收集本轮用到的来源（记忆 id / 会话 id），写进 assistant 消息的 sources。 */
+  onSources?: (sources: ToolSource[]) => void;
+  onDelta: (delta: string) => void | Promise<void>;
+  /** 思考链事件回调（issue #51）；不传就不发 thought。 */
+  onThought?: (data: { ms: number; text: string; live?: boolean }) => void | Promise<void>;
+  signal?: AbortSignal;
+}): Promise<{
+  text: string;
+  build: { type: BuildType; brief: string } | null;
+  usage: { promptTokens: number; completionTokens: number };
+  finishReason: string;
+  /** 本轮用到的记忆 / 过去的对话（assistant 消息里记 sources 用）。 */
+  sources: ToolSource[];
+}> {
+  const tools = opts.tools ?? ['build'];
+  const messages: ChatMessage[] = [
+    { role: 'system', content: chatSystemPrompt(opts.taskTypeHint, { memory: tools.includes('remember'), chatSearch: tools.includes('search_past_chats') }) },
+    ...(opts.userProfile ? [{ role: 'system' as const, content: opts.userProfile }] : []),
+    ...opts.history,
+    { role: 'user', content: opts.userText },
+  ];
+
+  // 思考链：进行中节流发 live 快照，结束时只发一次完整快照（与 worker 同一套规则）
+  const thinkStarted = Date.now();
+  let reasoning = '';
+  let thoughtSent = false;
+  let lastLive = thinkStarted;
+  const sendThought = async (): Promise<void> => {
+    if (thoughtSent) return;
+    const trimmed = reasoning.trim();
+    if (trimmed === '') return;
+    thoughtSent = true;
+    await opts.onThought?.({ ms: Date.now() - thinkStarted, text: clipThought(trimmed) });
+  };
+  const onReasoning = async (delta: string): Promise<void> => {
+    reasoning += delta;
+    const now = Date.now();
+    if (thoughtSent || now - lastLive < THOUGHT_LIVE_EVERY_MS) return;
+    lastLive = now;
+    await opts.onThought?.({ ms: now - thinkStarted, text: reasoning.trim().slice(-THOUGHT_LIVE_CHARS), live: true });
+  };
+
+  // e2e：脚本化假模型（确定性回复，不访问网络、不花 token）
+  if (deps.fake) {
+    const outcome = fakeChatOutcome(messages);
+    // 逐段流，模拟真实流式（前端按 delta 拼接）
+    for (const chunk of splitForStream(outcome.text)) {
+      await opts.onDelta(chunk);
+    }
+    return {
+      text: outcome.text,
+      build: outcome.build,
+      usage: { promptTokens: FAKE_CHAT_USAGE.promptTokens, completionTokens: FAKE_CHAT_USAGE.completionTokens },
+      finishReason: 'stop',
+      sources: [],
+    };
+  }
+
+  if (deps.llm.baseUrl === '' || deps.llm.apiKey === '') {
+    throw new ChatLlmError('大模型配置缺失，暂时无法回复');
+  }
+
+  const sources: ToolSource[] = [];
+  let usage = { promptTokens: 0, completionTokens: 0 };
+  let build: { type: BuildType; brief: string } | null = null;
+  let text = '';
+  let finishReason = '';
+
+  // 工具循环（issue #82）：模型调 search_past_chats 时把结果作为一条 assistant/tool 往返灌回去，
+  // 让它在同一回合里基于搜到的内容作答（Claude 的 RAG-as-tool-call 做法）。
+  // remember / forget 当面生效；只有模型这一轮只调工具、没说话时才把结果回灌、再问一轮（否则回复为空）。
+  // 已经执行过的记忆动作不在后续轮次再给（防止模型反复 remember 同一件事）
+  let roundTools = tools;
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+    const outcome = await runChatTurn({
+      baseUrl: deps.llm.baseUrl,
+      apiKey: deps.llm.apiKey,
+      model: deps.llm.model,
+      messages,
+      maxOutputTokens: deps.llm.maxOutputTokens,
+      tools: roundTools,
+      // 第一段正文出来就结束思考（与 worker 一致：onDelta 触发 sendThought）。
+      // **不能 await sendThought**：chat-llm 不 await onDelta，await 会让这一段正文
+      // 等 Redis publish 完成，而第 2 段正文只需一个微任务就能走到 emitter.text ——
+      // emitter.text 在调用时同步分配 seq，于是 delta2 可能比 delta1 先拿到 seq，回复字序错乱。
+      // thought 的 seq 也是调用时同步分配的，所以同步先调 thought、再调 text 就够。
+      onDelta: (delta) => {
+        if (reasoning !== '') void sendThought();
+        return opts.onDelta(delta);
+      },
+      // live 快照同理：同步调用即可，不需要等 publish
+      onReasoning: (delta) => void onReasoning(delta),
+      signal: opts.signal,
+    });
+    usage = {
+      promptTokens: usage.promptTokens + outcome.usage.promptTokens,
+      completionTokens: usage.completionTokens + outcome.usage.completionTokens,
+    };
+    if (outcome.build) build = outcome.build;
+    if (outcome.text !== '') text = outcome.text;
+    finishReason = outcome.finishReason;
+
+    if (!opts.executeTool || outcome.toolCalls.length === 0) break;
+
+    const feedback: string[] = [];
+    for (const call of outcome.toolCalls) {
+      const result = await opts.executeTool(call);
+      if (result.sources) sources.push(...result.sources);
+      // search 的结果一定回灌；remember / forget 只在模型这一轮没说话时回灌（否则用户只看到空回复）
+      if (call.name === 'search_past_chats' || outcome.text.trim() === '') feedback.push(result.text);
+    }
+    if (opts.onSources && sources.length > 0) opts.onSources(sources);
+    if (feedback.length === 0 || outcome.build) break;
+    roundTools = roundTools.filter((name) => name !== 'remember' && name !== 'forget');
+    // 把它当成「用户补充了工具结果」再问一次，模型据此作答
+    messages.push({ role: 'system', content: '（以下是你刚才调用工具的结果。请直接回答用户本轮的问题，不要重复调用记忆工具；检索结果里没有的内容不要编造。）' });
+    messages.push({ role: 'user', content: feedback.join('\n\n') });
+  }
+
+  // 请求结束：如果一直在思考、还没发过结束快照，补发一条（与 worker 的收尾一致）
+  await sendThought();
+
+  // 审查阻塞项：思考模型可能把整段输出用在推理上（finish_reason='length'），
+  // 此时正文与工具调用都是 0 —— 不要静默空回复，给一句人话（也流式发出去）。
+  if (finishReason === 'length' && text.trim() === '' && build === null) {
+    await opts.onDelta(LENGTH_EMPTY_REPLY);
+    return { text: LENGTH_EMPTY_REPLY, build: null, usage, finishReason, sources };
+  }
+  return { text, build, usage, finishReason, sources };
+}
+
+/** 未建任务时给用户的一句话（模型只调了 build 没说别的）。 */
+export function buildAnnouncement(type: BuildType, brief: string): string {
+  // Record<BuildType, string> 会强制穷举：以后再加产物类型时这里漏写会编译失败
+  const label: Record<BuildType, string> = {
+    site: '网页',
+    slides: '演示文稿',
+    video: '视频',
+    review: '评审报告',
+    docx: 'Word 文档',
+    xlsx: 'Excel 表格',
+  };
+  const shortBrief = brief.replace(/\s+/g, ' ').trim().slice(0, 60);
+  return `好的，我来做这个${label[type]}：${shortBrief}。做完会自动验收，有结果我告诉你。`;
+}
+
+/** 只用于类型标注：ChatTurn 的构造在路由层完成。 */
+export type TurnRecord = ChatTurn;

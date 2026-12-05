@@ -1,0 +1,45 @@
+name: images
+
+# main 上的 api / worker 改动 → 构建镜像推到 GHCR，标签 = commit sha（部署用）+ latest
+on:
+  push:
+    branches: [main]
+    paths: ['api/**', 'worker/**', 'packages/**', 'web/**', 'db/**', 'package-lock.json', '.github/workflows/images.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, worker, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: check Dockerfile
+        id: df
+        run: |
+          if [ -f "${{ matrix.service }}/Dockerfile" ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; echo "no ${{ matrix.service }}/Dockerfile yet, skipping"; fi
+      - uses: docker/setup-buildx-action@v3
+        if: steps.df.outputs.exists == 'true'
+      - uses: docker/login-action@v3
+        if: steps.df.outputs.exists == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        if: steps.df.outputs.exists == 'true'
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/fcloud-${{ matrix.service }}:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/fcloud-${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

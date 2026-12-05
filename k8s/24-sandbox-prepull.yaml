@@ -1,0 +1,39 @@
+# 沙箱镜像预拉：节点上常驻一个用同一镜像、只 sleep 的 Pod。
+# 为什么：沙箱镜像约 2.4GB，冷拉要好几分钟，而 worker 等沙箱就绪只给 120s——
+# 每次换 SANDBOX_IMAGE 后第一批任务会连续超时、重试 3 次后失败（2026-12-04 线上 xlsx 任务真出过）。
+# 常驻 Pod 还让镜像一直「在用」，不会被 kubelet 的镜像回收删掉。
+# 镜像必须和 20-app-config.yaml 的 SANDBOX_IMAGE 完全一致（worker/src/sandbox/prepull-manifest.test.ts 会检查）。
+# 部署顺序：先 apply 本文件、等它 Ready，再 apply 新的 20-app-config.yaml 并重启 worker。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sandbox-prepull
+  namespace: fcloud
+spec:
+  selector:
+    matchLabels:
+      app: sandbox-prepull
+  template:
+    metadata:
+      labels:
+        app: sandbox-prepull
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: hold
+          image: ghcr.io/seaninai/fcloud-sandbox:000cd0099e106ee8db8aff6c6bae66549326a388
+          imagePullPolicy: IfNotPresent
+          command: ['sleep', 'infinity']
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { cpu: 20m, memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

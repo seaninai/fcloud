@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="从频率、振幅到相位，用四组可调声波实验理解声音怎样抵消。">
+  <title>声波实验室 · 声音也能抵消声音？</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./main.js" defer></script>
+</head>
+<body>
+  <header id="top" class="site-header">
+    <div class="shell masthead">
+      <a class="brand" href="#top">
+        <svg viewBox="0 0 29 22" aria-hidden="true"><path d="M1 11h5l4-9 5 18 5-12 3 3h5"/></svg>
+        声波实验室
+      </a>
+      <nav aria-label="主导航"><a href="#experiments">动手实验</a><a href="#quiz">小测</a></nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-art" aria-hidden="true"><canvas id="wavefield"></canvas></div>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="shell hero-stage">
+        <div class="hero-copy">
+          <div class="title-mask"><h1 id="hero-title">声音也能<br>抵消声音？</h1></div>
+          <p>给噪声再加一道声波，有时听起来反而更安静。用四个实验看看它是怎么做到的。</p>
+          <a class="button primary" href="#experiments">开始实验 <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="hero-index"><span>声压随时间变化的艺术示意</span><span class="coordinates">振幅 / 相位 / 干涉</span></div>
+      </div>
+    </section>
+
+    <section class="chapters shell" id="experiments" aria-label="四个声波实验">
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">01 / 04</span>
+          <h2>频率决定音高</h2>
+          <p>声波是空气压力的起伏。把它画在时间轴上，横着看一段有多少个完整波形，就知道它振动得有多快。频率越高，通常听起来越尖。</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>数一数波峰</h3><span>波形示意</span></div>
+          <div class="plot" data-plot="frequency" role="img" aria-label="调节频率，声压曲线在相同时间内出现不同数量的波峰"></div>
+          <div class="experiment-controls">
+            <label for="frequency">振动频率 <output for="frequency" id="frequency-value"></output></label>
+            <input id="frequency" type="range" min="1" max="6" step="1" value="3">
+          </div>
+          <p class="experiment-note">模拟频率刻意放慢，方便数波峰。</p>
+        </div>
+        <p class="takeaway"><strong>一句话记住</strong> 频率变高，波峰在时间轴上排得更密。</p>
+      </article>
+      
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">02 / 04</span>
+          <h2>振幅改变量感</h2>
+          <p>把声波想成一条上下摆动的线。摆得再高，摆动的次数也可以保持一样。在频率和听音条件相同时，较大的声压振幅通常让人感觉声音更响。</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>拉高这道声波</h3><span>波形示意</span></div>
+          <div class="plot" data-plot="amplitude" role="img" aria-label="调节振幅，声压曲线变高或变低，波峰数量保持不变"></div>
+          <div class="experiment-controls">
+            <label for="amplitude">相对振幅 <output for="amplitude" id="amplitude-value"></output></label>
+            <input id="amplitude" type="range" min="10" max="100" step="5" value="65">
+          </div>
+          <p class="experiment-note">虚线是低振幅参照，频率始终一样。</p>
+        </div>
+        <p class="takeaway"><strong>一句话记住</strong> 波峰可以长高，频率可以保持不变。</p>
+      </article>
+
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">03 / 04</span>
+          <h2>相位对了才抵消</h2>
+          <p>两道波在同一个位置相遇，瞬时声压会相加。同频、等振幅的波，峰对峰会叠得更高。把第二道波错开半个周期，峰就会对着谷，和变成零。</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>让波峰对上波谷</h3><span>两波相加</span></div>
+          <div class="plot" data-plot="phase" role="img" aria-label="移动第二道波的相位，观察两道波相加后的声压曲线"></div>
+          <div class="legend"><span>原波</span><span>移动后的波</span><span class="sum-key">叠加结果</span></div>
+          <div class="experiment-controls">
+            <label for="phase">第二道波的相位差 <output for="phase" id="phase-value"></output></label>
+            <input id="phase" type="range" min="0" max="360" step="15" value="90">
+            <button type="button" class="button secondary" id="opposite-phase">对齐到 180°</button>
+          </div>
+          <p class="experiment-note" id="phase-note" aria-live="polite"></p>
+        </div>
+        <p class="takeaway"><strong>一句话记住</strong> 同频等振幅的波错开半个周期，能在观察点完全抵消。</p>
+      </article>
+
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">04 / 04</span>
+          <h2>降噪要赶上时机</h2>
+          <p>降噪耳机用麦克风和算法估计耳边的噪声，再播放尽量反相的声波。延迟会让波峰对不准波谷。同样的延迟，频率越高，相位差越容易偏离理想值。</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>试一试降噪延迟</h3><span>单频理想模型</span></div>
+          <div class="plot" data-plot="latency" role="img" aria-label="改变反相声波的延迟，观察模型中残余噪声随之变化"></div>
+          <div class="legend"><span>原噪声</span><span>降噪声波</span><span class="sum-key">残余噪声</span></div>
+          <div class="experiment-controls">
+            <label for="latency">输出延迟 <output for="latency" id="latency-value"></output></label>
+            <input id="latency" type="range" min="0" max="5" step=".5" value="1.5">
+          </div>
+          <p class="experiment-note" id="latency-note" aria-live="polite"></p>
+        </div>
+        <p class="takeaway"><strong>一句话记住</strong> 主动降噪依赖耳边的反相声波，也受延迟影响。</p>
+      </article>
+    </section>
+
+    <section class="quiz-section" id="quiz" aria-labelledby="quiz-title">
+      <div class="shell">
+        <h2 id="quiz-title">听懂了吗？</h2>
+        <p class="section-intro">选完就能看到解释，可以换个答案再试。</p>
+        <div class="quiz-grid">
+          <fieldset data-question="frequency"><legend><span>1.</span> 相同时间内出现更多波峰，改变了什么？</legend>
+            <label><input type="radio" name="quiz-frequency" value="volume"> 声压振幅变大</label>
+            <label><input type="radio" name="quiz-frequency" value="frequency"> 振动频率变高</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+          <fieldset data-question="phase"><legend><span>2.</span> 同频、等振幅的两道波，何时能完全抵消？</legend>
+            <label><input type="radio" name="quiz-phase" value="opposite"> 峰正对谷</label>
+            <label><input type="radio" name="quiz-phase" value="same"> 峰正对峰</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+          <fieldset data-question="latency"><legend><span>3.</span> 降噪声波晚到一点，为什么可能降噪变差？</legend>
+            <label><input type="radio" name="quiz-latency" value="speed"> 空气中声速变慢</label>
+            <label><input type="radio" name="quiz-latency" value="timing"> 峰和谷会错开</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell reading" aria-labelledby="reading-title">
+      <h2 id="reading-title">延伸阅读</h2>
+      <details>
+        <summary>为什么隔远一点，降噪效果会变？</summary>
+        <p>不同位置到两个声源的传播距离不同。某处的压力峰谷可能刚好抵消，换个位置，抵达时的相位差就可能变了。主动降噪耳机着重减小靠近耳朵的位置的噪声。</p>
+      </details>
+      <details>
+        <summary>主动降噪和耳罩隔音有什么区别？</summary>
+        <p>耳罩靠材料和密封减少声音进入，属于被动隔音。主动降噪通过麦克风和扬声器抵消部分噪声。实际耳机常把两种方法结合起来。</p>
+      </details>
+    </section>
+  </main>
+  <footer class="footer"><div class="shell footer-inner"><span>声波实验室 · 交互科普演示</span><a href="#top">回到顶部 <span aria-hidden="true">↑</span></a></div></footer>
+</body>
+</html>

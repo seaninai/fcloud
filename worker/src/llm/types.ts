@@ -1,0 +1,72 @@
+// OpenAI 兼容 /chat/completions 的消息与结果类型。
+// 移植自 FinalCheck desktop/src/main/agent-service.mjs 的 chat/completions 循环（去掉桌面端字段）。
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+export type ChatMessage =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+/** 模型可见的工具定义（OpenAI tools 数组的一项）。 */
+export interface ToolSchema {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  /** 命中前缀缓存的 prompt token（网关提供时才有，用于观测缓存命中率）。 */
+  cachedTokens?: number;
+}
+
+export interface LLMResult {
+  content: string;
+  toolCalls: ToolCall[];
+  usage: TokenUsage;
+  finishReason: string | null;
+}
+
+export interface LLMRequest {
+  messages: ChatMessage[];
+  /** 不传 = 本次请求不带 tools（收尾轮用这个，而不是 tool_choice:"none"）。 */
+  tools?: ToolSchema[];
+  signal?: AbortSignal;
+  temperature?: number;
+  maxOutputTokens?: number;
+  onDelta?: (text: string) => void;
+  /** 思考模型的推理增量（delta.reasoning / reasoning_content）。 */
+  onReasoning?: (text: string) => void;
+  /** 流里出现一个新的工具调用名（参数还在生成）：前端显示「Writing write_file…」。 */
+  onToolCallStart?: (name: string) => void;
+}
+
+export interface LLMClient {
+  complete(req: LLMRequest): Promise<LLMResult>;
+}
+
+export class LLMHttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'LLMHttpError';
+    this.status = status;
+  }
+}
+
+export class LLMEmptyResponseError extends Error {
+  constructor(message = '模型返回了空回复（没有正文也没有工具调用）') {
+    super(message);
+    this.name = 'LLMEmptyResponseError';
+  }
+}

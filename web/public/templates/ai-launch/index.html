@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="夜幕是一个概念短片生成工具。从文字分镜出发，创作可剪辑的镜头。">
+  <title>夜幕 · AI 影像工作室</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./main.js" defer></script>
+</head>
+<body>
+  <header class="topbar" id="top">
+    <div class="shell nav-inner">
+      <a class="brand" href="#top" aria-label="夜幕首页">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 22 14 3l11 19H3Z M9 22l5-8 9 2"/></svg> 夜幕
+      </a>
+      <nav aria-label="主导航"><a href="#capabilities">能力</a><a href="#films">作品</a></nav>
+      <a class="nav-cta" href="#waitlist">等候名单 <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="launch-title">
+      <div class="hero-art" aria-hidden="true"><canvas id="lightfield"></canvas></div>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="shell hero-stage">
+        <div class="frame" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="hero-copy">
+          <div class="hero-label"><span></span> AI 影像工作室</div>
+          <div class="title-mask"><h1 id="launch-title">夜幕</h1></div>
+          <p>从一句描述生成电影感镜头，让想象有画面。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#waitlist">加入等候名单 <span aria-hidden="true">↗</span></a>
+            <button type="button" class="button secondary" data-watch><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 7 5-7 5Z"/></svg>观看演示</button>
+          </div>
+        </div>
+        <div class="hero-caption">
+          <span><b>光场</b> <span class="timecode"> / 00:00:12:00</span></span>
+          <a href="#capabilities">向下探索 <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="spec-band" aria-label="输出规格">
+      <div class="shell spec-grid">
+        <div><strong>4K</strong><span>输出画质 / 3840 × 2160</span></div>
+        <div><strong>12<span> 秒</span></strong><span>单镜头时长 / 最长</span></div>
+        <div><strong>60<span> 帧</span></strong><span>每秒帧率 / 最高</span></div>
+      </div>
+    </section>
+
+    <section class="shell capabilities" id="capabilities" aria-labelledby="abilities-title">
+      <div class="section-head">
+        <h2 id="abilities-title">从想法到镜头</h2>
+        <p>写下场景、安排运镜，再把最喜欢的画面交给剪辑。</p>
+      </div>
+      <article class="feature">
+        <div class="shot shot-orbit moving" role="img" aria-label="粉紫光环在青蓝行星边缘缓慢移动"><span class="scene"></span><span class="shot-id">01 / TOMORROW</span></div>
+        <div class="feature-copy">
+          <h3>文字成片</h3>
+          <p>输入一句分镜描述，自由指定时间、空间和光线。夜幕把文字变成一段有起伏的连续画面。</p>
+        </div>
+      </article>
+      <article class="feature reverse">
+        <div class="shot shot-dunes moving" role="img" aria-label="夕光掠过山谷与沙丘"><span class="scene"></span><span class="shot-id">02 / AFTERGLOW</span></div>
+        <div class="feature-copy">
+          <h3>可控运镜</h3>
+          <p>指定推进、环绕或跟随，锁定主体与景深。给每一段镜头写下明确的运动方向。</p>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="shot shot-wave moving" role="img" aria-label="深海中流动的青色与紫色波纹"><span class="scene"></span><span class="shot-id">03 / DEEP WATER</span></div>
+        <div class="feature-copy">
+          <h3>延续画面</h3>
+          <p>沿用上一镜的色调和运动节奏，接着生成下一段。以 4K 导出，把片段放进你熟悉的时间线。</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="screening" id="films" aria-labelledby="films-title">
+      <div class="shell section-head film-heading">
+        <div><h2 id="films-title">放映厅</h2><p>夜幕概念镜头选集。点开任意一格，查看动态画面。</p></div>
+        <div class="carousel-controls" aria-label="作品带控制">
+          <button type="button" class="icon-button" id="film-prev" aria-label="向左滚动"><span aria-hidden="true">←</span></button>
+          <button type="button" class="icon-button" id="film-next" aria-label="向右滚动"><span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+      <div class="film-strip shell" id="film-strip" tabindex="0" aria-label="横向滚动查看作品">
+        <button type="button" class="film" data-watch="0"><span class="shot shot-orbit" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>明日轨道</b><span>00:12</span></span></button>
+        <button type="button" class="film" data-watch="1"><span class="shot shot-dunes" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>最后的余晖</b><span>00:12</span></span></button>
+        <button type="button" class="film" data-watch="2"><span class="shot shot-wave" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>深海回声</b><span>00:10</span></span></button>
+        <button type="button" class="film" data-watch="3"><span class="shot shot-horizon" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>地平线之外</b><span>00:08</span></span></button>
+      </div>
+    </section>
+
+    <section class="waitlist" id="waitlist" aria-labelledby="waitlist-title">
+      <div class="shell waitlist-grid">
+        <div>
+          <h2 id="waitlist-title">拍下你的<br>第一帧</h2>
+          <p>留下邮箱和创作用途，试试等候名单登记流程。演示记录保存在本机浏览器。</p>
+        </div>
+        <form id="signup">
+          <label for="email">邮箱</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="输入你的邮箱" required maxlength="254">
+          <label for="purpose">创作用途</label>
+          <select id="purpose" name="purpose" required>
+            <option value="" selected disabled>请选择用途</option>
+            <option value="writing">分镜与短片</option>
+            <option value="design">品牌与视觉设计</option>
+            <option value="personal">个人创作</option>
+          </select>
+          <button class="button primary" type="submit">加入等候名单 <span aria-hidden="true">↗</span></button>
+          <p id="signup-status" class="form-status" role="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="#top"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 22 14 3l11 19H3Z M9 22l5-8 9 2"/></svg> 夜幕</a>
+      <span>虚构产品演示 · 夜幕影像工作室</span>
+      <a href="#top">回到顶部 <span aria-hidden="true">↑</span></a>
+    </div>
+  </footer>
+
+  <dialog id="screening-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top">
+      <h2 id="dialog-title">镜头演示</h2>
+      <form method="dialog"><button class="icon-button" aria-label="关闭演示" autofocus><span aria-hidden="true">×</span></button></form>
+    </div>
+    <div id="dialog-shot" class="shot shot-orbit moving" aria-hidden="true"><span class="scene"></span></div>
+    <div class="dialog-controls">
+      <p id="dialog-caption"></p>
+      <button id="dialog-next" class="button secondary" type="button">下一镜 <span aria-hidden="true">→</span></button>
+    </div>
+  </dialog>
+</body>
+</html>

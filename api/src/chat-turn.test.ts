@@ -1,0 +1,457 @@
+// 对话回合编排的单测（issue #43）。
+// 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
+import { describe, expect, it, vi } from 'vitest';
+import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn } from './chat-turn.js';
+
+describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () => {
+  it('明确写了「默认就是聊天」「不要自作主张做东西」', () => {
+    const p = chatSystemPrompt();
+    expect(p).toContain('默认就是聊天');
+    expect(p).toContain('不要自作主张');
+    expect(p).toContain('绝不调用 build');
+  });
+
+  it('写了「需求不清楚先追问」和占位符要问（issue 明确要求）', () => {
+    const p = chatSystemPrompt();
+    expect(p).toContain('先用一句话追问');
+    expect(p).toContain('[品牌名]');
+    expect(p).toContain('先问清楚再动手');
+  });
+
+  it('写了「一次只调一次 build」+ brief 要具体', () => {
+    const p = chatSystemPrompt();
+    expect(p).toContain('一次只调一次 build');
+    expect(p).toContain('brief 要写具体');
+  });
+
+  it('带 taskType 提示时追加一段，但仍要求判断需求是否具体', () => {
+    const p = chatSystemPrompt('site');
+    expect(p).toContain('选择了「site」类型');
+    expect(p).toContain('仍然');
+    expect(p).toContain('不够就先追问');
+  });
+
+  it('不带 taskType 时不出现「选择了…类型」这句（避免模型以为用户指定了产物）', () => {
+    expect(chatSystemPrompt()).not.toContain('选择了');
+  });
+});
+
+describe('historyToChatMessages', () => {
+  it('user 的 text 与 assistant 的 text / task_result 都进上下文，tool / system 不进', () => {
+    const rows = [
+      { role: 'user', content: { type: 'text', text: '你好' } },
+      { role: 'assistant', content: { type: 'text', text: '你好！有什么可以帮你？' } },
+      { role: 'user', content: { type: 'text', text: '做一个咖啡馆网站' } },
+      { role: 'assistant', content: { type: 'task_result', status: 'done', summary: '做好了咖啡馆页' } },
+      { role: 'tool', content: { type: 'text', text: '工具输出' } },
+      { role: 'system', content: { type: 'text', text: '系统' } },
+    ];
+    const out = historyToChatMessages(rows);
+    expect(out).toEqual([
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '你好！有什么可以帮你？' },
+      { role: 'user', content: '做一个咖啡馆网站' },
+      { role: 'assistant', content: '做好了咖啡馆页' },
+    ]);
+  });
+
+  it('消息里存的思考快照不进模型上下文（只用于显示）', () => {
+    const out = historyToChatMessages([
+      { role: 'assistant', content: { type: 'text', text: '答案', thought: { ms: 900, text: '内部推理' } } },
+    ]);
+    expect(out).toEqual([{ role: 'assistant', content: '答案' }]);
+    expect(JSON.stringify(out)).not.toContain('内部推理');
+  });
+
+  it('空的 assistant text / 空 summary 不进上下文（避免空消息干扰模型）', () => {
+    const out = historyToChatMessages([
+      { role: 'assistant', content: { type: 'text', text: '' } },
+      { role: 'assistant', content: { type: 'task_result', summary: '' } },
+    ]);
+    expect(out).toEqual([]);
+  });
+});
+
+// HistoryEntry 的 kind 标注：user 的 text 是 user-text，assistant 的 text 是 assistant-text，
+// task_result.summary 是 task-summary（issue #74 的摘要靠它区分原话和任务结论）。
+describe('historyEntries：保留来源（issue #74）', () => {
+  it('三种来源分别标成 user-text / assistant-text / task-summary', () => {
+    const rows = [
+      { role: 'user', content: { type: 'text', text: '你好' } },
+      { role: 'assistant', content: { type: 'text', text: '你好！' } },
+      { role: 'assistant', content: { type: 'task_result', status: 'done', summary: '做好了咖啡馆页' } },
+      { role: 'tool', content: { type: 'text', text: '工具输出' } },
+    ];
+    expect(historyEntries(rows)).toEqual([
+      { role: 'user', content: '你好', kind: 'user-text' },
+      { role: 'assistant', content: '你好！', kind: 'assistant-text' },
+      { role: 'assistant', content: '做好了咖啡馆页', kind: 'task-summary' },
+    ]);
+  });
+
+  it('historyToChatMessages 与 historyEntries 条数一致（只是丢掉 kind）', () => {
+    const rows = [
+      { role: 'user', content: { type: 'text', text: 'a' } },
+      { role: 'assistant', content: { type: 'text', text: 'b' } },
+    ];
+    expect(historyToChatMessages(rows)).toHaveLength(historyEntries(rows).length);
+  });
+});
+
+describe('createTurnEmitter：CONTRACTS §5 的 text / done 事件', () => {
+  const makeRedis = () => {
+    const calls: Array<[string, ...unknown[]]> = [];
+    const pipe = {
+      publish: (channel: string, payload: string) => {
+        calls.push(['publish', channel, payload]);
+        return pipe;
+      },
+      rpush: (key: string, payload: string) => {
+        calls.push(['rpush', key, payload]);
+        return pipe;
+      },
+      ltrim: (key: string, a: number, b: number) => {
+        calls.push(['ltrim', key, a, b]);
+        return pipe;
+      },
+      expire: (key: string, ttl: number) => {
+        calls.push(['expire', key, ttl]);
+        return pipe;
+      },
+      exec: async () => [],
+    };
+    return { redis: { multi: () => pipe } as never, calls };
+  };
+
+  it('text 事件的形状：kind=text、data.delta、seq 从 1 递增', async () => {
+    const { redis, calls } = makeRedis();
+    const e = createTurnEmitter('turn-1', redis);
+    await e.text('你');
+    await e.text('好');
+    const published = calls.filter((c) => c[0] === 'publish').map((c) => JSON.parse(c[2] as string));
+    expect(published[0]).toMatchObject({ v: 1, turnId: 'turn-1', seq: 1, kind: 'text', data: { delta: '你' } });
+    expect(published[1]).toMatchObject({ seq: 2, kind: 'text', data: { delta: '好' } });
+    expect(e.seq()).toBe(2);
+  });
+
+  it('空 delta 不发事件（避免空 chunk 刷屏）', async () => {
+    const { redis, calls } = makeRedis();
+    const e = createTurnEmitter('t', redis);
+    await e.text('');
+    expect(calls.filter((c) => c[0] === 'publish')).toHaveLength(0);
+  });
+
+  it('done 事件带 status 与 taskId（建了任务时有）', async () => {
+    const { redis, calls } = makeRedis();
+    const e = createTurnEmitter('t', redis);
+    await e.done('done', 'task-1');
+    const last = JSON.parse(calls.filter((c) => c[0] === 'publish').at(-1)![2] as string);
+    expect(last).toMatchObject({ kind: 'done', data: { status: 'done', taskId: 'task-1' } });
+  });
+
+  it('done 可以带 error（回合失败时）', async () => {
+    const { redis, calls } = makeRedis();
+    const e = createTurnEmitter('t', redis);
+    await e.done('failed', null, '大模型请求失败');
+    const last = JSON.parse(calls.filter((c) => c[0] === 'publish').at(-1)![2] as string);
+    expect(last.data).toMatchObject({ status: 'failed', taskId: null, error: '大模型请求失败' });
+  });
+
+  it('同时写 log 并设 TTL（与任务的进度通道一致）', async () => {
+    const { redis, calls } = makeRedis();
+    const e = createTurnEmitter('turn-x', redis);
+    await e.text('a');
+    expect(calls.some((c) => c[0] === 'rpush' && c[1] === 'progress-log:turn-x')).toBe(true);
+    expect(calls.some((c) => c[0] === 'expire' && c[1] === 'progress-log:turn-x')).toBe(true);
+  });
+});
+
+describe('runTurn：三条验收路径的决策（假 LLM）', () => {
+  const deps = {
+    redis: {} as never,
+    llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 800 },
+  };
+
+  it('「你好」→ 只回文字，build 为 null（不建 task）', async () => {
+    const llm = vi.fn(async () => ({ text: '你好！有什么可以帮你？', build: null, usage: { promptTokens: 10, completionTokens: 5 } }));
+    // 直接替掉模块里的 runChatTurn 太重，这里用真实实现 + stub fetch 更贴近
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          'data: {"choices":[{"delta":{"content":"你好！有什么可以帮你？"}}]}\n\ndata: {"usage":{"prompt_tokens":10,"completion_tokens":5},"choices":[]}\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const out = await runTurn(deps, { turnId: 't1', history: [], userText: '你好', onDelta: () => {} });
+    expect(out.text).toBe('你好！有什么可以帮你？');
+    expect(out.build).toBeNull();
+    expect(llm).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('「帮我做一个咖啡馆网站」→ build 被调用，type=site', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          'data: {"choices":[{"delta":{"tool_calls":[{"id":"c1","function":{"name":"build"}}]}}]}\n\n' +
+            'data: {"choices":[{"delta":{"tool_calls":[{"id":"c1","function":{"arguments":"{\\"type\\":\\"site\\",\\"brief\\":\\"咖啡馆介绍页\\"}"}}]}}]}\n\n' +
+            'data: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const out = await runTurn(deps, { turnId: 't2', history: [], userText: '帮我做一个咖啡馆网站', onDelta: () => {} });
+    expect(out.build).toEqual({ type: 'site', brief: '咖啡馆介绍页' });
+    vi.unstubAllGlobals();
+  });
+
+  it('配置缺失时抛人话错误（而不是崩）', async () => {
+    await expect(
+      runTurn({ ...deps, llm: { ...deps.llm, apiKey: '' } }, { turnId: 't3', history: [], userText: '你好', onDelta: () => {} }),
+    ).rejects.toThrow(/配置缺失/);
+  });
+
+  it('把历史与本轮用户消息一起发给模型', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      ),
+    );
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runTurn(deps, {
+      turnId: 't4',
+      history: [
+        { role: 'user', content: '你好' },
+        { role: 'assistant', content: '你好！' },
+      ],
+      userText: '再解释一下',
+      onDelta: () => {},
+    });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as { messages: Array<{ role: string; content: string }> };
+    expect(body.messages[0]!.role).toBe('system');
+    expect(body.messages.map((m) => m.content)).toEqual(expect.arrayContaining(['你好', '你好！', '再解释一下']));
+    // system 里也有「先对话」的约束
+    expect(body.messages[0]!.content).toContain('默认就是聊天');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('buildAnnouncement', () => {
+  it('给人话，说清要做什么且会自动验收', () => {
+    const s = buildAnnouncement('site', '做一个咖啡馆介绍页');
+    expect(s).toContain('网页');
+    expect(s).toContain('咖啡馆介绍页');
+    expect(s).toContain('验收');
+  });
+
+  it('过长的 brief 会截断', () => {
+    const s = buildAnnouncement('slides', 'x'.repeat(200));
+    expect(s.length).toBeLessThan(120);
+  });
+});
+
+describe('runTurn：思考链事件（issue #51，形状与 worker #50 一致）', () => {
+  const deps = {
+    redis: {} as never,
+    llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 16384 },
+  };
+
+  it('thought 顺序在第一条 text 之前（先思考再回答）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning: '先想想怎么问好' } }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: { content: '你好！' } }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const order: string[] = [];
+    const thoughts: Array<{ ms: number; text: string; live?: boolean }> = [];
+    await runTurn(deps, {
+      turnId: 't',
+      history: [],
+      userText: '你好',
+      onDelta: () => { if (order.at(-1) !== 'text') order.push('text'); },
+      onThought: (d) => { order.push('thought'); thoughts.push(d); },
+    });
+    expect(order[0]).toBe('thought'); // 先 thought 再 text
+    expect(order).toContain('text');
+    // 结束快照：不带 live，正文是思考内容
+    expect(thoughts.at(-1)).toMatchObject({ text: '先想想怎么问好' });
+    expect(thoughts.at(-1)!.live).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it('没有推理就不发 thought（非思考模型）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: '直接答' } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const thoughts: unknown[] = [];
+    await runTurn(deps, { turnId: 't', history: [], userText: 'x', onDelta: () => {}, onThought: (d) => { thoughts.push(d); } });
+    expect(thoughts).toHaveLength(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('onThought 慢（延迟 50ms）时正文仍然按顺序到达（review 阻塞项）', async () => {
+    // chat-llm 不 await onDelta，所以 onDelta 里 await sendThought 会让第 2 段正文抢先拿 seq。
+    // 这里让 onThought 返回一个 50ms 才 resolve 的 promise，模拟 Redis publish 的真实 IO 延迟。
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning: '先想一下' } }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: { content: '第一段' } }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: { content: '第二段' } }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const deltas: string[] = [];
+    let thoughtCalls = 0;
+    await runTurn(deps, {
+      turnId: 't',
+      history: [],
+      userText: 'x',
+      onDelta: (d) => { deltas.push(d); },
+      onThought: async () => { thoughtCalls += 1; await new Promise((r) => setTimeout(r, 50)); },
+    });
+    // 关键：字序不能乱（thought 慢也不会插到两段正文之间导致丢段/换序）
+    expect(deltas).toEqual(['第一段', '第二段']);
+    // thought 在同步阶段就被调用过（不等它 resolve；publish 本身可能还在飞）
+    expect(thoughtCalls).toBeGreaterThan(0);
+    vi.unstubAllGlobals();
+  });
+
+  it('长推理头尾截断到 4000 字以内，且保留开头与结尾', async () => {
+    const long = `${'开头思路'.repeat(600)}${'结尾决定'.repeat(600)}`;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { reasoning: long } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const thoughts: Array<{ ms: number; text: string }> = [];
+    await runTurn(deps, { turnId: 't', history: [], userText: 'x', onDelta: () => {}, onThought: (d) => { thoughts.push(d); } });
+    const final = thoughts.at(-1)!.text;
+    expect(final.length).toBeLessThanOrEqual(THOUGHT_MAX);
+    expect(final.startsWith('开头思路')).toBe(true); // 保留开头
+    expect(final.endsWith('结尾决定')).toBe(true); // 保留结尾
+    expect(final).toContain('…'); // 中间省略
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('runTurn：length 空回复给人话（review 阻塞项）', () => {
+  const deps = {
+    redis: {} as never,
+    llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 16384 },
+  };
+
+  it('finish_reason=length 且正文空 → 回「想得太久」，并流式发出（不是静默空）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 16384 }, choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const deltas: string[] = [];
+    const out = await runTurn(deps, {
+      turnId: 't',
+      history: [],
+      userText: '帮我做一个咖啡馆网站',
+      onDelta: (d) => { deltas.push(d); },
+    });
+    expect(out.text).toBe(LENGTH_EMPTY_REPLY);
+    expect(out.text).toContain('想得太久');
+    expect(out.build).toBeNull();
+    expect(deltas.join('')).toBe(LENGTH_EMPTY_REPLY);
+    vi.unstubAllGlobals();
+  });
+
+  it('length 但有正文时保留正文（不要用套话盖掉真实回答）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: '这是能看到的半截回答' }, finish_reason: null }] })}\n\n` +
+            `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+    const out = await runTurn(deps, { turnId: 't', history: [], userText: 'x', onDelta: () => {} });
+    expect(out.text).toBe('这是能看到的半截回答');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回复回归）', () => {
+  const llmDeps = { redis: {} as never, llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 1000 } };
+  const sseOf = (...chunks: unknown[]) =>
+    new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+
+  it('第 1 轮 remember（无正文）→ 第 2 轮正文；第 2 轮不再给 remember / forget', async () => {
+    const bodies: Array<{ tools: Array<{ function: { name: string } }> }> = [];
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      return bodies.length === 1
+        ? sseOf(
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c0', function: { name: 'remember', arguments: '' } }] } }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"topic":"工作","content":"做跨境电商"}' } }] } }] },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        )
+        : sseOf({ choices: [{ delta: { content: '首页一般放这几块…' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const executed: string[] = [];
+    const out = await runTurn(llmDeps, {
+      turnId: 't', history: [], userText: '我做跨境电商，首页放什么？', onDelta: () => {},
+      tools: ['build', 'remember', 'forget', 'search_past_chats'],
+      executeTool: async (call) => { executed.push(call.name); return { text: '已记住：工作', sources: [{ kind: 'memory', id: 1, topic: '工作' }] }; },
+    });
+    expect(executed).toEqual(['remember']);
+    expect(out.text).toBe('首页一般放这几块…');
+    expect(out.sources).toEqual([{ kind: 'memory', id: 1, topic: '工作' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(bodies[1]!.tools.map((t) => t.function.name)).toEqual(['build', 'search_past_chats']);
+    vi.unstubAllGlobals();
+  });
+
+  it('remember 同时有正文：不续轮', async () => {
+    const fetchMock = vi.fn(async () => sseOf(
+      { choices: [{ delta: { content: '好的，记下了。' } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c0', function: { name: 'remember', arguments: '{"topic":"风格","content":"深色"}' } }] } }] },
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const out = await runTurn(llmDeps, {
+      turnId: 't', history: [], userText: '记住我喜欢深色', onDelta: () => {},
+      tools: ['build', 'remember'], executeTool: async () => ({ text: '已记住：风格' }),
+    });
+    expect(out.text).toBe('好的，记下了。');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});

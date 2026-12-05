@@ -1,0 +1,752 @@
+// 工具层：read_file / write_file / edit_file / list_dir / grep / exec / render_video。
+// 移植自 FinalCheck desktop/src/main/agent-tools.mjs + src/fs-tools.mjs + src/fs-find.mjs，
+// 但**全部只通过 Sandbox 接口执行**（docs/CONTRACTS.md §9），不碰 worker 本机的文件系统，
+// 也不再假设 Windows / Git Bash / rg.exe 路径。
+import { posix } from 'node:path';
+import type { ExecResult, Sandbox, TaskType } from '@fcloud/shared';
+import type { ToolSchema } from '../llm/types.js';
+import type { SandboxSample } from '../sandbox/usage.js';
+import { isHeavyExec, type OpKind, type OpMetrics } from '../agent/ops.js';
+import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
+
+export interface ToolContext {
+  sandbox: Sandbox;
+  signal?: AbortSignal;
+  /**
+   * 记一次重活（issue #115）。exec 工具用它事后补记 `exec_heavy`。
+   * 可选：没传就不记（老调用方 / 单测）。**实现方必须保证不抛**（统计不能影响任务）。
+   */
+  recordOp?: (op: {
+    kind: 'exec_heavy';
+    start: SandboxSample | null;
+    end: SandboxSample | null;
+    wallMs: number;
+    ok: boolean;
+    detail: string;
+  }) => Promise<void>;
+  /**
+   * 带着「前后各采一次 cgroup」执行一段重活并落库（issue #114 的 render_video 用它）。
+   * 由 lifecycle 绑定好 taskId 与当前沙箱；不传就只执行、不记录（单测 / 老调用方）。
+   */
+  withOp?: <T>(
+    input: {
+      kind: OpKind;
+      detail?: string | null;
+      ok?: boolean | ((result: unknown) => boolean);
+      onMeasured?: (metrics: OpMetrics) => void;
+    },
+    fn: () => Promise<T>,
+  ) => Promise<T>;
+  /** worker 日志（issue #114：渲染的耗时 / CPU 要进日志）。可选，不传就静默。 */
+  log?: (message: string) => void;
+}
+
+export interface ToolResult {
+  /** 已序列化给模型的 JSON 文本。 */
+  content: string;
+  ok: boolean;
+  /** 给人看的摘要（进度事件 tool.data.summary），不含大段输出。 */
+  summary: string;
+}
+
+export interface AgentTool {
+  schema: ToolSchema;
+  run(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
+}
+
+/** 工具返回的统一形状：成功是对象，失败是 { error }（与 FinalCheck 一致，模型看得懂）。 */
+const ok = (summary: string, payload: Record<string, unknown>): ToolResult => ({
+  ok: true,
+  summary,
+  content: JSON.stringify(payload),
+});
+
+const fail = (summary: string, error: string): ToolResult => ({
+  ok: false,
+  summary,
+  content: JSON.stringify({ error }),
+});
+
+const READ_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const READ_FILE_DEFAULT_LIMIT = 20_000;
+const READ_FILE_MIN_LIMIT = 1_000;
+const READ_FILE_MAX_LIMIT = 40_000;
+const EXEC_OUTPUT_CAP = 200_000;
+const LIST_DIR_MAX_ENTRIES = 300;
+const GREP_MAX_RESULTS = 200;
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+/** 超长输出保留头尾各半，接缝注明省略了多少（FinalCheck appendKeepEnds 的口径）。 */
+export function keepEnds(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  const head = Math.floor(cap / 2);
+  const tail = cap - head;
+  return `${text.slice(0, head)}\n…[输出过长，中间省略 ${text.length - cap} 字符]…\n${text.slice(-tail)}`;
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/** 从沙箱里读一个文本文件（带 2MB / 二进制闸），返回 null 表示不可读，附带原因。 */
+async function readTextFile(ctx: ToolContext, abs: string): Promise<{ text: string } | { error: string }> {
+  const probe = await ctx.sandbox.exec(
+    `if [ -d ${shellQuote(abs)} ]; then echo DIR; elif [ ! -e ${shellQuote(abs)} ]; then echo MISSING; else wc -c < ${shellQuote(abs)}; fi`,
+    { timeoutMs: 15_000 },
+  );
+  const out = probe.stdout.trim();
+  if (probe.exitCode !== 0) return { error: `读取失败：${probe.stderr.slice(0, 300)}` };
+  if (out === 'MISSING') return { error: `文件不存在：${abs}` };
+  if (out === 'DIR') return { error: `不是文件：${abs}（看目录用 list_dir）` };
+  const size = Number(out);
+  if (Number.isFinite(size) && size > READ_FILE_MAX_BYTES) {
+    return { error: `读取失败：文件过大（${size} 字节，上限 2MB）` };
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await ctx.sandbox.readFile(abs);
+  } catch (e) {
+    return { error: `读取失败：${(e as Error).message.slice(0, 300)}` };
+  }
+  if (bytes.subarray(0, 8000).includes(0)) return { error: '二进制文件不支持' };
+  return { text: new TextDecoder().decode(bytes) };
+}
+
+export const readFileTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'read_file',
+      description: `读取沙箱里的文本文件，返回原始内容切片（不含行号）。offset 是字符偏移，limit 是字符数（默认 ${READ_FILE_DEFAULT_LIMIT}，范围 ${READ_FILE_MIN_LIMIT}-${READ_FILE_MAX_LIMIT}）；nextOffset 非 null 时用 offset 续读。文件上限 2MB。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: `文件路径，绝对路径或相对 ${WORKSPACE} 的路径` },
+          offset: { type: 'number', description: '可选：从第几个字符开始读，默认 0' },
+          limit: { type: 'number', description: `可选：最多读多少字符，默认 ${READ_FILE_DEFAULT_LIMIT}` },
+        },
+        required: ['path'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(input.path);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    const read = await readTextFile(ctx, abs);
+    if ('error' in read) return fail(`读取失败 ${abs}`, read.error);
+
+    const text = read.text;
+    const totalChars = text.length;
+    const totalLines = text === '' ? 0 : text.replace(/\n$/, '').split('\n').length;
+    const rawOffset = Number(input.offset ?? 0);
+    const offset = Number.isFinite(rawOffset) ? clamp(Math.trunc(rawOffset), 0, totalChars) : 0;
+    const rawLimit = Number(input.limit ?? READ_FILE_DEFAULT_LIMIT);
+    const limit = Number.isFinite(rawLimit) ? clamp(Math.trunc(rawLimit), READ_FILE_MIN_LIMIT, READ_FILE_MAX_LIMIT) : READ_FILE_DEFAULT_LIMIT;
+    const content = text.slice(offset, offset + limit);
+    const nextOffset = offset + content.length < totalChars ? offset + content.length : null;
+    return ok(`read_file ${abs} (${totalChars} 字符)`, {
+      path: abs,
+      totalChars,
+      totalLines,
+      offset,
+      content,
+      nextOffset,
+      truncated: nextOffset != null,
+    });
+  },
+};
+
+export const writeFileTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'write_file',
+      description: `新建或整体覆盖 ${WORKSPACE} 里的文本文件。父目录不存在会自动创建（与 FinalCheck 的「不自动建目录」不同，沙箱里这样做更省一步）。改动已有文件优先用 edit_file。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件路径' },
+          content: { type: 'string', description: '完整文件内容' },
+        },
+        required: ['path', 'content'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(input.path);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    if (typeof input.content !== 'string') return fail('写入失败', 'content 必须是字符串');
+    if (input.content.length > READ_FILE_MAX_BYTES) return fail('写入失败', '内容超过 2MB 上限');
+    try {
+      await ctx.sandbox.writeFile(abs, input.content);
+    } catch (e) {
+      return fail(`写入失败 ${abs}`, (e as Error).message.slice(0, 500));
+    }
+    const lines = input.content === '' ? 0 : input.content.replace(/\n$/, '').split('\n').length;
+    return ok(`write_file ${abs} (${input.content.length} 字符)`, {
+      path: abs,
+      created: true,
+      added: lines,
+      removed: 0,
+      totalLines: lines,
+    });
+  },
+};
+
+function countOccurrences(haystack: string, needle: string): number {
+  let n = 0;
+  let i = 0;
+  while (true) {
+    const at = haystack.indexOf(needle, i);
+    if (at < 0) return n;
+    n++;
+    i = at + needle.length;
+  }
+}
+
+export const editFileTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'edit_file',
+      description: `把文件里唯一出现的一段文本替换掉（字符串替换，不是正则）。old_string 必须与文件内容完全一致（含缩进/换行）且只出现一次；想改多处就分多次调用。改之前先用 read_file 看清原文。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: '文件路径' },
+          old_string: { type: 'string', description: '要被替换的原文本（必须唯一）' },
+          new_string: { type: 'string', description: '替换后的文本；可为空字符串（等于删除）' },
+        },
+        required: ['path', 'old_string', 'new_string'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(input.path);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    const oldString = str(input.old_string);
+    const newString = typeof input.new_string === 'string' ? input.new_string : null;
+    if (oldString === '') return fail('修改失败', 'old_string 必填且不能为空');
+    if (newString === null) return fail('修改失败', 'new_string 必须是字符串（可为空）');
+    if (oldString === newString) return fail('修改失败', 'old_string 与 new_string 相同，没有改动');
+
+    const read = await readTextFile(ctx, abs);
+    if ('error' in read) return fail(`修改失败 ${abs}`, read.error);
+    let text = read.text;
+
+    // CRLF 兼容：文件是 CRLF、模型给的是 LF 时，两边都转 CRLF 再匹配（FinalCheck fs-tools.mjs:117）。
+    const crlf = text.includes('\r\n');
+    let target = text;
+    let needle = oldString;
+    let replacement = newString;
+    if (crlf) {
+      target = text.replace(/\r\n/g, '\n');
+      needle = oldString.replace(/\r\n/g, '\n');
+      replacement = newString.replace(/\r\n/g, '\n');
+    }
+    const hits = countOccurrences(target, needle);
+    if (hits === 0) return fail('修改失败', '未找到 old_string：必须与文件内容完全一致（含缩进/换行）');
+    if (hits > 1) return fail('修改失败', `old_string 在文件中出现 ${hits} 次，必须唯一；请带上更多上下文再改`);
+
+    const at = target.indexOf(needle);
+    const line = target.slice(0, at).split('\n').length;
+    const next = target.slice(0, at) + replacement + target.slice(at + needle.length);
+    text = crlf ? next.replace(/\n/g, '\r\n') : next;
+
+    try {
+      await ctx.sandbox.writeFile(abs, text);
+    } catch (e) {
+      return fail(`修改失败 ${abs}`, (e as Error).message.slice(0, 500));
+    }
+    const added = replacement === '' ? 0 : replacement.split('\n').length;
+    const removed = needle === '' ? 0 : needle.split('\n').length;
+    return ok(`edit_file ${abs} (第 ${line} 行)`, {
+      path: abs,
+      line,
+      added,
+      removed,
+      totalLines: text.replace(/\n$/, '').split('\n').length,
+    });
+  },
+};
+
+const fmtSize = (n: number): string => (n < 1024 ? `${n}B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}K` : `${(n / 1024 / 1024).toFixed(1)}M`);
+
+export const listDirTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'list_dir',
+      description: `列出目录内容（目录在前、文件在后，文件带大小）。默认列出 ${WORKSPACE}，最多 ${LIST_DIR_MAX_ENTRIES} 项。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: `目录路径，默认 ${WORKSPACE}` },
+          show_hidden: { type: 'boolean', description: '是否列出 . 开头的隐藏项，默认 false' },
+        },
+        required: [],
+      },
+    },
+  },
+  async run(input, ctx) {
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(input.path ?? WORKSPACE);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    const showHidden = input.show_hidden === true;
+    const script = [
+      `cd ${shellQuote(abs)} 2>/dev/null || { echo "@@MISSING"; exit 0; }`,
+      `[ -d . ] || { echo "@@NOTDIR"; exit 0; }`,
+      `ls -1A | while IFS= read -r f; do`,
+      `  if [ -d "$f" ]; then printf 'd\\t0\\t%s\\n' "$f"; else printf 'f\\t%s\\t%s\\n' "$(wc -c < "$f" 2>/dev/null || echo 0)" "$f"; fi`,
+      `done`,
+    ].join('\n');
+    const res = await ctx.sandbox.exec(script, { timeoutMs: 30_000 });
+    if (res.exitCode !== 0) return fail(`列出目录失败 ${abs}`, res.stderr.slice(0, 300));
+    if (res.stdout.includes('@@MISSING')) return fail(`列出目录失败 ${abs}`, `目录不存在：${abs}`);
+    if (res.stdout.includes('@@NOTDIR')) return fail(`列出目录失败 ${abs}`, `不是目录：${abs}（读文件用 read_file）`);
+
+    const rows = res.stdout
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter((parts) => parts.length >= 3)
+      .map((parts) => ({ type: parts[0] === 'd' ? 'dir' : 'file', size: Number(parts[1]) || 0, name: parts.slice(2).join('\t') }))
+      .filter((row) => showHidden || !row.name.startsWith('.') || row.name === '.github' || row.name === '.env.example');
+
+    rows.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+    const kept = rows.slice(0, LIST_DIR_MAX_ENTRIES);
+    const entries = kept.map((row) => (row.type === 'dir' ? `${row.name}/` : `${row.name}  ${fmtSize(row.size)}`));
+    return ok(`list_dir ${abs} (${kept.length} 项)`, {
+      path: abs,
+      entries,
+      dirs: kept.filter((r) => r.type === 'dir').length,
+      files: kept.filter((r) => r.type === 'file').length,
+      ...(rows.length > kept.length ? { truncated: true } : {}),
+    });
+  },
+};
+
+export const grepTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'grep',
+      description: `在沙箱里按正则搜文本（沙箱有 ripgrep 就用 rg，没有就退回 grep -rn）。返回 {file,line,text}。只看某个子目录就传 path，按文件名过滤传 glob。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: 'ripgrep 正则语法' },
+          path: { type: 'string', description: `搜哪个目录/文件，默认 ${WORKSPACE}` },
+          glob: { type: 'string', description: '可选：文件名过滤，如 *.html、**/*.mjs' },
+          max_results: { type: 'number', description: `可选：最多返回多少条，默认 50，上限 ${GREP_MAX_RESULTS}` },
+        },
+        required: ['pattern'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    const pattern = str(input.pattern);
+    if (pattern === '') return fail('搜索失败', 'pattern 必填：要搜的关键词/函数名/报错文本');
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(input.path ?? WORKSPACE);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    const rawMax = Number(input.max_results ?? 50);
+    const max = Number.isFinite(rawMax) ? clamp(Math.trunc(rawMax), 1, GREP_MAX_RESULTS) : 50;
+    const glob = str(input.glob);
+
+    const rgArgs = ['rg', '-n', '-H', '--no-heading', '--max-count', String(max)];
+    if (glob) rgArgs.push('-g', shellQuote(glob));
+    rgArgs.push('--', shellQuote(pattern), shellQuote(abs));
+    let res = await ctx.sandbox.exec(rgArgs.join(' '), { timeoutMs: 60_000 });
+
+    let engine = 'ripgrep';
+    if (res.exitCode === 127 || /not found|No such file/i.test(res.stderr)) {
+      // 镜像里没装 rg：退回 grep -rn（沙箱镜像以后会带 ripgrep，这条是兜底）。
+      // `--` 必须放在 pattern 前面：否则以 `-` 开头的正则（如 -n、---）会被 grep 当成选项
+      // 直接报「invalid option」（审查意见 #1）。
+      engine = 'grep';
+      const grepArgs = ['grep', '-rn', '--binary-files=without-match', '-E', '--', shellQuote(pattern), shellQuote(abs)];
+      res = await ctx.sandbox.exec(grepArgs.join(' '), { timeoutMs: 60_000 });
+    }
+    if (res.exitCode !== 0 && res.exitCode !== 1) {
+      return fail('搜索失败', `${engine} 退出码 ${res.exitCode}：${res.stderr.slice(0, 500)}`);
+    }
+    const results = res.stdout
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => {
+        const m = line.match(/^(.+?):(\d+):(.*)$/);
+        return m ? { file: m[1] as string, line: Number(m[2]), text: m[3] as string } : null;
+      })
+      .filter((x): x is { file: string; line: number; text: string } => x !== null)
+      .slice(0, max);
+    return ok(`grep "${pattern}" 命中 ${results.length} 处`, {
+      engine,
+      pattern,
+      path: abs,
+      results,
+      total: results.length,
+      ...(res.stdout.split('\n').filter((l) => l.trim() !== '').length > max ? { truncated: true } : {}),
+    });
+  },
+};
+
+const EXEC_DEFAULT_TIMEOUT_MS = 120_000;
+const EXEC_MAX_TIMEOUT_MS = 600_000;
+
+export const execTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'exec',
+      description: `在沙箱 ${WORKSPACE} 里执行 sh 命令（Linux，不是 Windows）。有超时（默认 ${EXEC_DEFAULT_TIMEOUT_MS / 1000}s，上限 ${EXEC_MAX_TIMEOUT_MS / 1000}s），超时会杀掉进程并返回 exitCode=-1。输出过长只保留头尾。npm / node / git / tar 都在镜像里。`,
+      parameters: {
+        type: 'object',
+        properties: {
+          cmd: { type: 'string', description: '要执行的命令' },
+          cwd: { type: 'string', description: `可选：工作目录，默认 ${WORKSPACE}` },
+          timeout_ms: { type: 'number', description: `可选：超时毫秒，默认 ${EXEC_DEFAULT_TIMEOUT_MS}，上限 ${EXEC_MAX_TIMEOUT_MS}` },
+        },
+        required: ['cmd'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    const cmd = str(input.cmd);
+    if (cmd === '') return fail('执行失败', 'cmd 必填');
+    // issue #114 第 4 条：渲染收口到 render_video（worker 要能计量 / 排队）。
+    // 旧路径不报错：返回一条普通工具失败，模型看到提示后会改用 render_video。
+    if (isRemotionRenderCommand(cmd)) {
+      return fail(
+        '已拦截 remotion render',
+        '请用 render_video 工具渲染（它由 worker 统一执行，并记录耗时 / CPU / 内存）。exec 不再执行 remotion render；remotion still 看单帧仍然可以用 exec。',
+      );
+    }
+    let cwd: string;
+    try {
+      cwd = resolveWorkspacePath(input.cwd ?? WORKSPACE);
+    } catch (e) {
+      return fail('路径越界', (e as Error).message);
+    }
+    const rawTimeout = Number(input.timeout_ms ?? EXEC_DEFAULT_TIMEOUT_MS);
+    const timeoutMs = Number.isFinite(rawTimeout)
+      ? clamp(Math.trunc(rawTimeout), 1_000, EXEC_MAX_TIMEOUT_MS)
+      : EXEC_DEFAULT_TIMEOUT_MS;
+
+    // issue #115 第 3 条：命令耗时超过 5 秒的记一行 exec_heavy，需要执行前后各采样一次。
+    // 两次采样都走 sampleUsage（内部已吞错返回 null），**采样失败不影响命令执行**。
+    const startedAt = Date.now();
+    const sample = ctx.recordOp && typeof ctx.sandbox.sampleUsage === 'function'
+      ? () => ctx.sandbox.sampleUsage!().catch(() => null)
+      : null;
+    const startSample = sample ? await sample() : null;
+
+    const res = await ctx.sandbox.exec(cmd, { cwd, timeoutMs });
+
+    // 事后补记：只有传了 recordOp、且耗时确实超过阈值才记（短命令不写库，省 IO）
+    if (ctx.recordOp && isHeavyExec(Date.now() - startedAt)) {
+      const endSample = sample ? await sample() : null;
+      // 这里不能 await 掉异常：recordOp 的实现保证不抛，但再兜一层，
+      // 免得统计路径把一条本来成功的命令变成失败。
+      await ctx.recordOp({
+        kind: 'exec_heavy',
+        start: startSample,
+        end: endSample,
+        wallMs: Date.now() - startedAt,
+        ok: res.exitCode === 0,
+        detail: cmd,
+      }).catch(() => undefined);
+    }
+
+    const stdout = keepEnds(res.stdout, EXEC_OUTPUT_CAP);
+    const stderr = keepEnds(res.stderr, EXEC_OUTPUT_CAP / 2);
+    const firstLine = (stdout || stderr).split('\n').find((l) => l.trim() !== '') ?? '';
+    return {
+      ok: res.exitCode === 0,
+      // 120 字符：进度日志要靠它复核「模型到底跑了什么命令」，40 字符会把 `rm -rf dist && mkdir -p …` 截断。
+      summary: `exec ${cmd.slice(0, 120)}${cmd.length > 120 ? '…' : ''} → exit ${res.exitCode}${firstLine ? `：${firstLine.slice(0, 100)}` : ''}`,
+      content: JSON.stringify({
+        cmd,
+        cwd,
+        exitCode: res.exitCode,
+        durationMs: res.durationMs,
+        stdout,
+        stderr,
+      }),
+    };
+  },
+};
+
+// ---------- render_video（issue #114） ----------
+//
+// 视频渲染是全站最吃 CPU 的一步。以前由 agent 自己 `exec` 跑 `npx remotion render`，
+// worker 既不能计量也不能排队。现在收口到这个专用工具：
+//   - 固定命令（沿用 prompts.ts 里的参数）、固定超时，worker 侧可观测；
+//   - 前后各采一次 cgroup（复用 #113 的 sampleUsage），CPU / 内存峰值 / 耗时同时进
+//     工具返回值、worker 日志和 task_ops（通过 ops.withOp，issue #115）；
+//   - exec 工具遇到 `remotion render` 会拦下并提示改用它（第 4 条）。
+// 这一版**不加排队逻辑**（重活令牌是后续 issue）。
+
+/** Remotion 工程目录（提示词让 agent 把工程放在这里）。 */
+export const RENDER_VIDEO_DIR = `${WORKSPACE}/video`;
+/** 默认输出（视频任务的验收就找这个文件）。 */
+export const RENDER_VIDEO_DEFAULT_OUTPUT = `${WORKSPACE}/dist/video.mp4`;
+/** 默认合成 ID（模板都注册成 Main）。 */
+export const RENDER_VIDEO_DEFAULT_COMPOSITION = 'Main';
+/** Remotion 入口（模板固定 src/index.ts）。 */
+export const REMOTION_ENTRY = 'src/index.ts';
+/** 沙箱里预装的 Chromium（Remotion 默认会去找它自己的浏览器，镜像里没有）。 */
+export const REMOTION_BROWSER = '/usr/bin/chromium';
+/** 渲染超时：沿用 exec 的上限（10 分钟）。 */
+export const RENDER_VIDEO_TIMEOUT_MS = 600_000;
+
+/** 合成 ID 只允许 JS 标识符风格的字符（它会被拼进 shell 命令）。 */
+const COMPOSITION_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+
+/**
+ * 这条 exec 命令是不是在跑 Remotion 渲染。
+ *
+ * 匹配 `remotion render`（中间只允许空白），也认带版本号的 `remotion@4.0.548 render`
+ * 与路径形式 `/opt/remotion/node_modules/.bin/remotion render`。
+ * `remotion still`（看单帧）不拦。
+ */
+export function isRemotionRenderCommand(cmd: string): boolean {
+  return /(?:^|[\s;&|/(])remotion(?:@[^\s/]+)?\s+render(?:\s|$)/i.test(cmd);
+}
+
+/** 校验 composition；`undefined` / 空串用默认值。 */
+export function normalizeComposition(input: unknown): { ok: true; composition: string } | { ok: false; error: string } {
+  if (input === undefined || input === null || input === '') {
+    return { ok: true, composition: RENDER_VIDEO_DEFAULT_COMPOSITION };
+  }
+  if (typeof input !== 'string') return { ok: false, error: 'composition 必须是字符串（Remotion 的合成 ID，默认 Main）' };
+  const composition = input.trim();
+  if (!COMPOSITION_RE.test(composition)) {
+    return {
+      ok: false,
+      error: `composition 只能是字母 / 数字 / 下划线 / 点 / 短横线（最多 100 字），收到 ${JSON.stringify(input.slice(0, 80))}`,
+    };
+  }
+  return { ok: true, composition };
+}
+
+/** 校验输出路径：必须在 /workspace/dist 下（视频验收只认那里）。 */
+export function resolveRenderOutput(input: unknown): { ok: true; output: string } | { ok: false; error: string } {
+  if (input === undefined || input === null || input === '') {
+    return { ok: true, output: RENDER_VIDEO_DEFAULT_OUTPUT };
+  }
+  let abs: string;
+  try {
+    abs = resolveWorkspacePath(input);
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+  // `/workspace/dist` 本身不行：那是目录，渲染需要一个文件路径。
+  if (!abs.startsWith(`${WORKSPACE}/dist/`)) {
+    return { ok: false, error: `输出路径必须在 ${WORKSPACE}/dist 下（收到 ${abs}）` };
+  }
+  return { ok: true, output: abs };
+}
+
+/** 限制 Remotion 和 Chromium 自动创建的线程及分配器内存，降低渲染峰值。 */
+export function renderVideoCommand(composition: string, output: string): string {
+  const firstAllowedCpus = [
+    '$1 == "Cpus_allowed_list:" {',
+    '  split($2, ranges, ",")',
+    '  split(ranges[1], first, "-")',
+    '  split(ranges[2], second, "-")',
+    '  if (first[2] > first[1]) print first[1] "," (first[1] + 1)',
+    '  else if (second[1] != "") print first[1] "," second[1]',
+    '  else print first[1]',
+    '  exit',
+    '}',
+  ].join('\n');
+  return [
+    `cd ${shellQuote(RENDER_VIDEO_DIR)} || exit $?`,
+    `cpus=$(awk ${shellQuote(firstAllowedCpus)} /proc/self/status 2>/dev/null) || cpus=''`,
+    'if [ -n "$cpus" ] && command -v taskset >/dev/null 2>&1; then taskset -pc "$cpus" "$$" >/dev/null 2>&1 || true; fi',
+    'env MALLOC_ARENA_MAX=2 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=384" ' +
+      `npx remotion render ${REMOTION_ENTRY} ${shellQuote(composition)} ${shellQuote(output)} --browser-executable=${REMOTION_BROWSER} --concurrency=1 --log=error --bundle-cache=false`,
+  ].join('\n');
+}
+
+/** 失败时给模型看的最后 N 行（stderr 优先，为空就看 stdout）。 */
+export function stderrTail(result: Pick<ExecResult, 'stdout' | 'stderr'>, lines = 40): string[] {
+  const text = result.stderr.trim() !== '' ? result.stderr : result.stdout;
+  return text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(-lines);
+}
+
+/** 渲染结束后的产物大小（读不到返回 null，不抛）。 */
+async function renderedSize(ctx: ToolContext, output: string): Promise<number | null> {
+  const res = await ctx.sandbox.exec(`wc -c < ${shellQuote(output)} 2>/dev/null || echo -1`, { timeoutMs: 15_000 });
+  const bytes = Number(res.stdout.trim());
+  return Number.isFinite(bytes) && bytes > 0 ? bytes : null;
+}
+
+interface RenderRun {
+  exec: ExecResult;
+  sizeBytes: number | null;
+}
+
+export const renderVideoTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'render_video',
+      description: [
+        `用 Remotion 把 ${RENDER_VIDEO_DIR} 里的工程渲染成 mp4（全站最吃 CPU 的一步，由 worker 统一执行并计量）。`,
+        `固定执行 \`npx remotion render ${REMOTION_ENTRY} <composition> <output> --browser-executable=${REMOTION_BROWSER} --concurrency=1 --log=error --bundle-cache=false\`，超时 ${RENDER_VIDEO_TIMEOUT_MS / 1000} 秒。`,
+        `返回耗时、CPU 毫秒、内存峰值、输出文件大小；失败时附 stderr 最后 40 行。`,
+        'exec 里跑 remotion render 会被拦下，请一律用这个工具。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          composition: { type: 'string', description: `可选：Remotion 合成 ID，默认 ${RENDER_VIDEO_DEFAULT_COMPOSITION}` },
+          output: { type: 'string', description: `可选：输出路径，默认 ${RENDER_VIDEO_DEFAULT_OUTPUT}；必须在 ${WORKSPACE}/dist 下` },
+        },
+        required: [],
+      },
+    },
+  },
+  async run(input, ctx) {
+    const composition = normalizeComposition(input.composition);
+    if (!composition.ok) return fail('render_video 参数错误', composition.error);
+    const target = resolveRenderOutput(input.output);
+    if (!target.ok) return fail('render_video 参数错误', target.error);
+
+    const cmd = renderVideoCommand(composition.composition, target.output);
+    const startedAt = Date.now();
+    // 用对象接：TS 的控制流分析认为「只在回调里赋值的 let」始终是初始值 null。
+    const captured: { metrics: OpMetrics | null } = { metrics: null };
+
+    const execute = async (): Promise<RenderRun> => {
+      const exec = await ctx.sandbox.exec(cmd, { timeoutMs: RENDER_VIDEO_TIMEOUT_MS });
+      return { exec, sizeBytes: exec.exitCode === 0 ? await renderedSize(ctx, target.output) : null };
+    };
+
+    // issue #114 第 2 条：前后各采一次 cgroup 并落库（task_ops）。withOp 由 lifecycle 绑定。
+    // 没传 withOp（单测 / 老调用方）就只执行 —— 兼容，不报错。
+    const run = ctx.withOp
+      ? await ctx.withOp(
+          {
+            kind: 'render_video',
+            detail: cmd,
+            ok: (result) => (result as RenderRun).exec.exitCode === 0,
+            onMeasured: (m) => {
+              captured.metrics = m;
+            },
+          },
+          execute,
+        )
+      : await execute();
+
+    const { metrics } = captured;
+
+    const durationMs = metrics?.wallMs ?? Date.now() - startedAt;
+    const cpuMs = metrics?.cpuMs ?? null;
+    const memPeakBytes = metrics?.memPeakBytes ?? null;
+    ctx.log?.(
+      `render_video：composition=${composition.composition} 输出=${target.output} exit=${run.exec.exitCode} ` +
+        `耗时=${durationMs}ms CPU=${cpuMs ?? '读不到'}ms 内存峰值=${memPeakBytes ?? '读不到'}B 大小=${run.sizeBytes ?? '读不到'}B`,
+    );
+
+    const payload = {
+      composition: composition.composition,
+      output: target.output,
+      exitCode: run.exec.exitCode,
+      durationMs,
+      cpuMs,
+      memPeakBytes,
+      sizeBytes: run.sizeBytes,
+    };
+
+    if (run.exec.exitCode !== 0) {
+      const tail = stderrTail(run.exec);
+      const why = run.exec.exitCode === -1
+        ? `渲染超时（超过 ${RENDER_VIDEO_TIMEOUT_MS / 1000} 秒）`
+        : `渲染失败（exit ${run.exec.exitCode}）`;
+      const last = tail.at(-1)?.slice(0, 160) ?? '';
+      return {
+        ok: false,
+        summary: `${why}${last ? `：${last}` : ''}`,
+        content: JSON.stringify({ ok: false, ...payload, stderrTail: tail }),
+      };
+    }
+    if (run.sizeBytes === null) {
+      // 进程成功退出但没有文件：多半是 composition ID 写错（Remotion 可能只打日志）。
+      return {
+        ok: false,
+        summary: `渲染退出码 0 但没有产出文件：${target.output}`,
+        content: JSON.stringify({
+          ok: false,
+          ...payload,
+          error: `渲染进程成功退出，但 ${target.output} 不存在或为空；检查 composition 是否存在、输出路径是否在 ${WORKSPACE}/dist 下`,
+          stderrTail: stderrTail(run.exec, 10),
+        }),
+      };
+    }
+    return ok(`render_video ${composition.composition} → ${target.output}（${fmtSize(run.sizeBytes)}，${(durationMs / 1000).toFixed(1)}s）`, {
+      ok: true,
+      ...payload,
+    });
+  },
+};
+
+export const AGENT_TOOLS: AgentTool[] = [
+  readFileTool,
+  writeFileTool,
+  editFileTool,
+  listDirTool,
+  grepTool,
+  execTool,
+  renderVideoTool,
+];
+
+/** 除 render_video 以外的「通用」工具（issue #4 的 6 个）。 */
+const GENERAL_TOOLS: AgentTool[] = [readFileTool, writeFileTool, editFileTool, listDirTool, grepTool, execTool];
+
+/**
+ * 按任务类型给工具清单（issue #114 审查意见）。
+ *
+ * render_video 只给视频任务：它对别的类型没有意义，还会白占 schema token，
+ * 模型也可能误调（渲染一个不存在的 Remotion 工程）。网站 / 文档 / 表格任务保持原来 6 个工具。
+ */
+export function toolsForTask(taskType: TaskType): AgentTool[] {
+  return taskType === 'video' ? [...GENERAL_TOOLS, renderVideoTool] : [...GENERAL_TOOLS];
+}
+
+export const TOOL_SCHEMAS: ToolSchema[] = AGENT_TOOLS.map((tool) => tool.schema);
+
+export function findTool(name: string): AgentTool | undefined {
+  return AGENT_TOOLS.find((tool) => tool.schema.function.name === name);
+}
+
+/** 测试用：替换掉某个工具（默认返回固定结果）。 */
+export function createToolRegistry(custom?: AgentTool[]): AgentTool[] {
+  return custom ?? AGENT_TOOLS;
+}
+
+export { posix };

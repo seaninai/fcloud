@@ -1,0 +1,110 @@
+# worker：队列消费者 + agent 执行 + 沙箱驱动（SANDBOX_DRIVER=k8s）。
+# 不对外提供服务，所以没有 Service。
+# 镜像标签由 k8s/scripts/deploy.sh 替换成具体 commit，不用 latest。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: fcloud
+spec:
+  # 单副本：任务幂等靠「写终态后才 ack」，多副本也安全，但沙箱配额只有 4 个 Pod，
+  # 先按 1 个 worker 跑。要扩容时同时调大 01-sandbox-quota.yaml。
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    # 先起新的再停旧的：旧副本收到 SIGTERM 后还会做完手上的任务（见 terminationGracePeriodSeconds）
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      serviceAccountName: fcloud-worker
+      # k8s 沙箱驱动要调 API（建 Pod / exec），必须挂 SA token（权限见 k8s/03-worker-rbac.yaml）
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      # worker 收到 SIGTERM 后停止领新消息，等进行中的任务收尾。
+      # 这个值必须**大于** worker 的 shutdownGraceMs（WORKER_SHUTDOWN_GRACE_MS，默认 300000 = 5 分钟），
+      # 再留 ~30s 给沙箱销毁 / 最后一条 ack；否则 k8s 会在任务跑完前 SIGKILL，
+      # 消息没被 ack 会被 broker 重投，任务白跑一遍。
+      # 改 worker 的默认值时这里要一起改（保持 +30s 以上余量）。
+      #
+      # issue #120：镜像用 tini 做 PID 1（见 worker/Dockerfile），所以「刚启动就被 SIGTERM」
+      # 不会再被忽略 —— 以前 node 是 PID 1，信号默认动作不执行，Pod 会卡满这 330 秒。
+      terminationGracePeriodSeconds: 330
+      containers:
+        - name: worker
+          image: ghcr.io/seaninai/fcloud-worker:IMAGE_TAG
+          envFrom:
+            - configMapRef: { name: fcloud-config }
+            - secretRef: { name: fcloud-app }
+            # 用户还没建这个 Secret：缺了它 worker 照样启动，只是不领任务，
+            # 每分钟打一行「缺少大模型配置」的日志，进程不退出（见 worker/src/startup.ts）
+            - secretRef: { name: fcloud-llm, optional: true }
+            # 告警 webhook（可选）：没建 = 告警关闭，worker 行为不变。
+            # URL 含 token，只放 worker，不进 fcloud-config / fcloud-app。
+            - secretRef: { name: fcloud-alert, optional: true }
+          env:
+            # k8s 驱动用集群 CA 校验 API server 证书（SA 目录由 kubelet 挂载）
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            # 告警读 mysql-backup Job 用；downward API，不写死命名空间
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            # 镜像里没有任何运行时写盘：状态在 MySQL，产物在 S3，临时文件只在沙箱里。
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          # issue #101：livenessProbe 探的是**消费者健康状态文件**，不是「进程还活着」。
+          #
+          # 为什么用文件心跳而不是 HTTP 端口：
+          #   1. worker 本来就没有任何监听端口（不对外提供服务），为了探针开一个 HTTP server
+          #      等于凭空多一个要鉴权的监听面，还要在 Deployment 里多写 containerPort / 端口策略；
+          #   2. 真正该探的信号是「消费者还在吗」，不是「进程能响应 HTTP」——
+          #      消费者丢了但进程活着（线上事故就是这种），HTTP 探针照样返回 200，探不出来；
+          #   3. 文件写入由 worker 自己按消费者自检的结果驱动：健康时刷新 mtime，
+          #      连续 3 次自检失败（30s × 3 = 90s）就停止刷新，探针随之失败。
+          #      k8s 重启 Pod 后重新连 broker，比一个永远不消费的僵尸进程好。
+          #
+          # 读的是文件年龄（秒）：健康时它一直 < 90s，worker 退出/卡死/消费者丢了都会变老。
+          livenessProbe:
+            exec:
+              # 文件不存在或超过 90 秒没更新 → 退出码 1 → 探针失败
+              command:
+                - node
+                - -e
+                - |
+                  const fs = require('node:fs');
+                  const p = '/tmp/worker-healthy';
+                  try {
+                    const age = (Date.now() - fs.statSync(p).mtimeMs) / 1000;
+                    process.exit(age <= 90 ? 0 : 1);
+                  } catch {
+                    process.exit(1);
+                  }
+            # 自检间隔 30s、连续 3 次失败才放弃 → 90s；探针每 30s 读一次，
+            # 给 2 次失败容差（60s），避免一次抖动就重启（重启要重新连 broker、可能中断进行中的任务）。
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 2
+            # 容器刚启动时要先连 broker、建 consumer，给它 60s 再开始判死
+            initialDelaySeconds: 60
+          resources:
+            # 只调模型和搬文件，不跑构建（构建在沙箱 Pod 里）
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 384Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }

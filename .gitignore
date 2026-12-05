@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.local.yaml
+k8s/secrets.yaml
+
+# 本地跑任务的日志 / 临时输出（不提交）
+.tmp/
+
+# Playwright 产物（issue #41）：失败截图 / trace / 报告都不进仓库
+web/test-results/
+web/playwright-report/
+web/blob-report/
+web/e2e/.runtime/
+**/*.trace.zip
+
+# 压测报告的默认输出（scripts/loadtest.ts）
+.loadtest/
+
+# 重活令牌压测报告（scripts/stress/heavy-token.sh）
+.stress/
+
+# 本地工具状态（安全扫描插件 / agent 自用），不是仓库内容
+.mimosa/

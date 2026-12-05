@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="序尺，把需求、负责人和交付进度放在同一个项目里。">
+  <title>序尺 · 团队项目协作</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./demo.js"></script>
+</head>
+<body>
+  <svg class="icon-library" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7l-7 7z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13 6 5h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm0 0h5l2 3h4l2-3h5"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10m-7 6h4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zm8 0v5h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></symbol>
+    <symbol id="i-layer" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zm0 4 9 5 9-5m-18 4 9 5 9-5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10M6 14c7 0 12-2 12-6"/></symbol>
+    <symbol id="i-trend" viewBox="0 0 24 24"><path d="M4 4v16h16M7 15l4-4 3 2 5-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <header class="site-header" id="top">
+    <div class="shell header-layout">
+      <a class="brand" href="#top" aria-label="序尺首页"><span class="brand-mark"><svg><use href="#i-mark"/></svg></span>序尺</a>
+      <nav class="site-nav" aria-label="主导航"><a href="#product">产品</a><a href="#pricing">价格</a><a href="#guide">文档</a></nav>
+      <div class="nav-actions"><button class="plain" type="button" data-dialog="登录体验">登录</button><button class="button primary" type="button" data-dialog="免费开始">免费开始<svg><use href="#i-arrow"/></svg></button></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero shell" aria-labelledby="headline">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-mark"></span>面向产品与交付团队的项目协作台</p>
+        <h1 id="headline">让团队交付<br>有迹可循<span class="hero-stop">。</span></h1>
+        <p class="hero-description">把需求、负责人和交付进度放在同一个项目里，让每个人都知道下一步。</p>
+        <div class="hero-actions">
+          <button class="button primary" type="button" data-dialog="免费开始">免费开始<svg><use href="#i-arrow"/></svg></button>
+          <a class="button secondary" href="#preview">查看产品界面<svg><use href="#i-external"/></svg></a>
+        </div>
+      </div>
+
+      <figure class="product-frame" id="preview" aria-label="可交互的序尺产品界面">
+        <div class="frame-bar">
+          <div class="frame-location"><span class="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="frame-separator" aria-hidden="true"></span><b>序尺工作台</b><span class="frame-breadcrumb">/ 项目 / 春季改版</span></div>
+          <button type="button" class="cycle-button" id="cycle" aria-pressed="false" aria-label="暂停自动切换"><svg><use href="#i-pause"/></svg><span>暂停自动切换</span></button>
+        </div>
+        <div class="app-grid">
+          <div class="app-sidebar">
+            <div class="workspace"><span class="workspace-icon">留</span><div><b>留形工作室</b><small>产品设计组</small></div></div>
+            <p class="app-group">工作区</p>
+            <ul class="app-nav">
+              <li><svg><use href="#i-search"/></svg>快速查找<kbd>⌘ K</kbd></li>
+              <li><svg><use href="#i-inbox"/></svg>收件箱<span class="nav-count">3</span></li>
+              <li><svg><use href="#i-user"/></svg>我的任务</li>
+            </ul>
+            <p class="app-group projects-group">我的项目</p>
+            <ul class="app-nav">
+              <li class="app-nav-active"><svg><use href="#i-grid"/></svg>春季改版</li>
+              <li><svg><use href="#i-layer"/></svg>内容素材库</li>
+              <li><svg><use href="#i-doc"/></svg>调研归档</li>
+            </ul>
+            <div class="app-account"><span class="avatar dark">留</span><span>留形成员</span></div>
+          </div>
+          <div class="app-list">
+            <div class="app-title"><span class="app-title-icon"><svg><use href="#i-grid"/></svg></span><div><p>交付计划</p><h2>春季改版</h2></div></div>
+            <div class="list-tools"><span><svg><use href="#i-list"/></svg>任务列表</span><span><svg><use href="#i-filter"/></svg>全部状态</span></div>
+            <div class="task-list" id="task-list" aria-label="项目任务">
+              <button class="task active" type="button" data-task="0" aria-pressed="true"><span class="task-status working"></span><span class="task-id">XC-027</span><span class="task-name">新版首页信息架构</span><span class="avatar dark">设</span></button>
+              <button class="task" type="button" data-task="1" aria-pressed="false"><span class="task-status done">✓</span><span class="task-id">XC-028</span><span class="task-name">补齐空状态文案</span><span class="avatar light">文</span></button>
+              <button class="task" type="button" data-task="2" aria-pressed="false"><span class="task-status working"></span><span class="task-id">XC-031</span><span class="task-name">移动端走查与标注</span><span class="avatar medium">测</span></button>
+              <button class="task" type="button" data-task="3" aria-pressed="false"><span class="task-status"></span><span class="task-id">XC-032</span><span class="task-name">交付前无障碍检查</span><span class="avatar dark">研</span></button>
+              <button class="task" type="button" data-task="4" aria-pressed="false"><span class="task-status"></span><span class="task-id">XC-036</span><span class="task-name">整理版本发布清单</span><span class="avatar light">产</span></button>
+            </div>
+            <div class="list-end">已显示 5 项任务</div>
+          </div>
+          <div class="app-detail" id="task-detail">
+            <div class="detail-context"><svg><use href="#i-doc"/></svg><span id="detail-id">XC-027</span><span id="detail-status">进行中</span></div>
+            <h3 id="detail-title">新版首页信息架构</h3>
+            <p id="detail-description">梳理首次访问的三条关键路径，把项目入口移到更容易找到的位置。</p>
+            <dl class="detail-properties">
+              <div><dt><svg><use href="#i-user"/></svg>负责人</dt><dd id="detail-owner">设计组</dd></div>
+              <div><dt><svg><use href="#i-clock"/></svg>截止日期</dt><dd id="detail-date">4 月 18 日</dd></div>
+              <div><dt><svg><use href="#i-layer"/></svg>里程碑</dt><dd>春季改版</dd></div>
+            </dl>
+            <div class="detail-activity"><b>最新动态</b><div><span class="avatar medium">交</span><p id="detail-activity">交付组提交了评审意见<small>今天 · 10:24</small></p></div></div>
+          </div>
+        </div>
+        <figcaption class="frame-caption">选择任务，查看它的状态、负责人和讨论记录。</figcaption>
+      </figure>
+
+      <div class="customers">
+        <p>与序尺一起安排交付的团队</p>
+        <ul aria-label="客户团队">
+          <li><span class="partner-symbol marker" aria-hidden="true"></span>留形工作室</li>
+          <li><span class="partner-symbol compass" aria-hidden="true"></span>刻岸设计</li>
+          <li><span class="partner-symbol frame" aria-hidden="true"></span>垂屿内容</li>
+          <li><span class="partner-symbol steps" aria-hidden="true"></span>素栈研发</li>
+          <li><span class="partner-symbol lens" aria-hidden="true"></span>光序制造</li>
+          <li><span class="partner-symbol wave" aria-hidden="true"></span>片野互动</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section product-section" id="product">
+      <div class="shell">
+        <div class="section-intro"><p class="eyebrow"><span class="eyebrow-mark"></span>产品功能</p><h2>从需求进来到按时交付</h2><p>用同一套工作流接住需求、分配责任、跟进交付，减少来回确认。</p></div>
+        <div class="features">
+          <article><svg><use href="#i-inbox"/></svg><h3>统一需求池</h3><p>把散落在群聊和表格里的需求归到一处。<br>保留提出人和背景，待评审项一眼能找到。</p></article>
+          <article><svg><use href="#i-branch"/></svg><h3>清晰的交付流程</h3><p>按团队自己的步骤设定状态和交接规则。<br>任务往前走时，下一位负责人会收到提醒。</p></article>
+          <article><svg><use href="#i-trend"/></svg><h3>项目进度视图</h3><p>按里程碑查看已完成和被卡住的工作。<br>开会前就能弄清哪些事需要当场决定。</p></article>
+          <article><svg><use href="#i-doc"/></svg><h3>任务内讨论</h3><p>把评审意见和关键决定留在任务里。<br>交接时，接手的同事能顺着记录补齐背景。</p></article>
+          <article><svg><use href="#i-search"/></svg><h3>跨项目查找</h3><p>输入名称、编号或标签即可定位任务。<br>打开旧任务，也能找到它关联的项目。</p></article>
+          <article><svg><use href="#i-lock"/></svg><h3>项目访问权限</h3><p>按工作区与项目分配查看、编辑权限。<br>邀请外部伙伴时，只开放他们参与的项目。</p></article>
+        </div>
+
+        <div class="deep-dive" id="guide">
+          <div class="deep-copy">
+            <p class="eyebrow"><span class="eyebrow-mark"></span>使用指南</p>
+            <h2>在发版前看见阻塞</h2>
+            <p>把同一个版本的任务放进里程碑。每次同步时先处理阻塞项，再核对未完成任务的负责人和截止日期。</p>
+            <ul class="guide-steps"><li><span>01</span>新建带有发布日期的里程碑</li><li><span>02</span>把本期任务归到相应阶段</li><li><span>03</span>用进度视图跟踪阻塞和评审</li></ul>
+            <a class="text-link" href="#preview">回到工作台预览<svg><use href="#i-arrow"/></svg></a>
+          </div>
+          <div class="milestone" aria-label="春季改版进度示例">
+            <div class="milestone-header"><span class="milestone-icon"><svg><use href="#i-trend"/></svg></span><div><small>版本进度</small><h3>春季改版</h3></div><span class="milestone-date">04 / 24 发版</span></div>
+            <div class="progress-label"><span>已完成任务</span><b>9 / 14</b></div>
+            <div class="progress-track"><span></span></div>
+            <ul class="milestone-list"><li><span class="milestone-status"><svg><use href="#i-check"/></svg></span><b>原型评审</b><span>4 / 4</span></li><li><span class="milestone-status"><svg><use href="#i-check"/></svg></span><b>桌面端开发</b><span>5 / 5</span></li><li><span class="milestone-status current"><svg><use href="#i-clock"/></svg></span><b>移动端走查</b><span>0 / 3</span></li><li><span class="milestone-status"></span><b>发布验收</b><span>0 / 2</span></li></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section pricing-section shell" id="pricing">
+      <div class="section-intro pricing-intro">
+        <div><p class="eyebrow"><span class="eyebrow-mark"></span>价格方案</p><h2>按团队需要选择</h2><p>每档都包含任务列表、项目视图和任务内讨论。</p></div>
+        <div class="billing"><div class="billing-switch" aria-label="付款周期"><button type="button" data-period="monthly" aria-pressed="true">月付</button><button type="button" data-period="annual" aria-pressed="false">年付</button></div><small>年付最高省 ¥240 / 席</small></div>
+      </div>
+      <div class="plans">
+        <article class="plan"><header><h3>免费版</h3><p>适合个人或刚起步的项目组。</p></header><div class="price"><strong data-price="0">¥0</strong><span> / 月</span></div><p class="saving" data-saving="0">长期免费</p><button class="button secondary" type="button" data-dialog="免费版">选择免费版</button><ul><li>最多 3 位成员和 2 个项目</li><li>基础看板与任务列表</li><li>保留 30 天活动记录</li></ul></article>
+        <article class="plan recommended"><header><div class="plan-title"><h3>专业版</h3><span>推荐</span></div><p>适合持续交付的产品团队。</p></header><div class="price"><strong data-price="1">¥39</strong><span> / 席 / 月</span></div><p class="saving" data-saving="1">按月支付</p><button class="button primary" type="button" data-dialog="专业版">选择专业版</button><ul><li>不限项目数量和活动记录</li><li>自定义流程与项目里程碑</li><li>跨项目查找与周报</li></ul></article>
+        <article class="plan"><header><h3>团队版</h3><p>适合多个团队共同负责交付。</p></header><div class="price"><strong data-price="2">¥79</strong><span> / 席 / 月</span></div><p class="saving" data-saving="2">按月支付</p><button class="button secondary" type="button" data-dialog="团队版">选择团队版</button><ul><li>专业版全部功能</li><li>细粒度项目权限和访客访问</li><li>审计记录与优先支持</li></ul></article>
+      </div>
+    </section>
+
+    <section class="section faq-section" id="faq">
+      <div class="shell faq-layout">
+        <div class="section-intro"><p class="eyebrow"><span class="eyebrow-mark"></span>常见问题</p><h2>开始之前</h2><p>了解团队接入、计费与数据迁移。</p></div>
+        <div class="faq-list">
+          <details open><summary>免费版有使用期限吗？</summary><p>没有期限。只要团队不超过 3 位成员和 2 个项目，就可以继续使用免费版。</p></details>
+          <details><summary>席位是怎么计费的？</summary><p>付费版本按工作区的正式成员数计费。升级前即可查看本期费用，团队版的访客不会占用正式席位。</p></details>
+          <details><summary>能从现有表格导入任务吗？</summary><p>可以。把表格导出为 CSV，导入时对应任务标题、负责人、状态和截止日期即可。</p></details>
+          <details><summary>可以邀请外部客户参与评审吗？</summary><p>团队版可以邀请访客。访客只能看到受邀项目，适合共享评审记录与交付进度。</p></details>
+          <details><summary>可以导出项目记录吗？</summary><p>可以在项目设置中导出当前项目的任务字段、状态、负责人和日期，也可以按里程碑筛选后导出。</p></details>
+          <details><summary>取消付费之后会怎样？</summary><p>当前付费周期结束前仍可使用原方案。随后工作区降为免费版，超出免费额度的项目可以查看和导出。</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="final-call">
+      <div class="shell call-layout"><div><h2>把下一次交付放进序尺</h2><p>从一个正在进行的项目开始，给每项工作写清下一步。</p></div><button class="button primary" type="button" data-dialog="免费开始">免费开始<svg><use href="#i-arrow"/></svg></button></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-layout">
+      <div><a class="brand" href="#top"><span class="brand-mark"><svg><use href="#i-mark"/></svg></span>序尺</a><p>面向产品与交付团队的项目协作台。</p></div>
+      <div><b>产品</b><a href="#preview">工作台预览</a><a href="#product">产品功能</a></div>
+      <div><b>资源</b><a href="#guide">使用指南</a><a href="#faq">常见问题</a></div>
+      <div><b>方案</b><a href="#pricing">价格对比</a><button type="button" class="plain" data-dialog="登录体验">登录体验</button></div>
+    </div>
+    <div class="shell footer-line"><span>© 序尺</span><a href="#top">返回顶部 ↑</a></div>
+  </footer>
+
+  <dialog id="entry-dialog" aria-labelledby="entry-title">
+    <div class="dialog-layout">
+      <header><h2 id="entry-title">免费开始</h2><form method="dialog"><button class="icon-button" aria-label="关闭"><svg><use href="#i-close"/></svg></button></form></header>
+      <p>你可以直接在演示工作台查看项目和任务，无需填写资料。</p>
+      <form method="dialog"><button class="button primary" id="open-preview" value="preview">打开演示工作台<svg><use href="#i-arrow"/></svg></button></form>
+    </div>
+  </dialog>
+</body>
+</html>

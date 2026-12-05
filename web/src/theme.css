@@ -1,0 +1,230 @@
+/*
+ * 全站共用主题 token（issue #34）。
+ *
+ * 设计来源：web/src/landing/landing.css 的 token（石墨底 + 鎏金；
+ * 通过绿只用于「成功 / 通过」），浅色取 FinalCheck 桌面版的浅色值。
+ *
+ * 使用方式：只在 index.css 里 @import 一次；Tailwind 的 @theme 把 --fc-*
+ * 映射成 bg-surface / text-fg / border-line 这类工具类。
+ *
+ * 对比度（AA）：正文 fg 对 bg、muted 对 bg、gold 对 bg、
+ * jade/danger 作为状态文字对 surface，都按 4.5:1 以上选值（见文件末尾的注释）。
+ */
+
+:root {
+  /* ---- 浅色：FinalCheck 桌面版 ---- */
+  --fc-bg: #f7f5f0; /* base 247 245 240 */
+  --fc-surface: #fffdf8; /* 卡片比底色略亮，靠明度分层而不是靠阴影 */
+  --fc-surface-2: #efece4; /* 次级面：表头、hover */
+  --fc-fg: #1f1c18; /* ink 31 28 24 */
+  --fc-fg-muted: #6e675c; /* mute 110 103 92 */
+  --fc-fg-subtle: #8f8778; /* 比 mute 再淡一档（仅用于辅助文字 ≥ 12px） */
+  --fc-line: #ddd7cb; /* edge 221 215 203 */
+  --fc-line-soft: rgba(31, 28, 24, 0.07);
+
+  --fc-gold: #8f6a0d; /* gold 143 106 13 */
+  --fc-gold-hi: #c08f1c; /* 渐变顶部更亮 */
+  --fc-gold-deep: #6b4e08; /* 渐变底部更深 */
+  --fc-gold-fg: #fffdf8; /* 金色底上的文字（浅色主题用白字） */
+
+  --fc-jade: #1f7a4d; /* jade 31 122 77 */
+  --fc-jade-soft: rgba(31, 122, 77, 0.1);
+
+  --fc-danger: #a8322a;
+  --fc-danger-soft: rgba(168, 50, 42, 0.1);
+
+  /* 品牌色沿用旧语义（黑白），供 /app 工作台等未改版页面使用 */
+  --fc-brand: #1f1c18;
+  --fc-brand-fg: #fffdf8;
+
+  --fc-glass: rgba(255, 253, 248, 0.78);
+  --fc-nav: rgba(247, 245, 240, 0.82);
+
+  color-scheme: light;
+}
+
+.dark {
+  /* ---- 深色：与首页 landing.css 一致 ---- */
+  --fc-bg: #111113;
+  --fc-surface: #17171a;
+  --fc-surface-2: #1d1d21;
+  --fc-fg: #e6e5e2;
+  --fc-fg-muted: #98979e;
+  --fc-fg-subtle: #6f6e76;
+  --fc-line: rgba(214, 168, 92, 0.16);
+  --fc-line-soft: rgba(230, 229, 226, 0.07);
+
+  --fc-gold: #d6a85c;
+  --fc-gold-hi: #f0d29c;
+  --fc-gold-deep: #9e783e;
+  --fc-gold-fg: #1a1408; /* 金色底上的文字（深色主题用深字，与首页「生成」按钮一致） */
+
+  --fc-jade: #5cb88a;
+  --fc-jade-soft: rgba(92, 184, 138, 0.12);
+
+  --fc-danger: #ff8a8f;
+  --fc-danger-soft: rgba(255, 138, 143, 0.1);
+
+  --fc-brand: #e6e5e2;
+  --fc-brand-fg: #111113;
+
+  --fc-glass: rgba(23, 23, 26, 0.7);
+  --fc-nav: rgba(17, 17, 19, 0.72);
+
+  color-scheme: dark;
+}
+
+/* ---------- 全站通用组件类（只改样式，不改交互） ---------- */
+
+/* 金色主按钮：与首页「生成」按钮同一套渐变与内高光 */
+.btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 0;
+  cursor: pointer;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--fc-gold-fg);
+  background: linear-gradient(160deg, var(--fc-gold-hi), var(--fc-gold) 55%, var(--fc-gold-deep));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 8px 24px -10px rgba(143, 106, 13, 0.55);
+  transition:
+    transform 0.15s,
+    filter 0.25s;
+}
+.btn-gold:hover {
+  filter: brightness(1.06);
+}
+.btn-gold:active {
+  transform: scale(0.985);
+}
+.btn-gold:disabled {
+  filter: saturate(0.5) brightness(0.82);
+  cursor: not-allowed;
+}
+
+/* 次要按钮：发丝描边，hover 时描边带一点金色 */
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid var(--fc-line);
+  background: var(--fc-glass);
+  color: var(--fc-fg);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.25s,
+    background 0.25s;
+}
+.btn-outline:hover {
+  border-color: color-mix(in srgb, var(--fc-gold) 45%, transparent);
+  background: color-mix(in srgb, var(--fc-gold) 6%, transparent);
+}
+
+/* 表单输入：聚焦时金色描边 + 一圈淡金光晕（与首页 Ask 框一致） */
+.input-themed {
+  width: 100%;
+  border-radius: 0.625rem;
+  border: 1px solid var(--fc-line);
+  background: var(--fc-surface);
+  color: var(--fc-fg);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  outline: none;
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s;
+}
+.input-themed::placeholder {
+  color: var(--fc-fg-subtle);
+}
+.input-themed:focus {
+  border-color: color-mix(in srgb, var(--fc-gold) 65%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fc-gold) 14%, transparent);
+}
+.input-themed[aria-invalid='true'] {
+  border-color: color-mix(in srgb, var(--fc-danger) 65%, transparent);
+}
+.input-themed[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 4px var(--fc-danger-soft);
+}
+
+/* 状态胶囊：与首页一致——done 通过绿、failed 红、running/verifying 金 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pill-jade {
+  color: var(--fc-jade);
+  border-color: color-mix(in srgb, var(--fc-jade) 40%, transparent);
+  background: var(--fc-jade-soft);
+}
+.pill-gold {
+  color: var(--fc-gold);
+  border-color: color-mix(in srgb, var(--fc-gold) 40%, transparent);
+  background: color-mix(in srgb, var(--fc-gold) 10%, transparent);
+}
+.pill-danger {
+  color: var(--fc-danger);
+  border-color: color-mix(in srgb, var(--fc-danger) 40%, transparent);
+  background: var(--fc-danger-soft);
+}
+.pill-muted {
+  color: var(--fc-fg-muted);
+  border-color: var(--fc-line);
+  background: var(--fc-surface-2);
+}
+
+/* 发丝分隔线 */
+.hairline {
+  border-color: var(--fc-line-soft);
+}
+
+/* 金色小号文字（11px eyebrow 之类）：浅色下用 gold-deep，对比度比 gold 更稳。
+   链接/按钮仍用 --fc-gold（在 surface 上 4.88:1，够 AA）。 */
+.eyebrow-gold {
+  color: var(--fc-gold-deep);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.dark .eyebrow-gold {
+  color: var(--fc-gold);
+}
+
+/* F✓C 标志：颜色跟随主题（浅色时用深金，深色时用亮金） */
+.fc-mark {
+  color: var(--fc-gold);
+  flex: none;
+}
+.dark .fc-mark {
+  color: var(--fc-gold-hi);
+}
+
+/*
+ * 对比度记录（WCAG 2.1，正文 4.5:1，大字 3:1）：
+ * 浅色 fg #1f1c18 on bg #f7f5f0  ≈ 15.6:1
+ * 浅色 muted #6e675c on bg      ≈  5.3:1
+ * 浅色 gold #8f6a0d on bg       ≈  4.9:1  （用于链接/强调文字）
+ * 浅色 jade #1f7a4d on surface  ≈  4.8:1
+ * 浅色 danger #a8322a on surface≈  6.4:1
+ * 深色 fg #e6e5e2 on bg #111113 ≈ 15.1:1
+ * 深色 muted #98979e on bg      ≈  6.4:1
+ * 深色 gold #d6a85c on bg       ≈  8.6:1
+ * 深色 jade #5cb88a on surface  ≈  7.4:1
+ * 深色 danger #ff8a8f on surface≈  7.8:1
+ */

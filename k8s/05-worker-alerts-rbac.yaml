@@ -1,0 +1,38 @@
+# worker 告警的只读权限（mysql-backup 的 Job / CronJob）。
+#
+# 为什么单独一个文件：worker 原有的 Role 只覆盖 fcloud-sandbox（k8s/03-worker-rbac.yaml），
+# 而备份 Job 在应用命名空间 fcloud。这里只加「读 Job / CronJob」，不碰任何写权限。
+#
+# 最小权限说明：
+#   - batch/jobs：get/list（Job 名由 CronJob 自动生成，无法用 resourceNames 限定；只读）
+#   - batch/cronjobs：只 get 且限定 mysql-backup（只用 status.lastSuccessfulTime）
+#   - 不给 pods / pods/exec / secrets：磁盘规则按需求「拿不到就跳过」，
+#     不为了读 PVC 使用率去 exec 数据服务 Pod（见 worker/src/alerts/sources.ts 的 pvcUsage 注释）
+#   - 沙箱 OOM 检测复用 03 里 fcloud-sandbox 的 pods/events get/list，不新增权限
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: worker-alerts
+  namespace: fcloud
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get"]
+    resourceNames: ["mysql-backup"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fcloud-worker-alerts
+  namespace: fcloud
+subjects:
+  - kind: ServiceAccount
+    name: fcloud-worker
+    namespace: fcloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: worker-alerts

@@ -1,0 +1,98 @@
+# RabbitMQ 4.1（单节点，带管理后台）
+#
+# 依赖 Secret（不进 git）：rabbitmq-credentials: username, password
+# 队列由 worker 启动时声明（docs/CONTRACTS.md §3），这里不预建。
+# 管理后台 15672 只在集群内，看的时候用：kubectl -n fcloud port-forward svc/rabbitmq 15672
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: fcloud
+spec:
+  type: ClusterIP
+  selector:
+    app: rabbitmq
+  ports:
+    - { name: amqp, port: 5672, targetPort: 5672 }
+    - { name: management, port: 15672, targetPort: 15672 }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  namespace: fcloud
+data:
+  # 内存水位用绝对值：容器里按比例算会读到宿主机总内存
+  20-fcloud.conf: |
+    vm_memory_high_watermark.absolute = 256MiB
+    disk_free_limit.absolute = 1GB
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: fcloud
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+        tier: data
+    spec:
+      # 节点名 rabbit@rabbitmq-0 固定，数据目录按节点名存，Pod 重建后能接上
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.1-management
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: username } }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: password } }
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: config, mountPath: /etc/rabbitmq/conf.d/20-fcloud.conf, subPath: 20-fcloud.conf }
+          startupProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 30
+          # 探针用 TCP 端口检查，不用 rabbitmq-diagnostics：
+          # 那个 CLI 每次都要冷启动一个 Erlang 虚拟机（空闲时也要约 1.4s CPU），
+          # 压测时节点 CPU 打满，它 15s 跑不完，存活探针把 broker 误杀，全站任务卡排队。
+          # 5672 只有 broker 启动完成后才开始监听；"端口通但内部卡死"由 worker 的
+          # 消费者自检兜底（#101）。与 RabbitMQ 官方 k8s operator 的做法一致。
+          readinessProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            # requests.cpu 决定抢 CPU 时的权重：沙箱每个 100m，这里给 300m，
+            # 满载时队列拿到的 CPU 是单个沙箱的 3 倍
+            requests: { cpu: 300m, memory: 256Mi }
+            limits: { cpu: "1", memory: 448Mi }
+      volumes:
+        - name: config
+          configMap: { name: rabbitmq-config }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 1Gi

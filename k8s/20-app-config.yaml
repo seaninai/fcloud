@@ -1,0 +1,53 @@
+# api / worker 共用的非敏感配置。敏感值在 Secret：
+#   fcloud-app  —— 由 k8s/scripts/make-app-secret.sh 在服务器上生成（数据服务连接串、S3 密钥）
+#   fcloud-llm  —— LLM_API_KEY，由用户自己创建（见 k8s/README.md）
+#   ghcr-pull   —— 拉取私有镜像的只读凭据，由用户自己创建
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fcloud-config
+  namespace: fcloud
+data:
+  NODE_ENV: production
+  PORT: "8000"
+  COOKIE_SECURE: "true"
+  # 宿主机 nginx 访问 Pod 时的来源地址（cni0）；只信任它写的 X-Forwarded-For
+  TRUST_PROXY: "10.42.0.1"
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  FILES_BASE_URL: https://fcloud-files.cncloud.uk/p
+  LLM_BASE_URL: ""            # 部署时填写网关地址
+  LLM_MODEL: deepseek-v4.1-flash-eco
+  # 思考模型会先推理上万 token；8192 时整段输出都被推理吃光、正文和工具调用为 0（2026-12-04 线上全部建站任务因此失败）
+  LLM_MAX_OUTPUT_TOKENS: "32768"
+  SANDBOX_DRIVER: k8s
+  SANDBOX_NAMESPACE: fcloud-sandbox
+  SANDBOX_IMAGE: ghcr.io/seaninai/fcloud-sandbox:000cd0099e106ee8db8aff6c6bae66549326a388  # 钉死 sandbox 源码树 SHA，由 sandbox-image 在 main 构建时发布
+  SANDBOX_IMAGE_PULL_SECRET: ghcr-pull
+  # 换镜像后节点冷拉约 2.4GB 要几分钟；识别到 Pod 正在拉镜像时把等待放宽到这么久（issue #66）
+  SANDBOX_IMAGE_PULL_TIMEOUT_MS: "900000"
+  # 拉镜像期间往任务进度发一条提示的间隔（issue #66）
+  SANDBOX_PULL_NOTICE_EVERY_MS: "30000"
+  # issue #109：与沙箱配额对齐 —— sandbox-quota 是 limits.cpu 1500m / 1536Mi，
+  # build 沙箱 500m/512Mi → 同时最多 3 个。这个值必须 ≤ 沙箱上限；改它时一起看
+  # k8s/01-sandbox-quota.yaml。（office 1Gi / render 1.5Gi 占得更多，混合时容量更紧，
+  # 多领的任务会原地等容量、不丢位置，但会白占着消息、拉长排队感知时间。）
+  WORKER_PREFETCH: "3"
+  # 容量不足时的退避与上限（issue #109，不写则用 worker 默认值）：
+  #   WORKER_CAPACITY_RETRY_BASE_MS=5000 / WORKER_CAPACITY_RETRY_MAX_MS=30000
+  #   WORKER_CAPACITY_MAX_WAIT_MS=1800000（30 分钟，超过才放回 retry 队列）
+  # issue #77：两级额度。
+  #   DAILY_TOKEN_BUDGET_PER_USER —— 每个用户每天 3 亿（产品要求的额度）
+  #   DAILY_TOKEN_BUDGET          —— 全站每天 10 亿，只用来防费用失控（总闸）
+  # 任一超限即拦；用户超额只影响该用户，全站超额才暂停领任务。
+  DAILY_TOKEN_BUDGET_PER_USER: "300000000"
+  DAILY_TOKEN_BUDGET: "1000000000"
+  # 重活令牌（docs/DESIGN.md §14）：沙箱只在截图 / 转 PDF / 渲染时占 CPU 份额。
+  # **默认关闭**：不设（或设成非 true）时 worker 完全跳过闸门，行为与接入前一致；
+  # api 也读同一个变量 —— 后台「重活统计」页据此显示「未启用」还是实时份额。
+  HEAVY_TOKEN_ENABLED: "false"
+  # 总份额与各 kind 的权重（不写则用 worker 的默认值：3 / 截图 1 / PDF 1 / 视频 3）
+  # HEAVY_TOKENS_TOTAL: "3"
+  # HEAVY_WEIGHT_VERIFY_BROWSER: "1"
+  # HEAVY_WEIGHT_VERIFY_DOCUMENT: "1"
+  # HEAVY_WEIGHT_RENDER_VIDEO: "3"

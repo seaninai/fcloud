@@ -1,0 +1,92 @@
+# 端到端测试专用的依赖服务（issue #41）。
+#
+# 为什么不复用 docker-compose.dev.yml：
+#   开发栈可能是别的 agent / 用户自己在用的实例，共用会出两类事故：
+#   1. RabbitMQ 队列名是固定的（fcloud.tasks / fcloud.render），两个 worker 连同一个 broker
+#      会互相抢消息——别人的真任务会被假模型领走，写成测试 HTML；
+#   2. MySQL / Redis 里的数据与端口会互相覆盖。
+#   所以这里起一整套独立容器（独立 project 名、独立卷、独立端口），
+#   与 dev 栈同时跑也不冲突。服务镜像与参数与 dev 一致，只换了端口和库名。
+#
+# 建表与播种**不**走 MySQL 的 initdb 目录（它不递归子目录，migrations 放在子目录会被忽略）：
+# 由 stack.ts 在容器就绪后跑 `api/src/migrate.ts`（幂等）再播种邀请码。
+#
+# 凭据：密码不写在这里，由 stack.ts 每次运行随机生成到 e2e/.runtime/compose.env，
+# 通过 --env-file 注入；api / worker 读同一份（见 stackEnv）。
+#
+# 用法（由 stack.ts 自动执行，一般不用手敲）：
+#   docker compose -p fcloud-e2e --env-file web/e2e/.runtime/compose.env \
+#     -f web/e2e/docker-compose.e2e.yml up -d --wait
+name: fcloud-e2e
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${E2E_MYSQL_PASSWORD:?需要 e2e/.runtime/compose.env}
+      MYSQL_DATABASE: fcloud_e2e
+      MYSQL_USER: fcloud
+      MYSQL_PASSWORD: ${E2E_MYSQL_PASSWORD:?需要 e2e/.runtime/compose.env}
+    ports: ["127.0.0.1:13306:3306"]
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      # $$ 让变量在容器内展开，密码不经过 compose 的模板解析。
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:16379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 30
+
+  # 独立 broker：隔离里最关键的一项（见文件头）。
+  rabbitmq:
+    image: rabbitmq:4.1-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: fcloud
+      RABBITMQ_DEFAULT_PASS: ${E2E_RABBIT_PASSWORD:?需要 e2e/.runtime/compose.env}
+    ports: ["127.0.0.1:15673:5672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 30
+
+  s3:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_ACCESS_KEY: ${E2E_S3_ACCESS_KEY:?需要 e2e/.runtime/compose.env}
+      RUSTFS_SECRET_KEY: ${E2E_S3_SECRET_KEY:?需要 e2e/.runtime/compose.env}
+    ports:
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+    volumes: [s3:/data]
+
+  s3-init:                         # 建桶 + sites 匿名只读（与 dev 栈同一个脚本）
+    image: amazon/aws-cli:2.22.35
+    depends_on: [s3]
+    environment:
+      AWS_ACCESS_KEY_ID: ${E2E_S3_ACCESS_KEY:?}
+      AWS_SECRET_ACCESS_KEY: ${E2E_S3_SECRET_KEY:?}
+      AWS_DEFAULT_REGION: us-east-1
+    volumes: [../../dev/s3-init.sh:/s3-init.sh:ro]
+    entrypoint: ["sh", "/s3-init.sh"]
+    restart: "no"
+
+  files:                           # 模拟线上 fcloud-files：http://127.0.0.1:18088/p/<taskId>/
+    image: nginx:1.27-alpine
+    depends_on: [s3]
+    ports: ["127.0.0.1:18088:80"]
+    volumes: [../../dev/files.nginx.conf:/etc/nginx/conf.d/default.conf:ro]
+
+volumes:
+  mysql:
+  s3:

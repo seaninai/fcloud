@@ -1,0 +1,112 @@
+// k8s 沙箱 Pod 规格（纯函数，便于单元测试）。
+// 要通过 fcloud-sandbox 命名空间的 PSA restricted，并落在 ResourceQuota / LimitRange 之内。
+import type { SandboxProfile } from '@fcloud/shared';
+import { SANDBOX_WORKDIR } from '@fcloud/shared';
+
+export const SANDBOX_LABEL = 'fcloud.sandbox';
+export const SANDBOX_UID = 10001;
+
+// 沙箱资源上限见 CONTRACTS §9。
+export const PROFILE_RESOURCES: Record<SandboxProfile, { cpu: string; memory: string; ephemeral: string }> = {
+  build: { cpu: '500m', memory: '512Mi', ephemeral: '2Gi' },
+  office: { cpu: '500m', memory: '1Gi', ephemeral: '4Gi' },
+  render: { cpu: '1500m', memory: '1536Mi', ephemeral: '4Gi' },
+};
+
+export interface SandboxPodOptions {
+  name: string;
+  taskId: string;
+  profile: SandboxProfile;
+  image: string;
+  /** 兜底：Pod 最长存活秒数，worker 崩溃没删时由 kubelet 终止、由 reaper 删除 */
+  maxLifetimeSeconds: number;
+  /** 私有镜像的拉取凭据 Secret 名（同命名空间） */
+  imagePullSecret?: string;
+  /**
+   * 覆盖 profile 的 memory limit（Kubernetes quantity，如 `2Gi`）。
+   * 只给压测 / 容量实验用：线上默认仍按 PROFILE_RESOURCES（render = 1536Mi）。
+   * LimitRange 的 max 要同时放开，否则 Pod 会被 API 拒绝。
+   */
+  memoryLimit?: string;
+}
+
+/** Pod 名：sbx-<taskId 小写>，满足 DNS-1123，最长 63 */
+export function sandboxPodName(taskId: string): string {
+  const safe = taskId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'task';
+  return `sbx-${safe}`;
+}
+
+export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
+  const r = PROFILE_RESOURCES[o.profile];
+  const memory = o.memoryLimit ?? r.memory;
+  return {
+    apiVersion: 'v1',
+    kind: 'Pod',
+    metadata: {
+      name: o.name,
+      labels: {
+        [SANDBOX_LABEL]: '1',
+        'fcloud.task': o.taskId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63),
+        'fcloud.profile': o.profile,
+      },
+    },
+    spec: {
+      restartPolicy: 'Never',
+      activeDeadlineSeconds: o.maxLifetimeSeconds,
+      terminationGracePeriodSeconds: 2,
+      automountServiceAccountToken: false, // 沙箱拿不到任何 k8s 凭据
+      enableServiceLinks: false, // 不注入其他 Service 的环境变量
+      ...(o.imagePullSecret ? { imagePullSecrets: [{ name: o.imagePullSecret }] } : {}),
+      securityContext: {
+        runAsNonRoot: true,
+        runAsUser: SANDBOX_UID,
+        runAsGroup: SANDBOX_UID,
+        fsGroup: SANDBOX_UID,
+        seccompProfile: { type: 'RuntimeDefault' },
+      },
+      containers: [
+        {
+          name: 'sandbox',
+          image: o.image,
+          imagePullPolicy: 'IfNotPresent',
+          command: ['sleep', 'infinity'],
+          workingDir: SANDBOX_WORKDIR,
+          securityContext: {
+            allowPrivilegeEscalation: false,
+            capabilities: { drop: ['ALL'] },
+          },
+          resources: {
+            requests: { cpu: '100m', memory: '256Mi', 'ephemeral-storage': '256Mi' },
+            limits: { cpu: r.cpu, memory, 'ephemeral-storage': r.ephemeral },
+          },
+          volumeMounts: [
+            { name: 'workspace', mountPath: SANDBOX_WORKDIR },
+            { name: 'tmp', mountPath: '/tmp' },
+          ],
+        },
+      ],
+      volumes: [
+        { name: 'workspace', emptyDir: { sizeLimit: r.ephemeral } },
+        { name: 'tmp', emptyDir: { sizeLimit: '512Mi' } },
+      ],
+    },
+  };
+}
+
+/** k8s API 拒绝创建时，判断是不是"配额不够"（应当排队重试而不是失败） */
+export function isQuotaRejection(status: number | undefined, message: string): boolean {
+  return status === 403 && /exceeded quota|forbidden: exceeded/i.test(message);
+}
+
+/** exec 的 V1Status → 退出码 */
+export function exitCodeFromStatus(status: {
+  status?: string;
+  reason?: string;
+  details?: { causes?: { reason?: string; message?: string }[] };
+} | undefined | null): number {
+  if (!status) return -1;
+  if (status.status === 'Success') return 0;
+  const cause = status.details?.causes?.find((c) => c.reason === 'ExitCode');
+  const n = cause?.message != null ? Number(cause.message) : NaN;
+  return Number.isInteger(n) ? n : 1;
+}

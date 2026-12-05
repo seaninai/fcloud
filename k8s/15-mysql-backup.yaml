@@ -1,0 +1,127 @@
+# MySQL 每日自动备份（issue #105）
+#
+# 本机对象存储保留最近 7 份，用于应对误删或坏迁移。
+# 配齐可选的 offsite-backup Secret 后，外部 S3 另保留最近 30 份完整备份。
+#
+# 结构：一个 CronJob，两个容器顺序执行（initContainer 先跑完才起下一个）：
+#   1. dump  —— mysql:8.4 镜像，mysqldump --single-transaction | gzip → emptyDir /backup
+#   2. ship  —— amazon/aws-cli 镜像，先上传、校验和轮转本机 S3，再同步已配置的异地 S3
+# 脚本本身在 k8s/scripts/mysql-backup.sh（唯一副本，不在 yaml 里内联，避免两份内容漂移）。
+# ConfigMap mysql-backup-scripts 由 k8s/scripts/deploy-backup.sh 从这些 .sh 生成；
+# **只 apply 本文件而不建 ConfigMap 的话 Pod 会因挂不上卷而失败**（文档见 docs/BACKUP.md）。
+#
+# 凭据通过 Secret 的 secretKeyRef 注入：
+#   mysql-credentials: password（应用用户 fcloud）—— 备份只用应用用户，不需要 root
+#   s3-credentials: access-key / secret-key        —— 复用 worker 所用的同一个存储账号
+#   offsite-backup: endpoint / bucket / access-key / secret-key，以及可选 region（默认 auto）
+#
+# 存放位置：复用 src 桶的 backups/ 前缀。src 是私有桶（只有 worker 用 SDK 读，nginx 只公开 sites），
+# 备份文件不会被外部访问到；也不与 src/<会话ID>.tar.gz 冲突。
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  namespace: fcloud
+spec:
+  # 每天 UTC 19:00 = 北京时间凌晨 3 点。
+  # timeZone 显式写 UTC（k8s 1.27+ 支持）：集群或节点时区改动都不会让备份跑偏；
+  # 备份文件名里的时间也是 UTC。集群版本太老时 apply 会直接报错，而不是悄悄按别的时区跑。
+  schedule: "0 19 * * *"
+  timeZone: "Etc/UTC"
+  # 上一轮没结束就不开新的（备份不会并发抢 MySQL 连接）
+  concurrencyPolicy: Forbid
+  # 错过了（集群宕机等原因）超过 5 分钟就不补跑，等第二天
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # 失败重试 1 次（issue 要求）；跑太久（20 分钟）强制结束，别一直占着资源
+      backoffLimit: 1
+      activeDeadlineSeconds: 1200
+      template:
+        metadata:
+          labels: { app: mysql-backup }
+        spec:
+          # 低 CPU 占用：requests.cpu 只有 50m，运行时抢 CPU 的权重就按它算（Pod 优先级管不到这件事）。
+          # 备份是 I/O 型，占用很短，不影响沙箱 / 核心服务。
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: dump
+              image: mysql:8.4
+              # 覆盖镜像默认的 docker-entrypoint.sh（不然会去起 mysqld）
+              command: ["bash", "/scripts/mysql-backup.sh", "dump"]
+              env:
+                - { name: HOME, value: /tmp }
+                - { name: MYSQL_HOST, value: mysql }
+                - { name: MYSQL_PORT, value: "3306" }
+                - { name: MYSQL_USER, value: fcloud }
+                - { name: MYSQL_DATABASE, value: fcloud }
+                - { name: BACKUP_DIR, value: /backup }
+                - name: MYSQL_PASSWORD
+                  valueFrom: { secretKeyRef: { name: mysql-credentials, key: password } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              # issue 要求的「小 requests」：备份是 I/O 型，不吃 CPU
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { cpu: 300m, memory: 256Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: backup, mountPath: /backup }
+                - { name: tmp, mountPath: /tmp }
+          containers:
+            - name: ship
+              image: amazon/aws-cli:2.22.35
+              command: ["bash", "/scripts/mysql-backup.sh", "ship"]
+              env:
+                - { name: HOME, value: /tmp }
+                - { name: BACKUP_DIR, value: /backup }
+                - { name: S3_ENDPOINT, value: http://s3:9000 }
+                - { name: S3_BUCKET, value: src }
+                - { name: S3_PREFIX, value: backups/mysql }
+                - { name: AWS_DEFAULT_REGION, value: us-east-1 }
+                # issue 要求：只保留最近 7 份，第 8 份起删最旧的
+                - { name: KEEP, value: "7" }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+                - name: OFFSITE_S3_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: offsite-backup, key: endpoint, optional: true } }
+                - name: OFFSITE_S3_BUCKET
+                  valueFrom: { secretKeyRef: { name: offsite-backup, key: bucket, optional: true } }
+                - name: OFFSITE_S3_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup, key: access-key, optional: true } }
+                - name: OFFSITE_S3_SECRET_KEY
+                  valueFrom: { secretKeyRef: { name: offsite-backup, key: secret-key, optional: true } }
+                - name: OFFSITE_S3_REGION
+                  valueFrom: { secretKeyRef: { name: offsite-backup, key: region, optional: true } }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { cpu: 300m, memory: 256Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts, readOnly: true }
+                - { name: backup, mountPath: /backup }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: scripts
+              configMap: { name: mysql-backup-scripts }
+            # dump 和 ship 之间传文件的中间盘：Pod 结束就没了，不留副本
+            - name: backup
+              emptyDir: { sizeLimit: 512Mi }
+            - name: tmp
+              emptyDir: { sizeLimit: 16Mi }
