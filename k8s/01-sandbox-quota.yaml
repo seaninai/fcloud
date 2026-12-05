@@ -1,4 +1,6 @@
-# 沙箱资源上限：所有沙箱加起来最多 1.5Gi 内存 / 1.5 核，最多 4 个 Pod
+# 沙箱资源上限：所有沙箱 limits 加起来最多 3Gi 内存 / 3 核，最多 6 个 Pod
+# 压测（L2/L3/视频复测）结论：6 并发是 2 核 4G 节点的平衡点；limits 允许超卖 CPU，
+# 实际受内存约束（每个沙箱 request 256Mi）
 # 配额满了 worker 创建沙箱会失败 → 任务回队列等待
 apiVersion: v1
 kind: ResourceQuota
@@ -7,11 +9,11 @@ metadata:
   namespace: fcloud-sandbox
 spec:
   hard:
-    pods: "4"
+    pods: "6"
     requests.cpu: "1500m"
-    requests.memory: 1536Mi
-    limits.cpu: "1500m"
-    limits.memory: 1536Mi
+    requests.memory: 3072Mi
+    limits.cpu: "3000m"
+    limits.memory: 3072Mi
 ---
 # 没写 resources 的容器自动套用这里的默认值；单个容器最多 1.5Gi（视频渲染）
 apiVersion: v1

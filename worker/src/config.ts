@@ -50,9 +50,10 @@ export interface WorkerConfig {
   queue: {
     /**
      * 同时领几个任务。**必须与沙箱配额对齐**（issue #109）：
-     * k8s 的 sandbox-quota 是 limits.cpu 1500m / 1536Mi，build 沙箱 500m/512Mi → 同时最多 3 个。
+     * k8s 生产配置（k8s/20-app-config.yaml）按 sandbox-quota pods 6 / 3000m / 3072Mi 设为 6；
+     * 代码默认仍是 3（本地 docker 小机器更稳）。
      * prefetch 大于这个数，多领到的任务只能等容量（issue #109 已让它们原地等、不丢位置），
-     * 但会白占着消息、拉长排队感知时长，所以默认按 3 来。
+     * 但会白占着消息、拉长排队感知时长。
      * office（1Gi）与 render（1.5Gi / 1.5 核）占得更多，混合时容量更紧 —— 由容量等待兜住。
      * 改这里时一起改 k8s/20-app-config.yaml 的 WORKER_PREFETCH 和 01-sandbox-quota.yaml。
      */

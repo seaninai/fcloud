@@ -416,7 +416,7 @@ sed "s#ghcr.io/seaninai/fcloud-worker:IMAGE_TAG#${CURRENT_WORKER_IMAGE}#g" \
 #    但如果你为了看板改过，这里 apply 会把它改回来）
 kubectl apply -f k8s/20-app-config.yaml
 
-# 3) 沙箱配额回到仓库值（pods 4 / limits.cpu 1500m / limits.memory 1536Mi）
+# 3) 沙箱配额回到仓库值（pods 6 / limits.cpu 3000m / limits.memory 3072Mi）
 kubectl apply -f k8s/01-sandbox-quota.yaml
 
 # 4) 等 rollout，并确认配额真的回到仓库值
@@ -433,7 +433,7 @@ kubectl -n fcloud get deploy worker \
 
 | 对象 | 期望 |
 |---|---|
-| `resourcequota sandbox-quota` | `pods: 4` / `limits.cpu: 1500m` / `limits.memory: 1536Mi` / `requests.cpu: 1500m` / `requests.memory: 1536Mi`（与 `k8s/01-sandbox-quota.yaml` 一致） |
+| `resourcequota sandbox-quota` | `pods: 6` / `limits.cpu: 3000m` / `limits.memory: 3072Mi` / `requests.cpu: 1500m` / `requests.memory: 3072Mi`（与 `k8s/01-sandbox-quota.yaml` 一致） |
 | `limitrange sandbox-limits` | `max.memory: 1536Mi` |
 | `deploy/worker` 的 env | 没有 `HEAVY_TOKENS_TOTAL` / `SANDBOX_MAX_CONTAINERS` / `WORKER_PREFETCH` 的压测值（这些由 `fcloud-config` 提供，或不在清单里） |
 | Pod 状态 | `kubectl -n fcloud get pods` 全部 `Ready` |
