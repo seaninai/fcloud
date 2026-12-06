@@ -206,7 +206,16 @@ export const MAX_TOOL_ROUNDS = 2;
 
 export interface ChatTurnDeps {
   redis: Redis;
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    /** 静默超时（毫秒）；默认 180s，0 关闭。 */
+    silenceTimeoutMs?: number;
+    /** 可选总超时（毫秒）；0/不传 = 不设。 */
+    timeoutMs?: number;
+  };
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fake?: boolean;
 }
@@ -324,6 +333,8 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
       model: deps.llm.model,
       messages,
       maxOutputTokens: deps.llm.maxOutputTokens,
+      silenceTimeoutMs: deps.llm.silenceTimeoutMs,
+      timeoutMs: deps.llm.timeoutMs,
       tools: roundTools,
       // 第一段正文出来就结束思考（与 worker 一致：onDelta 触发 sendThought）。
       // **不能 await sendThought**：chat-llm 不 await onDelta，await 会让这一段正文

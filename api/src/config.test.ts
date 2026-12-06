@@ -17,7 +17,7 @@ describe('API configuration', () => {
       cookieSecure: true,
       trustProxy: [],
       // issue #43：对话回合的 LLM 配置（没配时是空串，不阻止启动）
-      llm: { baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384 },
+      llm: { baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000 },
       // issue #77：全站总闸 10 亿 + 每用户 3 亿
       dailyTokenBudget: 1_000_000_000,
       dailyTokenBudgetPerUser: 300_000_000,
@@ -39,7 +39,7 @@ describe('API configuration', () => {
 
   it('LLM 配置不强制：没配也能解析（对话回合会返回一句人话错误）', () => {
     const config = parseApiConfig(valid);
-    expect(config.llm).toEqual({ baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384 });
+    expect(config.llm).toEqual({ baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000 });
   });
 
   it('LLM 配置齐全时读进 llm 字段', () => {
@@ -50,7 +50,7 @@ describe('API configuration', () => {
       LLM_MODEL: 'm',
       CHAT_MAX_OUTPUT_TOKENS: '1024',
     });
-    expect(config.llm).toEqual({ baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 1024 });
+    expect(config.llm).toEqual({ baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 1024, silenceTimeoutMs: 180000 });
   });
 
   it('CHAT_MAX_OUTPUT_TOKENS 默认 16384、上限 65536（思考模型需要推理空间）', () => {
@@ -63,6 +63,14 @@ describe('API configuration', () => {
     expect(() => parseApiConfig({ ...valid, CHAT_MAX_OUTPUT_TOKENS: '0' })).toThrow(/CHAT_MAX_OUTPUT_TOKENS/);
     expect(() => parseApiConfig({ ...valid, CHAT_MAX_OUTPUT_TOKENS: '65537' })).toThrow(/CHAT_MAX_OUTPUT_TOKENS/);
     expect(() => parseApiConfig({ ...valid, CHAT_MAX_OUTPUT_TOKENS: 'abc' })).toThrow(/CHAT_MAX_OUTPUT_TOKENS/);
+  });
+
+  it('CHAT_SILENCE_TIMEOUT_MS 默认 180s，可覆盖/关闭/越界报错', () => {
+    expect(parseApiConfig(valid).llm.silenceTimeoutMs).toBe(180000);
+    expect(parseApiConfig({ ...valid, CHAT_SILENCE_TIMEOUT_MS: '300000' }).llm.silenceTimeoutMs).toBe(300000);
+    expect(parseApiConfig({ ...valid, CHAT_SILENCE_TIMEOUT_MS: '0' }).llm.silenceTimeoutMs).toBe(0);
+    expect(() => parseApiConfig({ ...valid, CHAT_SILENCE_TIMEOUT_MS: '3600001' })).toThrow(/CHAT_SILENCE_TIMEOUT_MS/);
+    expect(() => parseApiConfig({ ...valid, CHAT_SILENCE_TIMEOUT_MS: 'abc' })).toThrow(/CHAT_SILENCE_TIMEOUT_MS/);
   });
 
   it('accepts explicit cookie and proxy settings', () => {

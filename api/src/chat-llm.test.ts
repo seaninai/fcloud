@@ -167,6 +167,24 @@ describe('runChatTurn：错误路径', () => {
     vi.unstubAllGlobals();
   });
 
+  it('静默超时：连续 N 个毫秒没有任何 chunk 才 abort（默认保护，不是整回合墙钟）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true },
+          );
+        });
+      }),
+    );
+    await expect(runChatTurn({ ...base, messages: [], silenceTimeoutMs: 50 }))
+      .rejects.toThrow(/无数据|静默/);
+    vi.unstubAllGlobals();
+  });
+
   it('半截 JSON chunk 被忽略，不影响整体', async () => {
     stubFetch('data: {"choices":[{"delta":{"content":"a"}}]}\n\ndata: {broken\n\ndata: {"choices":[{"delta":{"content":"b"}}]}\n\ndata: [DONE]\n\n');
     const out = await runChatTurn({ ...base, messages: [] });

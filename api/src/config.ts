@@ -96,7 +96,14 @@ export interface ApiConfig {
   port: number;
   cookieSecure: boolean;
   trustProxy: string[];
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    /** 对话回合的静默超时（毫秒）：连续这么久无数据才 abort；0 = 不设。 */
+    silenceTimeoutMs: number;
+  };
   /** 全站每日 token 总闸。 */
   dailyTokenBudget: number;
   /** 单个用户每日 token 额度（issue #77）。 */
@@ -166,6 +173,12 @@ export function parseApiConfig(env: Environment): ApiConfig {
   if (!/^\d*\.\d+|\d+$/u.test(historyBudgetRatio) || !(Number(historyBudgetRatio) > 0) || !(Number(historyBudgetRatio) <= 1)) {
     throw new ConfigurationError('CHAT_HISTORY_BUDGET_RATIO must be a number greater than 0 and at most 1.');
   }
+  // 对话回合静默超时（对齐 FinalCheck）：不设总时长，只看「连续多久无任何数据」。
+  // 默认 180s；0 = 关闭这个保护（不建议）。上限 1h，避免误配成天。
+  const chatSilenceTimeoutMs = env.CHAT_SILENCE_TIMEOUT_MS ?? '180000';
+  if (!/^\d+$/.test(chatSilenceTimeoutMs) || Number(chatSilenceTimeoutMs) > 3_600_000) {
+    throw new ConfigurationError('CHAT_SILENCE_TIMEOUT_MS must be an integer from 0 to 3600000.');
+  }
 
   return {
     mysqlUrl,
@@ -174,7 +187,13 @@ export function parseApiConfig(env: Environment): ApiConfig {
     port: Number(port),
     cookieSecure: cookieSecure === 'true',
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
-    llm: { baseUrl: llmBaseUrl, apiKey: llmApiKey, model: llmModel, maxOutputTokens: Number(chatMaxOutputTokens) },
+    llm: {
+      baseUrl: llmBaseUrl,
+      apiKey: llmApiKey,
+      model: llmModel,
+      maxOutputTokens: Number(chatMaxOutputTokens),
+      silenceTimeoutMs: Number(chatSilenceTimeoutMs),
+    },
     dailyTokenBudget: Number(dailyTokenBudget),
     dailyTokenBudgetPerUser: Number(dailyTokenBudgetPerUser),
     context: { contextWindow: Number(contextWindow), historyBudgetRatio: Number(historyBudgetRatio) },
