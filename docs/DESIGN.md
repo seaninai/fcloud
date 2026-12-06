@@ -14,7 +14,7 @@
 |---|---|
 | 前端网站（html/js/css，交互在浏览器里跑） | 带后端、数据库、登录的全栈应用 |
 | Remotion 视频（mp4） | 给每个生成的应用常驻一个 Pod |
-| 网页幻灯片（reveal.js，可导出 PDF） | 多用户付费、公开注册 |
+| PPT 演示文稿（真实 .pptx，验收时生成 PDF） | 多用户付费、公开注册 |
 | 代码审查：上传 zip / GitHub 链接 / 截图 → 静态 + 动态审查 → 报告网页 | |
 
 产物一律是**静态文件**：网站在用户浏览器里运行，服务器不为产物跑任何进程。
@@ -106,9 +106,12 @@ worker ─┬─ 调 Claude API（外网）
 5. **验收**（status=`verifying`）：沙箱里用无头浏览器打开页面，截图，检查控制台报错和资源 404。不通过就回到第 3 步修复（设上限轮数）。
    文档类任务（`docx` / `xlsx`，issue #44）改走文档验收：解包读结构（段落数 / 工作表 / 公式错误值），
    再用 LibreOffice 转 PDF、转首屏 PNG 作为预览截图；产物 URL 直接指向文件本身。
+   演示文稿任务（`slides`，2026-12）交付真实 `.pptx`：沙箱里用 pptxgenjs 生成，验收用 LibreOffice Impress
+   全页转 PDF，检查页数（用户说「约 N 页」时 N±1）、每页非空白、Noto 中文字体、16:9，并生成首页预览；
+   PDF 作为第二个下载产物，`task_result.files` 同时给出 `.pptx` / `.pdf`。
 6. worker 把 `dist/` 上传到 `sites/<id>/`，把源码打包上传到 `src/<id>.tar.gz`。
 7. MySQL：status=`done`，写入 url → RabbitMQ ack → **删除沙箱**。
-8. 用户打开 `https://fcloud-files.cncloud.uk/p/<id>/`。
+8. 用户打开 `<FILES_BASE_URL>/<id>/`；文件型任务（docx/xlsx/slides）的 URL 直接指向文件本身。
 
 任务状态：`queued → running → verifying → done | failed`
 
@@ -183,8 +186,8 @@ worker ─┬─ 调 Claude API（外网）
 | `users` | id, email, created_at |
 | `sessions` | id, user_id, title, created_at, updated_at（一个会话包含多轮任务） |
 | `messages` | id, session_id, role(user/assistant/tool), content(JSON), created_at |
-| `tasks` | id, session_id, type(site/video/slides/review), status, url, error, tokens_in, tokens_out, created_at, updated_at |
-| `artifacts` | id, task_id, kind(site/video/report/src/upload), object_key, size |
+| `tasks` | id, session_id, type(site/video/slides/review/docx/xlsx), status, url, error, tokens_in, tokens_out, created_at, updated_at |
+| `artifacts` | id, task_id, kind(site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot), object_key, size |
 
 ### MinIO bucket
 

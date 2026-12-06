@@ -222,7 +222,8 @@ describe('任务沙箱规格（issue #110）', () => {
     ['xlsx', 'office'],
     ['video', 'render'],
     ['site', 'build'],
-    ['slides', 'build'],
+    // slides 要跑 LibreOffice Impress 转 PDF，使用 office 规格（2026-12）
+    ['slides', 'office'],
     ['review', 'build'],
   ])('%s 创建 %s 沙箱', async (type, profile) => {
     // capacity: true 让 create 抛 SandboxCapacityError（只关心 profile，不必真跑 agent）；
@@ -281,6 +282,82 @@ describe('Office 预览发布（issue #68）', () => {
       expect(message).not.toHaveProperty('screenshots');
       expect(dbCalls.artifacts).not.toContainEqual(expect.objectContaining({ kind: 'screenshot' }));
     }
+    expect(published).toHaveLength(0);
+    expect(d.acks()).toBe(1);
+  });
+});
+
+describe('slides 交付链路（2026-12）', () => {
+  it('done 后 task.url 指向 .pptx，task_result.files 同时有 pptx/pdf，artifacts 记录正确 kind', async () => {
+    const pptx = '季度复盘.pptx';
+    const pdf = '季度复盘.pdf';
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0isAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const pgm = (() => {
+      const header = Buffer.from('P5\n100 50\n255\n', 'ascii');
+      const pixels = new Uint8Array(100 * 50).fill(255);
+      for (let y = 10; y < 20; y += 1) for (let x = 10; x < 90; x += 1) pixels[y * 100 + x] = 0;
+      return Buffer.concat([header, Buffer.from(pixels)]);
+    })();
+
+    const sandbox = fakeSandbox();
+    sandbox.exec = vi.fn(async (command: string) => {
+      let stdout = '';
+      if (command.includes('find . -type f')) stdout = `${pdf}\n${pptx}\n`;
+      else if (command.includes('unzip -p') && command.includes('presentation.xml')) {
+        stdout = '<p:sldIdLst><p:sldId id="1"/><p:sldId id="2"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/>';
+      } else if (command.includes('unzip -p') && command.includes('slide1.xml')) {
+        stdout = '<a:rPr typeface="Noto Sans CJK SC"/>';
+      } else if (command.includes('LC_ALL=C pdfinfo')) stdout = 'Pages: 2';
+      else if (command.includes('pdftotext')) stdout = '封面\f第二页';
+      else if (command.includes('LC_ALL=C pdffonts')) {
+        stdout = 'name                                 type              encoding         emb sub uni object ID\n'
+          + '------------------------------------ ----------------- ---------------- --- --- --- ---------\n'
+          + 'NotoSansCJKsc-Regular                CID TrueType      Identity-H       yes yes yes      4  0';
+      }
+      return { exitCode: 0, stdout, stderr: '', durationMs: 0 };
+    });
+    sandbox.readFile = vi.fn(async (path: string) =>
+      path.endsWith('.png') ? new Uint8Array(png) : path.endsWith('.pgm') ? new Uint8Array(pgm) : new Uint8Array());
+
+    const store: ObjectStore = {
+      ...fakeStore,
+      async uploadDir() {
+        return [
+          { key: `task-1/${pdf}`, size: 10, contentType: 'application/pdf' },
+          {
+            key: `task-1/${pptx}`,
+            size: 20,
+            contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          },
+        ];
+      },
+    };
+    const llm: LLMClient = {
+      async complete() {
+        return { content: '已完成演示文稿', finishReason: 'stop', toolCalls: [], usage: { promptTokens: 1, completionTokens: 1 } };
+      },
+    };
+    const { lifecycle, dbCalls, published } = setup({ type: 'slides', sandbox, store, llm });
+    const d = makeDelivery(1, 'slides');
+    const result = await lifecycle.handle(d.delivery);
+
+    const pptxUrl = `http://127.0.0.1:8088/p/task-1/${encodeURIComponent(pptx)}`;
+    expect(result).toEqual({ outcome: 'done', url: pptxUrl });
+    const message = dbCalls.messages[0]?.content as {
+      files?: Array<{ kind: string; name: string; url: string }>;
+    };
+    expect(message.files).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'pptx', name: pptx, url: pptxUrl }),
+      expect.objectContaining({ kind: 'pdf', name: pdf }),
+    ]));
+    expect(dbCalls.artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'pptx', objectKey: `task-1/${pptx}` }),
+      expect.objectContaining({ kind: 'pdf', objectKey: `task-1/${pdf}` }),
+      expect.objectContaining({ kind: 'screenshot', objectKey: 'task-1/__checks/preview.png' }),
+    ]));
     expect(published).toHaveLength(0);
     expect(d.acks()).toBe(1);
   });

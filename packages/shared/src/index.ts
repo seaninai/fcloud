@@ -19,8 +19,9 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TERMINAL_STATUSES: readonly TaskStatus[] = ['done', 'failed', 'canceled'];
 export const isTerminal = (s: TaskStatus): boolean => TERMINAL_STATUSES.includes(s);
 
-// docx / xlsx 是「下载类」产物（issue #44）：URL 直接指向文件本身，不是目录。
-export const ARTIFACT_KINDS = ['site', 'video', 'docx', 'xlsx', 'report', 'src', 'upload', 'screenshot'] as const;
+// docx / xlsx / pptx / pdf 是「下载类」产物：URL 直接指向文件本身，不是目录。
+// slides 任务是 .pptx + 验收生成的 .pdf 两个文件（2026-12）。
+export const ARTIFACT_KINDS = ['site', 'video', 'docx', 'xlsx', 'report', 'src', 'upload', 'screenshot', 'pptx', 'pdf'] as const;
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 
 export type UserRole = 'user' | 'admin';
@@ -177,6 +178,16 @@ export interface VerifyCheck {
   detail?: string;
 }
 
+/**
+ * 一个可直接下载的产物文件（slides：.pptx + 验收生成的 .pdf）。
+ * name 是文件名（含扩展名），url 是已经拼好的绝对地址；老任务没有 files 字段。
+ */
+export interface TaskResultFile {
+  kind: 'pptx' | 'pdf';
+  name: string;
+  url: string;
+}
+
 export type MessageContent =
   /** thought：对话回合结束时的思考快照（只用于显示，不进模型上下文）。 */
   | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[] }
@@ -194,6 +205,12 @@ export type MessageContent =
       checks?: VerifyCheck[];
       /** 截图产物 URL（桌面 / 手机各一张）。顺序与 checks 无关。 */
       screenshots?: string[];
+      /**
+       * 可直接下载的产物文件（2026-12 slides 起）。
+       * slides 新任务：url 指向 .pptx，files 同时给出 .pptx / .pdf；
+       * 老 slides 任务没有 files，前端保留旧的网页预览回退。
+       */
+      files?: TaskResultFile[];
     }
   | { type: 'uploads'; uploadIds: string[] };
 

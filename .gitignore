@@ -19,6 +19,9 @@ web/e2e/.runtime/
 # 压测报告的默认输出（scripts/loadtest.ts）
 .loadtest/
 
+# 本地 UI / 验收截图（PR 证据只提交 docs/pr-assets 下脱敏后的图）
+.shots/
+
 # 重活令牌压测报告（scripts/stress/heavy-token.sh）
 .stress/
 

@@ -85,8 +85,9 @@ export function taskView(task: Task, events: ProgressEvent[], fetchedAt?: number
       }
     }
   }
+  const wantedKind = task.type === 'video' ? 'video' : task.type === 'slides' ? 'pptx' : 'site';
   const artifact = events.filter((event) => event.kind === 'artifact')
-    .findLast((event) => event.data.kind === (task.type === 'video' ? 'video' : 'site'));
+    .findLast((event) => event.data.kind === wantedKind);
   return {
     status,
     url: status === 'done'

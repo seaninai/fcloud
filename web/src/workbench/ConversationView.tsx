@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
-import type { Message, ProgressEvent, Task, TaskType } from '@fcloud/shared';
+import type { Message, ProgressEvent, Task, TaskResultFile, TaskType } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
 import type { TemplateKind } from './templates.js';
-import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
+import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
 import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
 
 type Submission = Awaited<ReturnType<typeof api.submitMessage>>;
@@ -243,12 +243,22 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     if (message.content.type !== 'task_result') continue;
     if (message.content.summary) summaries.set(message.content.taskId, message.content.summary);
     // checks / screenshots 由 worker #40 写入；老任务没有，字段按可选读
-    const extra = message.content as { checks?: unknown; screenshots?: unknown };
+    const extra = message.content as { checks?: unknown; screenshots?: unknown; files?: unknown };
     const checks = Array.isArray(extra.checks) ? extra.checks.filter((c): c is Verification['checks'][number] =>
       Boolean(c) && typeof (c as { name?: unknown }).name === 'string' && typeof (c as { ok?: unknown }).ok === 'boolean') : [];
     const screenshots = Array.isArray(extra.screenshots)
       ? extra.screenshots.map((u) => typeof u === 'string' ? artifactUrl(u) : null).filter((u): u is string => Boolean(u)) : [];
-    if (checks.length || screenshots.length) verifications.set(message.content.taskId, { checks, screenshots });
+    const files: TaskResultFile[] = Array.isArray(extra.files)
+      ? extra.files.flatMap((raw): TaskResultFile[] => {
+          if (!raw || typeof raw !== 'object') return [];
+          const file = raw as { kind?: unknown; name?: unknown; url?: unknown };
+          if (file.kind !== 'pptx' && file.kind !== 'pdf') return [];
+          if (typeof file.name !== 'string' || typeof file.url !== 'string') return [];
+          const url = artifactUrl(file.url);
+          return url ? [{ kind: file.kind, name: file.name, url }] : [];
+        })
+      : [];
+    if (checks.length || screenshots.length || files.length) verifications.set(message.content.taskId, { checks, screenshots, ...(files.length ? { files } : {}) });
     const view = viewMap.get(message.content.taskId);
     if (message.content.status === 'done') doneResultIds.add(message.content.taskId);
     const url = message.content.status === 'done' ? artifactUrl(message.content.url) : null;
@@ -258,7 +268,9 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     if (!url) return [];
     const verification = verifications.get(task.id);
     const imageUrl = officePreviewUrl(task.type, verification);
+    // 文件型任务（office / 新 slides）必须等验收截图；老 slides 任务（目录 URL）保留 iframe 回退。
     if (isOfficeTaskType(task.type) && !imageUrl) return [];
+    if (task.type === 'slides' && (verification?.files?.length || isPptxUrl(url)) && !imageUrl) return [];
     let posterUrl: string | undefined;
     if (task.type === 'video' && ['verify.video.blank', 'verify.video.static'].every((name) =>
       verification?.checks.some((check) => check.name === name && check.ok))) {
@@ -272,7 +284,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
         posterUrl = poster.href;
       }
     }
-    return [{ id: task.id, type: task.type, url, title: task.prompt.slice(0, 40), imageUrl, posterUrl }];
+    return [{ id: task.id, type: task.type, url, title: task.prompt.slice(0, 40), imageUrl, posterUrl, ...(verification?.files?.length ? { files: verification.files } : {}) }];
   });
   const selectedPreview = previewItems.find((item) => item.id === previewId) ?? previewItems.at(-1);
   const activeView = [...views].reverse().find((view) => !isTerminal(view.status) && !canceledLocally.includes(view.task.id));
@@ -284,8 +296,8 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   useEffect(() => {
     for (const view of views) {
       if (!isTerminal(view.status)) { watching.current.add(view.task.id); continue; }
-      // done 事件可能比 task_result 消息先到，Office 等到验收截图元数据同步后再判断。
-      if (view.status === 'done' && isOfficeTaskType(view.task.type) && !doneResultIds.has(view.task.id)) continue;
+      // done 事件可能比 task_result 消息先到：Office 和新 slides 都等验收元数据同步后再判断。
+      if (view.status === 'done' && (isOfficeTaskType(view.task.type) || view.task.type === 'slides') && !doneResultIds.has(view.task.id)) continue;
       if (!watching.current.delete(view.task.id) || view.status !== 'done' || !previewItems.some((item) => item.id === view.task.id)) continue;
       if (window.matchMedia?.('(min-width: 821px)').matches) {
         setPreviewId(view.task.id);

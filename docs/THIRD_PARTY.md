@@ -11,6 +11,12 @@
 
 「挑模板 → 提示词进输入框 → 替换 [变量]」的机制参考了 vibefather.ai。其模板提示词为 CC BY-NC 4.0，且服务条款禁止批量复制模板库，因此**没有使用其任何文案或设计**。
 
+## 沙箱运行时依赖
+
+- `pptxgenjs`（MIT）— https://github.com/gitbrent/PptxGenJS
+  用于 slides 任务在沙箱里生成真实 `.pptx`（`sandbox/pptx/build.mjs`）；镜像构建时从 npm 安装，
+  许可证文件随包分发在 `/opt/pptx/node_modules/pptxgenjs/LICENSE`。
+
 ---
 
 ### awesome-claude-design LICENSE

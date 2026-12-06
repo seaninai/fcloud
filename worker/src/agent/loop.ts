@@ -105,10 +105,11 @@ export interface RunAgentResult {
 const DEFAULT_MAX_TURNS = 60;
 
 /**
- * Office 任务（docx / xlsx）的**轮数软上限**（issue #135）。
+ * 文件型任务（docx / xlsx / slides）的**轮数软上限**（issue #135 / 2026-12 slides）。
  *
  * 线上实测：一份 2 页 Word 文档跑了 23–35 轮，其中大半是「把 3 页压成正好 2 页」的版式微调，
  * 每一轮都把越来越长的历史重发给模型 —— tokens_in 就是这么涨起来的（78.5 万那次）。
+ * slides 同理：页数在 ±1 内就该收尾，不要为了凑数反复调。
  *
  * 与硬上限 `maxTurns` 的区别：到软上限时不直接掐断，而是**给模型最后一条指令**
  * 「现在就收尾」，让它用手里的产物交差（文档通常早就生成好了，只是还在打磨）。
@@ -287,14 +288,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   ];
 
   /**
-   * Office 任务的轮数软上限（issue #135）：docx / xlsx 到 `softTurnLimit` 轮时，
+   * 文件型任务的轮数软上限（issue #135）：docx / xlsx / slides 到 `softTurnLimit` 轮时，
    * 在下一轮请求里追加一条「现在就收尾」的指令，而不是直接掐断。
    *
-   * 只在 office 类型生效；其它类型（site / slides / video）不受影响 —— 它们的产物形态
+   * 只在文件型任务生效；其它类型（site / video）不受影响 —— 它们的产物形态
    * 本来就需要更多轮（site 常要写多个文件、video 要调动画）。
    */
   const softTurnLimit =
-    options.softTurnLimit ?? (options.taskType === 'docx' || options.taskType === 'xlsx' ? OFFICE_SOFT_TURN_LIMIT : 0);
+    options.softTurnLimit ??
+    (options.taskType === 'docx' || options.taskType === 'xlsx' || options.taskType === 'slides'
+      ? OFFICE_SOFT_TURN_LIMIT
+      : 0);
   /** 软上限指令只追加一次，避免后续每轮都重复加。 */
   let softLimitNoticeSent = false;
 

@@ -1,7 +1,7 @@
 // 工作台的展示组件（#36）：照 FinalCheck 桌面端还原。设计稿 docs/design/workbench-prototype.html。
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
-import type { Conversation, MemorySource, ProgressEvent, Task, TaskStatus, TaskType } from '@fcloud/shared';
+import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
   FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
@@ -526,14 +526,30 @@ function FailureNote({ message }: { message: string }): React.JSX.Element {
 // ---------- 成果卡 ----------
 /** FinalCheck 验收结果（worker #40 写进 task_result.checks；老任务没有）。 */
 export interface CheckItem { name: string; ok: boolean; detail?: string; summary?: string }
-export interface Verification { checks: CheckItem[]; screenshots: string[] }
+export interface Verification {
+  checks: CheckItem[];
+  screenshots: string[];
+  /** slides 新任务：.pptx / .pdf 两个下载文件；老任务没有。 */
+  files?: TaskResultFile[];
+}
 
+/** 文件型任务用验收截图做卡片预览；老 slides 任务（没有 files）继续走 iframe。 */
 export function officePreviewUrl(type: TaskType, verification?: Verification): string | undefined {
-  return isOfficeTaskType(type) ? verification?.screenshots[0] : undefined;
+  if (isOfficeTaskType(type)) return verification?.screenshots[0];
+  if (type === 'slides' && verification?.files?.length) return verification?.screenshots[0];
+  return undefined;
 }
 
 const CHECK_NAMES: Array<[RegExp, string]> = [
-  [/^verify\.infra/, '自动验收'], [/desktop/, '桌面'], [/mobile/, '手机'], [/links?/, '链接'], [/video/, '视频'],
+  [/^verify\.infra/, '自动验收'],
+  [/^verify\.slides\.open/, '文件'],
+  [/^verify\.slides\.pages/, '页数'],
+  [/^verify\.slides\.blank/, '空白页'],
+  [/^verify\.slides\.font/, '中文字体'],
+  [/^verify\.slides\.aspect/, '版式'],
+  [/^verify\.slides\.pdf/, 'PDF'],
+  [/^verify\.slides\.preview/, '预览'],
+  [/desktop/, '桌面'], [/mobile/, '手机'], [/links?/, '链接'], [/video/, '视频'],
 ];
 const checkLabel = (name: string): string => CHECK_NAMES.find(([re]) => re.test(name))?.[1] ?? '检查';
 const checkText = (check: CheckItem): string => check.detail ?? check.summary ?? check.name;
@@ -606,16 +622,39 @@ function artifactFileName(url: string, fallback: string): string {
   try { return decodeURIComponent(lastSegment); } catch { return lastSegment; }
 }
 
-/** Office 产物用验收截图预览，下载始终指向原文件。 */
+/** task.url 已经是 .pptx 文件本身 = 新 slides 任务；即使 files 元数据还没到也不该退回网页预览。 */
+export function isPptxUrl(url: string): boolean {
+  return /\.pptx(?:[?#]|$)/i.test(url);
+}
+
+/** files 元数据迟到时，从 task.url 推导 .pptx/.pdf 两个下载（同名规则，worker 保证）。 */
+export function slideFilesFromUrl(url: string, fallbackName: string): TaskResultFile[] | undefined {
+  if (!isPptxUrl(url)) return undefined;
+  const pptxName = artifactFileName(url, fallbackName);
+  const pdfUrl = url.replace(/\.pptx(?=[?#]|$)/i, '.pdf');
+  return [
+    { kind: 'pdf', name: pptxName.replace(/\.pptx$/i, '.pdf'), url: pdfUrl },
+    { kind: 'pptx', name: pptxName, url },
+  ];
+}
+
+/** 文件型产物用验收截图预览，下载始终指向原文件；slides 有 .pptx/.pdf 两个下载。 */
 export function ArtifactCard({ type, title, url, onPreview, verification }: {
   type: TaskType; title: string; url: string; onPreview: () => void; verification?: Verification;
 }): React.JSX.Element {
   const isOffice = isOfficeTaskType(type);
+  const slideFiles = type === 'slides'
+    ? (verification?.files?.length ? verification.files : slideFilesFromUrl(url, title))
+    : undefined;
+  const isSlidesFile = Boolean(slideFiles?.length);
+  const isDownloadable = isOffice || isSlidesFile;
   const [unavailablePreview, setUnavailablePreview] = useState<string>();
   const previewUrl = officePreviewUrl(type, verification);
   const imageUrl = previewUrl === unavailablePreview ? undefined : previewUrl;
-  const fileName = artifactFileName(url, title);
-  const shown = isOffice ? fileName : url.replace(/^https?:\/\//, '');
+  const fileName = isSlidesFile
+    ? slideFiles?.find((file) => file.kind === 'pptx')?.name ?? artifactFileName(url, title)
+    : artifactFileName(url, title);
+  const shown = isDownloadable ? fileName : url.replace(/^https?:\/\//, '');
 
   return (
     <div className="wb-art">
@@ -623,19 +662,40 @@ export function ArtifactCard({ type, title, url, onPreview, verification }: {
         <div className={imageUrl ? 'top has-office-preview' : 'top'}>
           <div className="wb-thumb"><TypeIcon type={type} size={18} /></div>
           <div className="meta">
-            <div className="nm" title={isOffice ? fileName : undefined}>{title}</div>
-            <a className="url" href={url} download={isOffice ? fileName : undefined} target={isOffice ? undefined : '_blank'} rel="noopener noreferrer">
-              {shown}
-            </a>
+            <div className="nm" title={isDownloadable ? fileName : undefined}>{title}</div>
+            {isSlidesFile ? (
+              <span className="url">{shown}</span>
+            ) : (
+              <a className="url" href={url} download={isOffice ? fileName : undefined} target={isOffice ? undefined : '_blank'} rel="noopener noreferrer">
+                {shown}
+              </a>
+            )}
           </div>
           {imageUrl && (
-            <button type="button" className={type === 'xlsx' ? 'wb-office-shot sheet' : 'wb-office-shot'} aria-label={`放大预览：${fileName}`} title="放大预览" onClick={onPreview}>
+            <button
+              type="button"
+              className={type === 'xlsx' ? 'wb-office-shot sheet' : isSlidesFile ? 'wb-office-shot slide' : 'wb-office-shot'}
+              aria-label={`放大预览：${fileName}`}
+              title="放大预览"
+              onClick={onPreview}
+            >
               <img key={imageUrl} src={imageUrl} alt={`${taskTypeNames[type]}预览`} decoding="async" loading="lazy" onError={() => setUnavailablePreview(imageUrl)} />
               <span><Maximize2 size={15} aria-hidden /></span>
             </button>
           )}
           <div className="btns">
-            {isOffice ? (
+            {isSlidesFile ? (
+              slideFiles?.map((file) => (
+                <a
+                  key={file.kind}
+                  className={file.kind === 'pptx' ? 'btn-primary' : 'btn-ghost'}
+                  href={file.url}
+                  download={file.name}
+                >
+                  {file.kind === 'pptx' ? '下载 PPTX' : '下载 PDF'}
+                </a>
+              ))
+            ) : isOffice ? (
               <a className="btn-primary" href={url} download={fileName}>下载</a>
             ) : (
               <>
@@ -894,7 +954,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
 }
 
 // ---------- 预览 ----------
-export interface PreviewItem { id: string; type: TaskType; url: string; title: string; imageUrl?: string; posterUrl?: string }
+export interface PreviewItem { id: string; type: TaskType; url: string; title: string; imageUrl?: string; posterUrl?: string; files?: TaskResultFile[] }
 
 export function PreviewPanel({ items, selected, onSelect, onClose }: {
   items: PreviewItem[];
@@ -904,8 +964,11 @@ export function PreviewPanel({ items, selected, onSelect, onClose }: {
 }): React.JSX.Element {
   const [unavailablePreview, setUnavailablePreview] = useState<string>();
   const imageUnavailable = Boolean(selected?.imageUrl && selected.imageUrl === unavailablePreview);
-  const officeFileName = selected?.imageUrl ? artifactFileName(selected.url, selected.title) : undefined;
-  const header = officeFileName ?? selected?.url.replace(/^https?:\/\//, '') ?? '产物预览';
+  const slideFiles = selected?.type === 'slides' ? selected.files : undefined;
+  const isSlidesFile = Boolean(slideFiles?.length);
+  const officeFileName = selected?.imageUrl && !isSlidesFile ? artifactFileName(selected.url, selected.title) : undefined;
+  const slideFileName = slideFiles?.find((file) => file.kind === 'pptx')?.name;
+  const header = slideFileName ?? officeFileName ?? selected?.url.replace(/^https?:\/\//, '') ?? '产物预览';
   return (
     <>
       <div className="wb-grab" />
@@ -915,8 +978,8 @@ export function PreviewPanel({ items, selected, onSelect, onClose }: {
             {items.map((item, index) => <option key={item.id} value={item.id}>{taskTypeNames[item.type]} · {index + 1}</option>)}
           </select>
         ) : null}
-        <span className="u2" title={officeFileName}>{header}</span>
-        {selected && !imageUnavailable && (
+        <span className="u2" title={slideFileName ?? officeFileName}>{header}</span>
+        {selected && !imageUnavailable && !isSlidesFile && (
           <a className="icon-btn" href={selected.imageUrl ?? selected.url} target="_blank" rel="noopener noreferrer" aria-label="新窗口打开">
             <ExternalLink size={14} aria-hidden />
           </a>
@@ -929,11 +992,13 @@ export function PreviewPanel({ items, selected, onSelect, onClose }: {
             ? imageUnavailable
               ? <p className="wb-pv-empty" role="status">预览图无法加载，可下载原文件查看。</p>
               : <div className="wb-office-preview" tabIndex={0} role="region" aria-label={`${taskTypeNames[selected.type]}预览图`}>
-                <img key={selected.imageUrl} src={selected.imageUrl} alt={`${taskTypeNames[selected.type]}预览：${officeFileName}`} onError={() => setUnavailablePreview(selected.imageUrl)} />
+                <img key={selected.imageUrl} src={selected.imageUrl} alt={`${taskTypeNames[selected.type]}预览：${slideFileName ?? officeFileName}`} onError={() => setUnavailablePreview(selected.imageUrl)} />
               </div>
-            : selected.type === 'video'
-              ? <video key={selected.url} src={selected.url} poster={selected.posterUrl} controls preload="metadata" />
-              : <iframe key={selected.url} src={selected.url} sandbox="allow-scripts" title={`${taskTypeNames[selected.type]}产物预览`} />}
+            : isSlidesFile
+              ? <p className="wb-pv-empty" role="status">预览图无法加载，可下载 PPTX / PDF 查看。</p>
+              : selected.type === 'video'
+                ? <video key={selected.url} src={selected.url} poster={selected.posterUrl} controls preload="metadata" />
+                : <iframe key={selected.url} src={selected.url} sandbox="allow-scripts" title={`${taskTypeNames[selected.type]}产物预览`} />}
       </div>
     </>
   );

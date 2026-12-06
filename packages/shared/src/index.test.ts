@@ -34,9 +34,11 @@ describe('shared contracts', () => {
     for (const type of OFFICE_TASK_TYPES) expect(TASK_TYPES).toContain(type);
   });
 
-  it('has artifact kinds for office documents (issue #44)', () => {
+  it('has artifact kinds for office documents (issue #44) and slides exports (2026-12)', () => {
     expect(ARTIFACT_KINDS).toContain('docx');
     expect(ARTIFACT_KINDS).toContain('xlsx');
+    expect(ARTIFACT_KINDS).toContain('pptx');
+    expect(ARTIFACT_KINDS).toContain('pdf');
   });
 
   it('knows terminal statuses', () => {
