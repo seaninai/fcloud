@@ -521,7 +521,13 @@ deploy_local_stack() {
   log "应用命名空间 / RBAC / 数据服务"
   kube apply -f k8s/00-namespaces.yaml >/dev/null
   kube apply -f k8s/03-worker-rbac.yaml -f k8s/04-api-monitor-rbac.yaml >/dev/null
-  kube apply -f k8s/02-sandbox-netpol.yaml -f k8s/14-data-netpol.yaml >/dev/null
+  # 沙箱 netpol 里 HOST_PUBLIC_IP 是占位符（公开仓库不写真实 IP，见 k8s/README.md）。
+  # 直接 apply 会因为非法 CIDR 失败，set -e 会把整个压测脚本拖停。本地集群用 TEST-NET-3
+  # 占位即可：本机的内网段（10/8 等）本来就在 except 列表里，这条规则在本地不会真正命中。
+  # 要在真机上跑，显式传 HOST_PUBLIC_IP=<宿主机公网 IP>。
+  HOST_PUBLIC_IP="${HOST_PUBLIC_IP:-203.0.113.1}"
+  sed "s#- HOST_PUBLIC_IP/32#- ${HOST_PUBLIC_IP}/32#g" k8s/02-sandbox-netpol.yaml | kube apply -f - >/dev/null
+  kube apply -f k8s/14-data-netpol.yaml >/dev/null
   kube apply -f k8s/10-mysql.yaml -f k8s/11-redis.yaml -f k8s/12-objstore.yaml -f k8s/13-rabbitmq.yaml >/dev/null
   kube apply -f k8s/20-app-config.yaml >/dev/null
   create_secrets "$APP_NAMESPACE"
