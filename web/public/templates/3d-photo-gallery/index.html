@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>拾光档案馆 — 潮汐与石</title>
+<style>
+:root{--void:#0b0a09;--soot:#15130f;--frame:#2a241d;--bone:#ece4d6;--ash:#8f877a;--albumen:#c99a5b;--hair:rgba(236,228,214,.14)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:var(--void);color:var(--bone);font-family:"Hanken Grotesk","PingFang SC","Microsoft YaHei",sans-serif}
+.serif{font-family:"Songti SC","Noto Serif SC",Georgia,serif}
+canvas#stage{position:fixed;inset:0;width:100%;height:100%;display:block}
+.vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.55) 100%)}
+.grain{position:fixed;inset:-50%;pointer-events:none;opacity:.05;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");animation:grain 5s steps(8) infinite}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-3%,2%)}40%{transform:translate(2%,-3%)}60%{transform:translate(-2%,-2%)}80%{transform:translate(3%,3%)}100%{transform:translate(0,0)}}
+.hud{position:fixed;inset:0;pointer-events:none;padding:28px;display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto 1fr auto;gap:10px;z-index:2}
+.brand{font-family:"Songti SC",Georgia,serif;font-style:italic;font-size:30px;line-height:1;pointer-events:auto}
+.sub{margin-top:10px;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--ash);line-height:1.8;max-width:300px}
+.now{justify-self:center;text-align:center;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--ash)}
+.now b{display:block;font-family:"Songti SC",Georgia,serif;font-style:italic;font-size:20px;letter-spacing:0;text-transform:none;color:var(--bone);margin-top:4px}
+.top-right{justify-self:end;display:flex;gap:18px;pointer-events:auto;font-family:"IBM Plex Mono",Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.top-right button{background:none;border:0;color:var(--bone);cursor:pointer;font:inherit;letter-spacing:inherit;text-transform:inherit;padding:0 0 3px;border-bottom:1px solid transparent}
+.top-right button:hover{border-color:var(--albumen)}
+.bottom{grid-column:1/-1;display:flex;justify-content:space-between;align-items:end;gap:20px;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--ash)}
+.progress{flex:1;max-width:260px}
+.track{height:1px;background:var(--hair);position:relative;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;width:0;background:var(--albumen);transition:width .2s}
+.workcount{margin-top:8px}
+.hint{opacity:.8;transition:opacity .6s}
+.hint.gone{opacity:0}
+.panel{position:fixed;top:0;right:0;bottom:0;width:440px;max-width:100vw;background:var(--soot);border-left:1px solid var(--hair);padding:40px;overflow:auto;transform:translateX(100%);transition:transform .55s cubic-bezier(.7,0,.2,1);z-index:5}
+.panel.open{transform:none}
+.panel-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:26px}
+.panel-head h2{font-family:"Songti SC",Georgia,serif;font-style:italic;font-weight:400;font-size:40px}
+.close{background:none;border:0;color:var(--bone);font-family:"IBM Plex Mono",Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer}
+.room-group{margin-bottom:24px}
+.room-label{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--ash);margin-bottom:6px}
+.row{display:grid;grid-template-columns:34px 1fr auto;gap:10px;padding:12px 0;border-bottom:1px solid var(--hair);cursor:pointer;align-items:baseline}
+.row:hover{background:rgba(236,228,214,.03)}
+.row .n{font-family:"IBM Plex Mono",Consolas,monospace;font-size:11px;color:var(--ash)}
+.row .t{font-family:"Songti SC",Georgia,serif;font-style:italic;font-size:16px}
+.row:hover .t{color:var(--albumen)}
+.row .y{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;color:var(--ash)}
+.about p{font-size:15px;line-height:1.8;color:var(--bone);margin-bottom:14px}
+.about small{font-size:11px;line-height:1.7;color:var(--ash)}
+.detail{position:fixed;inset:0;z-index:6;display:none;pointer-events:auto}
+.detail.open{display:block}
+.bar{position:absolute;left:0;right:0;height:8vh;background:#000}
+.bar.top{top:0}.bar.bottom{bottom:0}
+.detail-text{position:absolute;left:6vw;top:50%;transform:translateY(-50%);max-width:520px;z-index:7}
+.detail-text .kicker{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--ash)}
+.detail-text h2{font-family:"Songti SC",Georgia,serif;font-style:italic;font-weight:400;font-size:clamp(38px,4.6vw,70px);line-height:.98;margin:14px 0 18px}
+.detail-text .maker{font-size:17px;margin-bottom:10px}
+.detail-text .meta{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;line-height:1.9;letter-spacing:.1em;color:var(--ash);text-transform:uppercase}
+.detail-text button{margin-top:24px;background:none;border:1px solid var(--albumen);color:var(--bone);padding:12px 18px;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer}
+.roomtitle{position:fixed;left:50%;top:33%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;z-index:1;opacity:.92}
+.roomtitle b{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-style:italic;font-weight:400;font-size:clamp(54px,8vw,110px);line-height:1;display:block}
+.roomtitle small{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.3em;color:var(--ash);margin-top:8px}
+.lightbox{position:fixed;inset:0;z-index:8;background:rgba(0,0,0,.96);display:none;align-items:center;justify-content:center}
+.lightbox.open{display:flex}
+.lightbox img{max-width:92vw;max-height:84vh;object-fit:contain}
+.lightbox .cap{position:absolute;left:0;right:0;bottom:24px;text-align:center;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.12em;color:var(--ash);text-transform:uppercase}
+.lightbox .close{position:absolute;top:22px;right:28px;z-index:9}
+@media(max-width:900px){
+  .hud{padding:18px}.brand{font-size:24px}.sub{display:none}.now{display:none}
+  .top-right{gap:12px;font-size:10px}
+  .panel{width:100vw;padding:24px}
+  .detail-text{left:20px;right:20px;max-width:none;top:auto;bottom:10vh;transform:none;background:linear-gradient(180deg,transparent,rgba(0,0,0,.92) 30%)}
+  .detail-text h2{font-size:40px}
+}
+@media(prefers-reduced-motion:reduce){.grain{animation:none}.panel{transition:none}.fill{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="三维摄影走廊"></canvas>
+<div class="vignette"></div><div class="grain"></div>
+
+<div class="hud">
+  <div><div class="brand serif">拾光档案馆</div><div class="sub">FIRST LIGHT<br>早期摄影中的水、石、叶与天空<br>1841—1900 · 示例藏品</div></div>
+  <div class="now">现在在展厅<b><span id="roomName">潮汐</span></b></div>
+  <div class="top-right"><button id="openIndex">索引 24</button><button id="openAbout">关于</button></div>
+  <div class="bottom"><div><span id="workNum">01 / 24</span><div class="workcount" id="workTitle">潮汐 · 第 01 号</div></div><div class="progress"><div class="track"><div class="fill" id="fill"></div></div></div><div class="hint" id="hint">滚动或拖拽 · 点击照片靠近</div></div>
+</div>
+
+<div class="roomtitle" aria-hidden="true"><b id="bigRoom">潮汐</b><small id="bigRoomSub">ROOM I · 六幅</small></div>
+
+<aside class="panel" id="indexPanel"><div class="panel-head"><h2 class="serif">索引</h2><button class="close" data-close>关闭 ×</button></div><div id="indexList"></div></aside>
+<aside class="panel about" id="aboutPanel"><div class="panel-head"><h2 class="serif">关于</h2><button class="close" data-close>关闭 ×</button></div>
+  <p>拾光档案馆是一间虚构的小型影像档案馆。「潮汐与石」把 24 幅 19 世纪的摄影挂在一条没有尽头的走廊上：向前或向后走，它都不会结束。</p>
+  <p>所有照片都由本页的代码生成，用来演示版式与交互；标题、作者与年代均为示例，不对应真实藏品。</p>
+  <small>Color: bone / ash / albumen · Type: Cormorant over Hanken · 纯前端，无外部图片。</small>
+</aside>
+
+<section class="detail" id="detail" role="dialog" aria-label="作品详情">
+  <div class="bar top"></div><div class="bar bottom"></div>
+  <div class="detail-text"><div class="kicker" id="dKicker">ROOM I — 潮汐 · 01 / 24</div><h2 class="serif" id="dTitle">潮汐 · 第 01 号</h2><div class="maker" id="dMaker">佚名 · 程序生成</div><div class="meta" id="dMeta">银盐 / 棕褐 · 1860 · 示例藏品</div><button id="openLightbox">看原图</button></div>
+</section>
+<div class="lightbox" id="lightbox"><button class="close" id="closeLightbox">关闭 ×</button><img id="lbImg" alt=""><div class="cap" id="lbCap"></div></div>
+
+<script>
+(() => {
+const ROOMS = ['潮汐','石','叶','天空'];
+const ROOM_EN = ['TIDE','STONE','LEAF','SKY'];
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+const DPR = Math.min(devicePixelRatio || 1, 2);
+let W = 0, H = 0, CX = 0, CY = 0;
+function resize(){
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  CX = W/2; CY = H/2 + 10;
+}
+addEventListener('resize', resize); resize();
+
+function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296}}
+function makePhoto(i){
+  const c=document.createElement('canvas'); c.width=480; c.height=360;
+  const g=c.getContext('2d'); const r=rng(i*7919+17);
+  const room=Math.floor(i/6);
+  const palettes=[
+    ['#d9c3a0','#a8875e','#5a4026'],
+    ['#cbb79a','#8f7c62','#3f3428'],
+    ['#c9c0a4','#7f8468','#333a2a'],
+    ['#cfc4b2','#8f95a0','#3a3f4a']
+  ];
+  const p=palettes[room];
+  const sky=g.createLinearGradient(0,0,0,360);sky.addColorStop(0,p[0]);sky.addColorStop(.55,p[1]);sky.addColorStop(1,p[2]);
+  g.fillStyle=sky;g.fillRect(0,0,480,360);
+  // horizon glow
+  const glow=g.createRadialGradient(300,150,10,300,150,260);glow.addColorStop(0,'rgba(255,244,214,.55)');glow.addColorStop(1,'transparent');
+  g.fillStyle=glow;g.fillRect(0,0,480,360);
+  if(room===0){ // tide: water
+    g.fillStyle='rgba(90,66,42,.55)';g.fillRect(0,190,480,170);
+    for(let k=0;k<50;k++){g.strokeStyle='rgba(245,232,205,'+(.03+r()*.12)+')';g.beginPath();const y=200+r()*140;g.moveTo(0,y);g.bezierCurveTo(140,y+8,320,y-8,480,y+2);g.stroke()}
+    g.fillStyle='rgba(250,225,170,.35)';g.beginPath();g.ellipse(300,190,60,5,0,0,7);g.fill();
+  } else if(room===1){ // stone
+    g.fillStyle='rgba(60,50,40,.6)';g.beginPath();g.moveTo(0,220);for(let x=0;x<=480;x+=40)g.lineTo(x,150+r()*110);g.lineTo(480,360);g.lineTo(0,360);g.fill();
+    for(let k=0;k<10;k++){g.fillStyle='rgba(230,218,196,.12)';g.fillRect(60+r()*340,140+r()*160,20+r()*60,10+r()*30)}
+  } else if(room===2){ // leaf/forest
+    g.fillStyle='rgba(40,48,32,.55)';g.fillRect(0,220,480,140);
+    for(let k=0;k<40;k++){g.strokeStyle='rgba(20,26,16,'+(.2+r()*.5)+')';g.lineWidth=1+r()*4;g.beginPath();const x=r()*480,y=250+r()*100;g.moveTo(x,360);g.lineTo(x+ (r()-.5)*20,y);g.stroke()}
+    for(let k=0;k<200;k++){g.fillStyle='rgba(235,225,200,'+(.02+r()*.08)+')';g.beginPath();g.arc(r()*480,r()*200,1+r()*2,0,7);g.fill()}
+  } else { // sky/clouds
+    for(let k=0;k<30;k++){g.fillStyle='rgba(250,240,220,'+(.02+r()*.08)+')';g.beginPath();g.ellipse(r()*480,40+r()*130,40+r()*90,8+r()*20,0,0,7);g.fill()}
+    g.fillStyle='rgba(30,30,30,.35)';g.fillRect(0,250,480,110);
+  }
+  // grain + vignette
+  for(let k=0;k<1400;k++){g.fillStyle='rgba(30,20,10,'+(r()*.06)+')';g.fillRect(r()*480,r()*360,1,1)}
+  const v=g.createRadialGradient(240,180,120,240,180,300);v.addColorStop(0,'transparent');v.addColorStop(1,'rgba(15,10,5,.55)');
+  g.fillStyle=v;g.fillRect(0,0,480,360);
+  return c;
+}
+const WORKS = Array.from({length:24},(_,i)=>({
+  i, room:Math.floor(i/6), n:(i%6)+1,
+  title:['潮汐','石','叶','天空'][Math.floor(i/6)]+' · 第 '+String(i+1).padStart(2,'0')+' 号',
+  year: String(1841 + i*2),
+  photo: makePhoto(i)
+}));
+const SPACING = 6.8, L = 24*SPACING;
+const F = Math.min(W, 1400) * 0.9;
+let target = 30, cam = 30, vel = 0, dragging = false, lastY = 0, moved = 0, lastT = performance.now();
+const idx = {room:-1, work:-1};
+
+function project(z, x, y){
+  const d = -z + 3.2;
+  if(d <= .3) return null;
+  const s = F / d;
+  return {x: CX + x*s, y: CY - y*s, s, d};
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // corridor ground / ceiling
+  const bg = ctx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0b0a09'); bg.addColorStop(.5,'#11100d'); bg.addColorStop(1,'#080706');
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(236,228,214,.05)'; ctx.lineWidth=1;
+  for(let k=-6;k<=6;k++){const a=project(0,k*2,-3);const b=project(-80,k*2,-3);if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}}
+  const sorted = WORKS.map(w=>{const z = ((w.i*SPACING - cam - 4) % L + L) % L - L + 4; return {...w,z}})
+    .filter(w => w.z < 2 && w.z > -78).sort((a,b)=>a.z-b.z);
+  for(const w of sorted){
+    const side = (w.i % 2 === 0) ? -1 : 1;
+    const p = project(w.z, side*5.4, .3);
+    if(!p) continue;
+    const fw = 3.15*p.s, fh = 2.36*p.s;
+    const x = p.x - fw/2, y = p.y - fh/2;
+    const op = Math.max(.08, Math.min(1, 1 + w.z/60));
+    ctx.globalAlpha = op;
+    // frame
+    ctx.fillStyle='#2a241d'; ctx.fillRect(x-6,y-6,fw+12,fh+12);
+    ctx.fillStyle='#0e0c0a'; ctx.fillRect(x-1,y-1,fw+2,fh+2);
+    ctx.drawImage(w.photo, x, y, fw, fh);
+    ctx.globalAlpha=1;
+    ctx.fillStyle='rgba(236,228,214,.75)';
+    if(p.s > 55){
+      ctx.font = '10px "IBM Plex Mono", Consolas, monospace';
+      ctx.textAlign='left'; ctx.fillText(String(w.i+1).padStart(2,'0')+'  '+w.title, x, y+fh+18);
+    }
+  }
+  // top/bottom fade
+  const ft=ctx.createLinearGradient(0,0,0,120);ft.addColorStop(0,'rgba(11,10,9,.8)');ft.addColorStop(1,'transparent');ctx.fillStyle=ft;ctx.fillRect(0,0,W,120);
+  const fb=ctx.createLinearGradient(0,H-140,0,H);fb.addColorStop(0,'transparent');fb.addColorStop(1,'rgba(11,10,9,.85)');ctx.fillStyle=fb;ctx.fillRect(0,H-140,W,140);
+  updateHud();
+}
+function updateHud(){
+  const found = WORKS.map(w=>{const z = ((w.i*SPACING - cam - 4) % L + L) % L - L + 4; return {...w,z}}).sort((a,b)=>Math.abs(a.z+5)-Math.abs(b.z+5))[0];
+  if(found && found.i!==idx.work){
+    idx.work=found.i; idx.room=found.room;
+    document.getElementById('workNum').textContent = String(found.i+1).padStart(2,'0')+' / 24';
+    document.getElementById('workTitle').textContent = found.title;
+    document.getElementById('roomName').textContent = ROOMS[found.room];
+    document.getElementById('bigRoom').textContent = ROOMS[found.room];
+    document.getElementById('bigRoomSub').textContent = 'ROOM '+['I','II','III','IV'][found.room]+' · 六幅';
+  }
+  const p = ((-cam % L)+L)%L / L;
+  document.getElementById('fill').style.width = (p*100)+'%';
+}
+function tick(t){
+  const dt = Math.min(.05,(t-lastT)/1000); lastT=t;
+  if(!dragging) { cam += vel*dt; vel *= Math.exp(-3.5*dt); }
+  cam += (target-cam)*Math.min(1, dt*7);
+  draw();
+  if(Math.abs(cam)>6) document.getElementById('hint').classList.add('gone');
+  requestAnimationFrame(tick);
+}
+addEventListener('wheel', e=>{e.preventDefault(); target += (e.deltaMode===1?e.deltaY*16:e.deltaY)*.01;},{passive:false});
+canvas.addEventListener('pointerdown', e=>{dragging=true;lastY=e.clientY;moved=0;canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove', e=>{if(!dragging)return;const dy=e.clientY-lastY;lastY=e.clientY;moved+=Math.abs(dy);target += dy*.018;});
+addEventListener('pointerup', ()=>{dragging=false});
+addEventListener('keydown', e=>{if(e.key==='ArrowDown')target+=4;if(e.key==='ArrowUp')target-=4;if(e.key==='Escape')closeAll();});
+
+function openPanel(id){document.getElementById(id).classList.add('open')}
+document.getElementById('openIndex').onclick=()=>openPanel('indexPanel');
+document.getElementById('openAbout').onclick=()=>openPanel('aboutPanel');
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.panel').classList.remove('open'));
+
+const list=document.getElementById('indexList');
+for(let r=0;r<4;r++){
+  const div=document.createElement('div');div.className='room-group';
+  div.innerHTML='<div class="room-label">ROOM '+['I','II','III','IV'][r]+' — '+ROOM_EN[r]+'</div>';
+  WORKS.filter(w=>w.room===r).forEach(w=>{
+    const row=document.createElement('div');row.className='row';
+    row.innerHTML='<span class="n">'+String(w.i+1).padStart(2,'0')+'</span><span class="t">'+ROOMS[r]+' · 第 '+String(w.n).padStart(2,'0')+' 号</span><span class="y">'+w.year+'</span>';
+    row.onclick=()=>{document.getElementById('indexPanel').classList.remove('open');target = w.i*SPACING + 6; setTimeout(()=>showDetail(w),600)};
+    div.appendChild(row);
+  });
+  list.appendChild(div);
+}
+
+let detailWork=null;
+function showDetail(w){
+  detailWork=w;
+  document.getElementById('dKicker').textContent='ROOM '+['I','II','III','IV'][w.room]+' — '+ROOM_EN[w.room]+' · '+String(w.i+1).padStart(2,'0')+' / 24';
+  document.getElementById('dTitle').textContent=ROOMS[w.room]+' · 第 '+String(w.n).padStart(2,'0')+' 号';
+  document.getElementById('dMaker').textContent='佚名 · 程序生成';
+  document.getElementById('dMeta').textContent='银盐 / 棕褐 · '+w.year+' · 示例藏品';
+  document.getElementById('detail').classList.add('open');
+}
+document.getElementById('detail').addEventListener('click',e=>{if(e.target.id==='detail'||e.target.classList.contains('bar'))closeAll()});
+function closeAll(){
+  document.getElementById('detail').classList.remove('open');
+  document.getElementById('lightbox').classList.remove('open');
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('open'));
+}
+document.getElementById('openLightbox').onclick=()=>{
+  if(!detailWork)return;
+  document.getElementById('lbImg').src=detailWork.photo.toDataURL('image/png');
+  document.getElementById('lbCap').textContent=String(detailWork.i+1).padStart(2,'0')+' — '+ROOMS[detailWork.room]+' · 第 '+String(detailWork.n).padStart(2,'0')+' 号 · 佚名 · 程序生成 · '+detailWork.year+' · 示例藏品';
+  document.getElementById('lightbox').classList.add('open');
+};
+document.getElementById('closeLightbox').onclick=()=>document.getElementById('lightbox').classList.remove('open');
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>黑杉 — 八席板前</title>
+<style>
+:root{--lacquer:#0d0b09;--charred:#171310;--cedar:#6b4a2f;--ash:#a9805b;--amber:#c8873a;--amber2:#e3a85c;--rice:#ede6db;--mist:#9a8f83}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{background:var(--lacquer);color:var(--rice);font:400 17px/1.7 "Karla","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+.serif,h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:500}
+.wrap{max-width:1120px;margin:0 auto;padding:0 40px}
+.eyebrow{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--amber)}
+header{position:fixed;inset:0 0 auto;height:72px;z-index:10;display:flex;align-items:center;transition:background .3s,box-shadow .3s}
+header.scrolled{background:rgba(23,19,16,.92);backdrop-filter:blur(12px);box-shadow:0 1px 0 rgba(107,74,47,.45)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;width:100%}
+.brand{font-family:"Songti SC",Georgia,serif;font-size:20px;font-weight:600;letter-spacing:.12em}
+nav{display:flex;gap:28px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--mist)}
+nav a{color:inherit;text-decoration:none}nav a:hover{color:var(--rice)}
+.reserve{color:var(--amber);text-decoration:none;font-size:12px;letter-spacing:.18em;text-transform:uppercase;border-bottom:1px solid var(--amber);padding-bottom:4px}
+
+.hero{position:relative;height:100vh;min-height:700px;display:flex;align-items:flex-end;overflow:hidden;background:radial-gradient(90% 75% at 78% 40%,#3a2414 0%,#1d1410 38%,#0d0b09 78%)}
+.hero:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,rgba(13,11,9,.95) 0%,rgba(13,11,9,.6) 45%,rgba(13,11,9,.05) 100%)}
+.counter{position:absolute;left:0;right:0;bottom:13%;height:10%;background:linear-gradient(180deg,#3a2414,#1b110b);box-shadow:0 -20px 60px rgba(0,0,0,.6)}
+.nigiri{position:absolute;right:6%;bottom:15%;width:460px;height:180px;filter:drop-shadow(0 30px 40px rgba(0,0,0,.55));z-index:2}
+.ni{position:absolute;width:200px;height:80px}
+.ni .rice{position:absolute;inset:auto 0 0;height:64px;border-radius:50% 50% 46% 46%/62% 62% 38% 38%;background:radial-gradient(circle at 40% 30%,#fffaf0,#e8ddce 55%,#b8a892 80%);box-shadow:inset 0 -8px 14px rgba(90,70,50,.25)}
+.ni .fish{position:absolute;left:-6px;right:-6px;top:0;height:44px;border-radius:52% 48% 42% 44%/70% 66% 34% 30%;transform:rotate(-4deg)}
+.ni.tuna .fish{background:linear-gradient(120deg,#8d1f28,#c44a52 40%,#7a1b23 75%,#d97b78);box-shadow:inset 0 -6px 10px rgba(60,10,15,.4)}
+.ni.prawn .fish{background:linear-gradient(120deg,#f1c9a5,#fbe3c8 45%,#db9c78 75%,#f6d8bb);box-shadow:inset 0 -6px 8px rgba(140,80,40,.3)}
+.ni.prawn{right:0;top:46px;transform:rotate(7deg)}
+.ni.tuna{left:0;top:0}
+.hero-copy{position:relative;z-index:3;padding-bottom:110px;max-width:700px}
+.hero-copy .eyebrow{margin-bottom:20px}
+h1{font-size:clamp(48px,7.4vw,92px);line-height:1.04;letter-spacing:-.02em;margin-bottom:22px}
+h1 span{display:block}
+.hero-copy p{max-width:460px;color:var(--mist);font-size:17px}
+.hero-actions{display:flex;gap:26px;margin-top:30px;align-items:center}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 24px;border-radius:2px;background:var(--amber);color:#17110b;text-decoration:none;font-size:12px;letter-spacing:.14em;text-transform:uppercase;border:0;cursor:pointer}
+.pill:hover{background:var(--amber2)}
+.ghost{color:var(--rice);font-size:12px;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;border-bottom:1px solid var(--cedar);padding-bottom:5px}
+section{padding:140px 0}
+.label{margin-bottom:18px}
+h2{font-size:clamp(32px,4.2vw,52px);line-height:1.15;margin-bottom:26px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:70px;align-items:center}
+.two p{color:var(--mist);max-width:460px;margin-bottom:18px}
+.stat{display:flex;gap:36px;margin-top:30px;padding-top:24px;border-top:1px solid rgba(107,74,47,.45)}
+.stat b{display:block;font-family:"Songti SC",Georgia,serif;font-size:28px;font-weight:500}
+.stat small{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--mist)}
+.room{height:520px;background:
+  radial-gradient(120% 90% at 70% 20%,rgba(200,135,58,.18),transparent 55%),
+  linear-gradient(180deg,#1a120d,#0d0b09);
+  border:1px solid rgba(107,74,47,.3);position:relative;overflow:hidden}
+.room:before{content:"";position:absolute;left:12%;right:12%;bottom:18%;height:10px;background:linear-gradient(180deg,#5a3a22,#2a1a10);box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.lamp{position:absolute;top:0;width:2px;height:36%;background:linear-gradient(180deg,rgba(227,168,92,.9),transparent);left:35%;box-shadow:0 0 60px 24px rgba(227,168,92,.16)}
+.lamp.two{left:66%}
+.room:after{content:"";position:absolute;left:50%;top:34%;width:280px;height:280px;transform:translateX(-50%);border-radius:50%;background:radial-gradient(circle,rgba(227,168,92,.14),transparent 65%)}
+
+.courses{position:relative}
+.rail{position:sticky;top:120px;float:left;width:48px;margin-left:-8px}
+.rail:before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(107,74,47,.5)}
+.tick{width:7px;height:7px;background:rgba(200,135,58,.5);position:relative;margin:46px 0;left:50%;transform:translateX(-50%);transition:background .2s}
+.tick.on{background:var(--amber)}
+.course{display:grid;grid-template-columns:110px 1fr 220px;gap:32px;padding:34px 0;border-top:1px solid rgba(107,74,47,.35);align-items:center;transition:opacity .7s,transform .7s;opacity:.35;transform:translateY(14px)}
+.course.on{opacity:1;transform:none}
+.course .num{font-size:11px;letter-spacing:.18em;color:var(--mist)}
+.course h3{font-size:26px;margin-bottom:4px}
+.course p{color:var(--mist);font-size:15px}
+.course .dish{height:120px;border-radius:2px;background:radial-gradient(circle at 55% 45%,#3a2414,#17110b 70%);position:relative;overflow:hidden}
+.course .dish:before{content:"";position:absolute;left:28%;top:40%;width:44%;height:22%;border-radius:50%;background:linear-gradient(90deg,#7f1d25,#c44a52 45%,#f0c9a5)}
+.course .dish:after{content:"";position:absolute;left:32%;top:58%;width:36%;height:14%;border-radius:0 0 50% 50%;background:#e8ddce}
+
+.hands{display:grid;grid-template-columns:1fr 1fr;gap:70px;align-items:center}
+.hands .art{height:520px;background:radial-gradient(circle at 40% 40%,#3a2414,#17110b 70%);position:relative;overflow:hidden;border:1px solid rgba(107,74,47,.3)}
+.hands .art:before,.hands .art:after{content:"";position:absolute;background:linear-gradient(160deg,#d3a377,#8b5a34);border-radius:50% 50% 40% 40%/60% 60% 40% 40%}
+.hands .art:before{width:150px;height:220px;left:26%;top:30%;transform:rotate(-18deg)}
+.hands .art:after{width:140px;height:200px;left:47%;top:36%;transform:rotate(16deg);opacity:.85}
+.hands .art i{position:absolute;left:40%;top:58%;width:180px;height:54px;border-radius:50%;background:#e8ddce;z-index:2}
+.pull{font-family:"Songti SC",Georgia,serif;font-style:italic;font-size:23px;color:var(--rice);margin-top:26px;padding-left:18px;border-left:1px solid var(--amber)}
+
+.reserve-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:70px}
+.reserve-grid p{color:var(--mist);max-width:380px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}
+.chip{border:1px solid rgba(107,74,47,.7);background:transparent;color:var(--rice);padding:10px 16px;border-radius:2px;font-size:12px;cursor:pointer;transition:all .18s}
+.chip.on{background:var(--amber);border-color:var(--amber);color:#17110b}
+.step-label{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--mist);margin-top:18px}
+.seats{display:grid;grid-template-columns:repeat(4,44px);gap:6px;margin-top:12px}
+.seat{width:44px;height:44px;border:1px solid var(--cedar);background:transparent;color:var(--ash);border-radius:2px;cursor:pointer;font-size:11px;transition:all .2s}
+.seat:hover:not(:disabled){transform:translateY(-2px);border-color:var(--amber)}
+.seat.on{background:var(--amber);color:#17110b;border-color:var(--amber)}
+.seat:disabled{background:#1d1712;color:#4b3a2c;cursor:not-allowed;border-color:#2a1d14}
+.taken-note{font-size:11px;color:var(--mist);margin-top:10px}
+.confirm{margin-top:22px;padding:20px;border:1px solid rgba(200,135,58,.5);background:rgba(200,135,58,.05);opacity:0;transform:translateY(8px);transition:all .3s;font-size:14px;line-height:1.9}
+.confirm.on{opacity:1;transform:none}
+.confirm b{color:var(--amber2);font-weight:500}
+
+.find{display:grid;grid-template-columns:repeat(3,1fr);gap:48px;border-top:1px solid rgba(107,74,47,.35);padding-top:50px}
+.find h3{font-size:20px;margin:14px 0 8px}
+.find p{color:var(--mist);font-size:15px}
+.icon{width:22px;height:22px;border:1px solid var(--amber);border-radius:50%;position:relative}
+.icon:after{content:"";position:absolute;inset:6px;background:var(--amber);border-radius:50%}
+.faq{margin-top:50px;border-top:1px solid rgba(107,74,47,.35)}
+.faq div{padding:20px 0;border-bottom:1px solid rgba(107,74,47,.25)}
+.faq b{font-family:"Songti SC",Georgia,serif;font-size:19px;font-weight:500;display:block;margin-bottom:4px}
+.faq p{color:var(--mist);font-size:15px}
+footer{padding:50px 0;border-top:1px solid rgba(107,74,47,.35);color:var(--mist);font-size:12px}
+footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+footer .brand{color:var(--rice)}
+
+@media(max-width:900px){
+  .wrap{padding:0 24px}
+  nav{display:none}
+  .hero{min-height:640px}
+  .nigiri{width:340px;height:150px;right:0;bottom:42%}
+  .ni{width:150px;height:70px}.ni .rice{height:46px}.ni .fish{height:32px}
+  .hero-copy{padding-bottom:70px}
+  h1{font-size:50px}
+  section{padding:80px 0}
+  .two,.hands,.reserve-grid{grid-template-columns:1fr;gap:36px}
+  .room,.hands .art{height:360px}
+  .rail{display:none}
+  .course{grid-template-columns:1fr;gap:12px;padding:26px 0}
+  .course .dish{height:110px}
+  .find{grid-template-columns:1fr;gap:30px}
+  .seats{grid-template-columns:repeat(4,44px)}
+}
+@media(prefers-reduced-motion:reduce){.course{transition:none;opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<header id="hd"><div class="wrap">
+  <div class="brand">黑杉</div>
+  <nav><a href="#house">本店</a><a href="#season">当季</a><a href="#hands">主厨</a><a href="#find">到店</a></nav>
+  <a class="reserve" href="#reserve">预订</a>
+</div></header>
+
+<section class="hero">
+  <div class="counter"></div>
+  <div class="nigiri" aria-label="两贯握寿司">
+    <div class="ni tuna"><div class="rice"></div><div class="fish"></div></div>
+    <div class="ni prawn"><div class="rice"></div><div class="fish"></div></div>
+  </div>
+  <div class="wrap hero-copy">
+    <div class="eyebrow">八席的板前 · 老港</div>
+    <h1><span>八席。</span><span>一季一味。</span></h1>
+    <p>暖米、单一产地、雪松木台。每晚两轮，主厨一贯一贯地递到你面前。人均 ¥880，提前 72 小时可取消。</p>
+    <div class="hero-actions"><a class="pill" href="#reserve">预订一个座位</a><a class="ghost" href="#season">看当季菜单</a></div>
+  </div>
+</section>
+
+<section id="house">
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow label">THE HOUSE</div>
+      <h2>安静，才是奢侈。</h2>
+      <p>店里只有八席，声音不会比刀更响。雪松、漆面、两盏低灯 — 其余都是为了让你专心吃。</p>
+      <p>鱼从市场当天到店，米按季节换水比。菜单不提前打印，主厨看当天最好的货决定顺序。</p>
+      <div class="stat"><div><b>8</b><small>席位</small></div><div><b>2</b><small>每晚两轮</small></div><div><b>15 年</b><small>主厨经验</small></div></div>
+    </div>
+    <div class="room"><div class="lamp"></div><div class="lamp two"></div></div>
+  </div>
+</section>
+
+<section id="season" style="padding-top:0">
+  <div class="wrap">
+    <div class="eyebrow label">THIS SEASON</div>
+    <h2>八贯，一贯一贯地上。</h2>
+    <p style="color:var(--mist);max-width:560px;margin-bottom:44px">菜单跟着当天的船和市场走，每个季节重写一次。</p>
+    <div class="rail" aria-hidden="true"><div class="tick"></div><div class="tick"></div><div class="tick"></div><div class="tick"></div><div class="tick"></div><div class="tick"></div><div class="tick"></div><div class="tick"></div></div>
+    <div style="margin-left:60px">
+      <div class="course"><div class="num">COURSE 01</div><div><h3>真鲷 · 昆布渍</h3><p>薄盐，柚皮屑；先让海味安静下来。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 02</div><div><h3>春鰤 · 炙皮</h3><p>皮面炙香，内里还是凉的。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 03</div><div><h3>赤身 · 山葵</h3><p>酱油只刷一层，酸度先到。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 04</div><div><h3>中腹 · 熟成五日</h3><p>脂肪化开，温度比室温高一度。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 05</div><div><h3>小肌 · 醋渍</h3><p>醋饭比鱼更酸，这是江户前的规矩。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 06</div><div><h3>车虾 · 现煮</h3><p>煮好三分钟内递出，虾心还是温的。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 07</div><div><h3>海胆 · 紫菜</h3><p>不刷酱油，只放一点山葵。</p></div><div class="dish"></div></div>
+      <div class="course"><div class="num">COURSE 08</div><div><h3>玉子 · 收尾</h3><p>像蛋糕，但更轻；一口结束今晚。</p></div><div class="dish"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="hands">
+  <div class="wrap hands">
+    <div class="art" aria-label="主厨的手"><i></i></div>
+    <div>
+      <div class="eyebrow label">THE HANDS</div>
+      <h2>佐藤健一，捏每一贯。</h2>
+      <p style="color:var(--mist);max-width:440px">在京都和哥本哈根的板前站了十五年，带回来两条规矩：饭要比房间暖，鱼不能冷过入口那一刻。</p>
+      <p style="color:var(--mist);max-width:440px">每轮只做八席，握寿司不提前做；你坐下之后，米才开始拌。</p>
+      <div class="pull">“寿司是温度的工作，不是摆盘的工作。”</div>
+    </div>
+  </div>
+</section>
+
+<section id="reserve" style="padding-top:0">
+  <div class="wrap">
+    <div class="eyebrow label">RESERVATIONS</div>
+    <h2>选一个吧台座位。</h2>
+    <div class="reserve-grid">
+      <div>
+        <p>每晚两轮，17:30 与 20:00。吧台共八席，每个位置都看得到同一双手。人均 ¥880，提前 72 小时可取消。</p>
+        <p style="font-size:13px;margin-top:18px">这是演示预订：不提交后端，也不会给你发确认短信。</p>
+      </div>
+      <div>
+        <div class="step-label">01 · 日期</div>
+        <div class="chips" id="dates"></div>
+        <div class="step-label">02 · 轮次</div>
+        <div class="chips" id="times"><button class="chip on" data-time="17:30">17:30</button><button class="chip" data-time="20:00">20:00</button></div>
+        <div class="step-label">03 · 座位</div>
+        <div class="seats" id="seats"></div>
+        <div class="taken-note">灰色为已占用座位</div>
+        <div class="confirm" id="confirm"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="find" style="padding-top:0">
+  <div class="wrap">
+    <div class="eyebrow label">FIND US</div>
+    <h2>老港，天黑之后。</h2>
+    <div class="find">
+      <div><div class="icon"></div><h3>地址</h3><p>老港区 14 号 · 黑杉板前</p></div>
+      <div><div class="icon"></div><h3>时间</h3><p>周二至周六 · 17:30 / 20:00 两轮</p></div>
+      <div><div class="icon"></div><h3>联系</h3><p>订位请走本页表单（演示）</p></div>
+    </div>
+    <div class="faq">
+      <div><b>需要提前多久到？</b><p>提前十分钟。人齐才开席，迟到会影响整轮。</p></div>
+      <div><b>可以只点单贯吗？</b><p>不可以。这里只有一套当季菜单。</p></div>
+      <div><b>有忌口怎么办？</b><p>订位时告诉我们，主厨会换掉相应的一贯。</p></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer><div class="wrap"><div><span class="brand">黑杉</span> · 八席，只做当季</div><div>示例网站 · 价格与座位均为演示</div></div></footer>
+
+<script>
+const hd=document.getElementById('hd');
+addEventListener('scroll',()=>hd.classList.toggle('scrolled',scrollY>80),{passive:true});
+const dates=document.getElementById('dates');
+const days=['周四','周五','周六','周日','周二'];
+days.forEach((d,i)=>{const b=document.createElement('button');b.className='chip'+(i===1?' on':'');b.textContent=d+' · '+(12+i);b.dataset.date=d;dates.appendChild(b)});
+dates.onclick=e=>{if(!e.target.dataset.date)return;[...dates.children].forEach(x=>x.classList.remove('on'));e.target.classList.add('on');update()};
+document.getElementById('times').onclick=e=>{if(!e.target.dataset.time)return;[...e.currentTarget.children].forEach(x=>x.classList.remove('on'));e.target.classList.add('on');update()};
+const seats=document.getElementById('seats');
+[1,2,3,4,5,6,7,8].forEach(n=>{const b=document.createElement('button');b.className='seat';b.textContent=String(n).padStart(2,'0');if(n===4)b.disabled=true;seats.appendChild(b)});
+let seat=0;
+seats.onclick=e=>{if(!e.target.classList.contains('seat')||e.target.disabled)return;[...seats.children].forEach(x=>x.classList.remove('on'));e.target.classList.add('on');seat=+e.target.textContent;update()};
+function update(){
+  const d=dates.querySelector('.on')?.dataset.date||'周五';
+  const t=document.getElementById('times').querySelector('.on')?.dataset.time||'17:30';
+  const c=document.getElementById('confirm');
+  if(!seat){c.classList.remove('on');c.innerHTML='';return}
+  c.innerHTML='<b>已选：</b>'+d+' · '+t+' · 座位 '+String(seat).padStart(2,'0')+'<br><b>人数：</b>1 位 &nbsp; <b>人均：</b>¥880<br>演示预订，不会真正占座。';
+  c.classList.add('on');
+}
+const courses=[...document.querySelectorAll('.course')];
+const ticks=[...document.querySelectorAll('.tick')];
+function onScroll(){
+  let best=0;courses.forEach((c,i)=>{const r=c.getBoundingClientRect();if(r.top<innerHeight*.7)best=Math.max(best,i)});
+  courses.forEach((c,i)=>c.classList.toggle('on',i<=best));
+  ticks.forEach((t,i)=>t.classList.toggle('on',i<=best));
+}
+addEventListener('scroll',onScroll,{passive:true});onScroll();
+</script>
+</body>
+</html>

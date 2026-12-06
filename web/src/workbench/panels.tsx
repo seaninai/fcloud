@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, templatesOf, type Template, type TemplateKind } from './templates.js';
-import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, hasDemoMedia, videoDemoSrc } from './template-demos.js';
+import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
 import type { ProgressConnection } from './progress.js';
 import { queueLabel, useQueuePosition } from './queue-position.js';
 import { ApiRequestError } from '../api.js';
@@ -735,10 +735,10 @@ export function KindIcon({ kind, size = 15 }: { kind: TemplateKind; size?: numbe
   return <Icon size={size} strokeWidth={1.7} aria-hidden />;
 }
 
-/** 未发布演示的模板继续用配色和版式示意。 */
+/** 有真实封面就显示；没有封面或加载失败时，用配色和版式示意。 */
 function Thumb({ template }: { template: Template }): React.JSX.Element {
   const [broken, setBroken] = useState(false);
-  if (template.image && hasDemoMedia(template.id) && !broken) {
+  if (template.image && !broken) {
     return (
       <div className={`wb-tthumb shot${template.aspect === 'portrait' ? ' portrait' : ''}`} style={{ background: template.palette[0] }} aria-hidden>
         <img src={template.image} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
@@ -826,7 +826,11 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
                 <b>{template.name}</b>
                 <small>{template.desc}</small>
               </button>
-              {TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
+              {template.demoUrl ? (
+                <a className="wb-tdemo" href={template.demoUrl} target="_blank" rel="noopener noreferrer" aria-label={`看演示：${template.name}（新窗口）`}>
+                  看演示 <span aria-hidden>↗</span>
+                </a>
+              ) : TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
                 <button type="button" className="wb-tdemo" onClick={() => setWatching(template)} aria-label={`看演示：${template.name}`}>
                   看演示 <span aria-hidden>▶</span>
                 </button>
