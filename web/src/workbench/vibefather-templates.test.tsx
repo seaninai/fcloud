@@ -1,0 +1,93 @@
+// 置顶的 8 个 VibeFather 免费模板：用户要能在模板库第一屏看到它们。
+//
+// 盯的是可点、可见的东西：
+//   1. 网页标签下前 8 个就是这 8 个模板，顺序固定；
+//   2. 每张卡都有仓库里真实存在的预览图（不靠外链）；
+//   3. 「看演示」指向 VibeFather 的实机演示并带署名，点它不会误选模板；
+//   4. 提示词带可替换变量、通用网页要求和 CC BY-NC 署名。
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TemplatePicker } from './panels.js';
+import { TEMPLATES, fullPrompt, templatesOf, type Template } from './templates.js';
+
+const PUBLIC_FILES = Object.keys(import.meta.glob('../../public/templates/*.webp')).map((path) =>
+  path.replace(/^.*\/public/, ''),
+);
+
+const IDS = [
+  'perfume-product-page',
+  'sushi-omakase-restaurant-website',
+  '3d-photo-gallery',
+  'techno-club-night-event-page',
+  '3d-cathedral-light-tour',
+  'snow-globe-toy',
+  'hot-air-balloon-rides-website',
+  'y2k-chrome-fashion-drop-page',
+];
+
+afterEach(cleanup);
+
+const byId = (id: string): Template => TEMPLATES.find((template) => template.id === id)!;
+
+describe('置顶的 VibeFather 免费模板', () => {
+  it('网页模板前 8 个就是这 8 个，顺序固定', () => {
+    expect(templatesOf('site').slice(0, IDS.length).map((template) => template.id)).toEqual(IDS);
+    for (const id of IDS) expect(byId(id).kind).toBe('site');
+  });
+
+  it('每个模板都有仓库里真实存在的预览图，且不是外链', () => {
+    for (const id of IDS) {
+      const template = byId(id);
+      expect(template.image).toBe(`/templates/${id}.webp`);
+      expect(PUBLIC_FILES).toContain(template.image);
+    }
+  });
+
+  it('「看演示」指向 VibeFather 实机演示并署名，点它不会误选模板', () => {
+    const onChoose = vi.fn();
+    render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={onChoose} onClose={vi.fn()} />);
+    for (const id of IDS) {
+      const template = byId(id);
+      const link = screen.getByRole('link', { name: `看演示：${template.name}（VibeFather，新窗口）` });
+      expect(link.getAttribute('href')).toMatch(/^https:\/\/demo\.vibefather\.ai\/[0-9a-f-]+\/index\.html$/);
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(link.textContent).toContain('VibeFather');
+      expect(link.closest('button')).toBeNull();
+      link.addEventListener('click', (event) => event.preventDefault());
+      fireEvent.click(link);
+    }
+    expect(onChoose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '使用模板：香水单品页' }));
+    expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ id: 'perfume-product-page' }));
+  });
+
+  it('预览图直接显示，不需要本地演示站', () => {
+    const { container } = render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={vi.fn()} onClose={vi.fn()} />);
+    const img = container.querySelector('img[src="/templates/perfume-product-page.webp"]');
+    expect(img).not.toBeNull();
+  });
+
+  it('没有 style 的模板，fullPrompt 不追加任何风格规范', () => {
+    for (const id of IDS) {
+      const template = byId(id);
+      expect(template.style).toBeUndefined();
+      expect(fullPrompt(template)).toBe(template.prompt.trim());
+    }
+  });
+
+  it('提示词是中文、带变量、带通用要求和 CC BY-NC 署名', () => {
+    for (const id of IDS) {
+      const prompt = byId(id).prompt;
+      expect(prompt).toContain('通用要求：');
+      expect(prompt).toContain('CC BY-NC 4.0');
+      expect(prompt).toContain('VibeFather');
+      expect(prompt).toMatch(/\[[^\]]+\]/);
+      expect(prompt).toContain('dist/index.html');
+      // 素材必须代码绘制：不能要求模型下载图片或装 npm 包
+      expect(prompt).toContain('CSS');
+      expect(prompt).not.toContain('npm install');
+      expect(prompt).not.toContain('https://media.vibefather.ai');
+    }
+  });
+});
