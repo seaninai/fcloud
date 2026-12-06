@@ -156,6 +156,33 @@ export function shortPath(url: string): string {
   }
 }
 
+/**
+ * 把一次验收的失败原因压成 task_ops.detail 的内容（VARCHAR(200)，自动压行 + 截断）。
+ *
+ * 为什么要它：`task_ops` 原来只给 exec_heavy 写 detail，verify_* 的 detail 恒为 NULL，
+ * 线上只能看到「verify_browser ok=0」却不知道是浏览器起不来还是页面不合格
+ * （2026-12-05 那 5 条 ok=0 就是这么查不出原因的）。
+ *
+ * 两种口径：
+ *   - 工具抛错 → 异常文本（浏览器起不来 / 脚本 exit 1）；
+ *   - 跑完但不合格 → 第一条 failed check 的 name（如 `verify.mobile.overflow`），
+ *     页面问题可能有好几条，只留第一条最重要的（checks 的顺序本身就是优先级）。
+ * 通过时返回 null，不往 detail 里塞无用信息。
+ */
+export function verifyFailureDetail(result: unknown, error: unknown): string | null {
+  // 工具抛错优先：这时根本没跑出报告
+  if (error !== null && error !== undefined) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  const report = result as Partial<BrowserVerifyReport> | null | undefined;
+  if (!report || typeof report !== 'object') return null;
+  if (report.ok === true) return null;
+  const firstFailed = report.checks?.find((c) => !c.ok);
+  if (firstFailed) return firstFailed.name;
+  // 没 checks 但不是 ok（理论不该出现）：退化成 summary
+  return report.summary ?? null;
+}
+
 /** 验收工具本身出错时的报告（issue #40 审查意见）。 */
 export function infraFailureReport(reason: string): BrowserVerifyReport {
   const detail = `这次没能完成自动验收（${reason}）`;

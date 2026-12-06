@@ -20,6 +20,17 @@ export const VERIFY_SHOT_DIR = '/tmp/.fcloud-shots';
 /** 静态服务默认端口（模拟线上 /p/<id>/ 前缀）。 */
 export const VERIFY_PORT = 8123;
 
+/**
+ * 截图高度上限（CSS px）。
+ *
+ * 2026-12-06 内存调查：原来上限是 8000 且 `scale: 1`，1440×8000 的位图约 46MB，
+ * 加上 PNG 编码缓冲，两遍视口（桌面 + 手机）叠加可以把 build 沙箱（512Mi）顶到正好 512Mi
+ * （线上有一条成功任务的 memory.peak 就是这个数）。截图只给人看，不参与任何判定，所以封顶。
+ */
+export const SHOT_MAX_HEIGHT = 3000;
+/** 截图缩放（0.5 = 宽高各一半，位图内存降到 1/4）。同样不影响判定。 */
+export const SHOT_SCALE = 0.5;
+
 export interface VerifyScriptOptions {
   port: number;
   /** 挂载前缀，模拟线上 /p/<taskId>/（能抓出绝对路径 404）。 */
@@ -42,6 +53,9 @@ export function buildVerifyScript(opts: VerifyScriptOptions): string {
     checkLinks: opts.checkLinks,
     shotDir: VERIFY_SHOT_DIR,
     resultPrefix: VERIFY_RESULT_PREFIX,
+    // 截图降峰参数（2026-12-06）：必须经 CONFIG 注入，脚本里不能直接引用 TS 常量
+    shotMaxHeight: SHOT_MAX_HEIGHT,
+    shotScale: SHOT_SCALE,
   });
 
   return `// 自动生成：FinalCheck 浏览器验收脚本（issue #40）。只用 node: 内置模块与 Node 22 全局 API。
@@ -153,6 +167,10 @@ async function launchChrome() {
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
     '--hide-scrollbars', '--mute-audio', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--disable-sync',
+    // 渲染进程的 JS 堆封顶（2026-12-06）：默认上限在 512Mi 的 build 沙箱里偏高，
+    // 页面本身很小（生成的静态站），给 192MiB 足够；顶不住会 OOM 掉渲染进程而不是把整个沙箱撑爆。
+    // 注意这是**渲染进程**（页面 JS）的堆，不是浏览器主进程的。
+    '--js-flags=--max-old-space-size=192',
     '--remote-debugging-port=' + port, '--user-data-dir=' + userDir, 'about:blank',
   ], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env });
   let stderr = '';
@@ -262,10 +280,16 @@ async function verifyViewport(browser, vp) {
 
     const layout = await cdp.send('Page.getLayoutMetrics', {}, page.sid);
     const size = layout.cssContentSize || layout.contentSize || { width: vp.width, height: vp.height };
+    // 截图降峰（2026-12-06）：原来是 captureBeyondViewport 整页 + scale 1，1440×8000 的 bitmap
+    // 约 46MB，还要 PNG 编码缓冲，两遍视口叠加后把 build 沙箱（512Mi）顶到过正好 512Mi。
+    // 验收判定（console / 失败请求 / 横向溢出 / 断链）**完全不看图**，图只是给人看的，
+    // 所以这里只做两件事：高度封顶 SHOT_MAX_HEIGHT、按 SHOT_SCALE 缩放。
+    // 尺寸变化不影响任何 check：overflow 用的是 scrollWidth - clientWidth（DOM 值，与截图无关）。
+    const shotHeight = Math.ceil(Math.min(size.height, CONFIG.shotMaxHeight));
     const shot = await cdp.send('Page.captureScreenshot', {
       format: 'png',
       captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width: Math.ceil(size.width), height: Math.ceil(Math.min(size.height, 8000)), scale: 1 },
+      clip: { x: 0, y: 0, width: Math.ceil(size.width), height: shotHeight, scale: CONFIG.shotScale },
     }, page.sid);
     const screenshotPath = CONFIG.shotDir + '/' + vp.name + '.png';
     await writeFile(screenshotPath, Buffer.from(shot.data, 'base64'));

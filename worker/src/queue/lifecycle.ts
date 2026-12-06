@@ -33,6 +33,7 @@ import { buildFixPrompt, humanizeError, infraFailureReport, truncate, type Brows
 import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
 import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
+import { verifyFailureDetail } from '../verify/report.js';
 import { toolsForTask } from '../tools/index.js';
 import {
   CAPACITY_WAITING_TEXT,
@@ -833,7 +834,13 @@ export function createLifecycle(deps: LifecycleDeps) {
           return { ok: false, checks: [], viewports: [], summary: '没有可验收的视频文件' };
         }
         return await ops.withOp(
-          { taskId: task.id, kind: 'verify_video', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
+          {
+            taskId: task.id,
+            kind: 'verify_video',
+            sandbox,
+            ok: (r) => (r as BrowserVerifyReport).ok,
+            detail: (r, e) => verifyFailureDetail(r, e),
+          },
           () => runVideoVerify({ sandbox, file: mp4, artifactDir: ARTIFACT_DIR, onProgress }),
         );
       }
@@ -845,7 +852,13 @@ export function createLifecycle(deps: LifecycleDeps) {
           return { ok: false, checks: [], viewports: [], summary: `没有可验收的 .${kind} 文件` };
         }
         return await ops.withOp(
-          { taskId: task.id, kind: 'verify_document', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
+          {
+            taskId: task.id,
+            kind: 'verify_document',
+            sandbox,
+            ok: (r) => (r as BrowserVerifyReport).ok,
+            detail: (r, e) => verifyFailureDetail(r, e),
+          },
           () => runDocumentVerify({
             sandbox,
             file,
@@ -862,7 +875,13 @@ export function createLifecycle(deps: LifecycleDeps) {
           return { ok: false, checks: [], viewports: [], summary: '没有可验收的 .pptx 文件' };
         }
         return await ops.withOp(
-          { taskId: task.id, kind: 'verify_document', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
+          {
+            taskId: task.id,
+            kind: 'verify_document',
+            sandbox,
+            ok: (r) => (r as BrowserVerifyReport).ok,
+            detail: (r, e) => verifyFailureDetail(r, e),
+          },
           () => runSlidesVerify({
             sandbox,
             file,
@@ -873,7 +892,13 @@ export function createLifecycle(deps: LifecycleDeps) {
         );
       }
       return await ops.withOp(
-        { taskId: task.id, kind: 'verify_browser', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
+        {
+          taskId: task.id,
+          kind: 'verify_browser',
+          sandbox,
+          ok: (r) => (r as BrowserVerifyReport).ok,
+          detail: (r, e) => verifyFailureDetail(r, e),
+        },
         () => runBrowserVerify({
           sandbox,
           // 子路径模拟线上 /p/<taskId>/，绝对路径引用会真的 404

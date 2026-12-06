@@ -140,6 +140,10 @@ export interface Db {
     kind: 'verify_browser' | 'verify_document' | 'verify_video' | 'render_video' | 'exec_heavy';
     cpuMs: number | null;
     memPeakBytes: number | null;
+    /** 这段自己的内存增量（迁移 013）；null = 读不到，0 = 读到了没涨。 */
+    memDeltaBytes?: number | null;
+    /** 这段开始时的累计峰值（迁移 013）。 */
+    memStartPeakBytes?: number | null;
     wallMs: number | null;
     ok: boolean;
     detail: string | null;
@@ -383,14 +387,17 @@ export function createDb(url: string): Db {
       // 统计表：失败由调用方（createOpsRecorder）吞成 warn，这里只管写
       await pool.query(
         `INSERT INTO task_ops
-           (task_id, kind, cpu_ms, mem_peak_bytes, wall_ms, ok, detail, token_wait_ms, token_degraded,
-            oom_killed, oom_count, drain)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (task_id, kind, cpu_ms, mem_peak_bytes, mem_start_peak_bytes, mem_delta_bytes,
+            wall_ms, ok, detail, token_wait_ms, token_degraded, oom_killed, oom_count, drain)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           op.taskId,
           op.kind,
           op.cpuMs,
           op.memPeakBytes,
+          // 迁移 013：基线 + 增量。undefined（老调用方）= 没采到，写 NULL
+          op.memStartPeakBytes ?? null,
+          op.memDeltaBytes ?? null,
           op.wallMs,
           op.ok ? 1 : 0,
           op.detail,

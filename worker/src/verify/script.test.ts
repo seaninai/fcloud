@@ -13,6 +13,8 @@ import {
   VERIFY_RESULT_PREFIX,
   VERIFY_SCRIPT_PATH,
   VERIFY_SHOT_DIR,
+  SHOT_MAX_HEIGHT,
+  SHOT_SCALE,
   buildVerifyScript,
 } from './script.js';
 
@@ -83,5 +85,42 @@ describe('buildVerifyScript', () => {
     // 实测：mobile:true 时 Chromium 走 980px 虚拟宽度，clientWidth=980，overflowPx 永远 0
     expect(src).toContain('mobile: false');
     expect(src).not.toContain('mobile: vp.name === \'mobile\'');
+  });
+});
+
+// 2026-12-06 内存调查：截图是浏览器验收里最大的单块内存（整页位图），
+// 而验收判定完全不看图，所以要封顶；同时给渲染进程的 JS 堆加上限。
+describe('截图降峰（内存顶格调查）', () => {
+  it('高度封顶与缩放经 CONFIG 注进脚本（不是写死 8000 / scale 1）', () => {
+    const src = buildVerifyScript(opts);
+    // 参数从 CONFIG 读：脚本里不能引用 TS 常量
+    expect(src).toContain('CONFIG.shotMaxHeight');
+    expect(src).toContain('CONFIG.shotScale');
+    // 写死的 8000 与 scale: 1 都要消失
+    expect(src).not.toContain('Math.min(size.height, 8000)');
+    expect(src).not.toMatch(/scale:\s*1\s*[,}]/);
+  });
+
+  it('CONFIG 里带上实际值（3000 / 0.5）', () => {
+    const src = buildVerifyScript(opts);
+    expect(src).toContain(`"shotMaxHeight":${SHOT_MAX_HEIGHT}`);
+    expect(src).toContain(`"shotScale":${SHOT_SCALE}`);
+    expect(SHOT_MAX_HEIGHT).toBe(3000);
+    expect(SHOT_SCALE).toBe(0.5);
+  });
+
+  it('横向溢出判定仍只看 scrollWidth - clientWidth（与截图尺寸无关）', () => {
+    const src = buildVerifyScript(opts);
+    expect(src).toContain('document.documentElement.scrollWidth');
+    expect(src).toContain('document.documentElement.clientWidth');
+    // 溢出计算不能依赖截图参数
+    const overflowLine = src.split('\n').find((l) => l.includes('overflowPx = Math.max')) ?? '';
+    expect(overflowLine).not.toContain('shotScale');
+    expect(overflowLine).not.toContain('shotMaxHeight');
+  });
+
+  it('chromium 带 --js-flags=--max-old-space-size=192（渲染进程 JS 堆封顶）', () => {
+    const src = buildVerifyScript(opts);
+    expect(src).toContain('--js-flags=--max-old-space-size=192');
   });
 });
