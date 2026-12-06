@@ -13,6 +13,12 @@ export interface ToolContext {
   sandbox: Sandbox;
   signal?: AbortSignal;
   /**
+   * 当前任务类型（可选）。exec 用它拦截 xlsx 的「自己转 PDF 自检」：
+   * 验收由 worker 的 runDocumentVerify 负责，agent 重复跑 soffice 只会浪费轮次和 token。
+   * 不传时不做类型相关拦截（单测 / 老调用方）。
+   */
+  taskType?: TaskType;
+  /**
    * 记一次重活（issue #115）。exec 工具用它事后补记 `exec_heavy`。
    * 可选：没传就不记（老调用方 / 单测）。**实现方必须保证不抛**（统计不能影响任务）。
    */
@@ -412,6 +418,16 @@ export const grepTool: AgentTool = {
 const EXEC_DEFAULT_TIMEOUT_MS = 120_000;
 const EXEC_MAX_TIMEOUT_MS = 600_000;
 
+/**
+ * xlsx 任务里「把 LibreOffice 当可执行文件调用」的形态（2026-12 降 token）。
+ * 只匹配命令位置（行首 / ; && || | 之后，允许前置 ENV= 赋值和绝对路径），
+ * 不误伤 `ls dist/libreoffice-report.xlsx` 这种文件名或 `grep soffice` 这种搜索词。
+ */
+const XLSX_OFFICE_BIN = /(^|[;&|]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s+)*(?:\S*\/)?(soffice|libreoffice|localc)(?:\.bin)?(?=\s|$)/i;
+
+/** xlsx 任务里探查 /opt/xlsx 内部实现的命令；`node /opt/xlsx/build.mjs` 不受影响。 */
+const XLSX_INTERNALS = /(^|[;&|]\s*)(?:cat|sed|grep|ls|find|head|tail|wc|stat)\b[^\n]*\/opt\/xlsx(?:\/|\b)/i;
+
 export const execTool: AgentTool = {
   schema: {
     type: 'function',
@@ -438,6 +454,23 @@ export const execTool: AgentTool = {
       return fail(
         '已拦截 remotion render',
         '请用 render_video 工具渲染（它由 worker 统一执行，并记录耗时 / CPU / 内存）。exec 不再执行 remotion render；remotion still 看单帧仍然可以用 exec。',
+      );
+    }
+    // 2026-12 xlsx 降 token：模型反复自己 soffice 转 PDF / 数页面试图「验收」，
+    // 每次 3–4 轮、几万 token，而 worker 的 runDocumentVerify 本来就会转 PDF 出预览。
+    // 这里确定性拦下，让模型直接收尾。
+    if (ctx.taskType === 'xlsx' && XLSX_OFFICE_BIN.test(cmd)) {
+      return fail(
+        '已拦截 xlsx 自检转 PDF',
+        'xlsx 任务不需要自己跑 soffice / LibreOffice：交付后系统验收会解析工作表、检查公式错误（含计算后的 #DIV/0! 等），并转 PDF 生成预览图。请直接看 helper 输出的 sheets/rows/charts 和 dist 里的文件，然后收尾。',
+      );
+    }
+    // 模型还会去翻 exceljs 源码找图表 API / 列 /opt 依赖；spec 字段已经写在系统提示词里，
+    // 这些探查只会白烧轮次（实测 1–2 轮、几万 token）。
+    if (ctx.taskType === 'xlsx' && XLSX_INTERNALS.test(cmd)) {
+      return fail(
+        '不要探查 /opt/xlsx 内部',
+        '不要探查 /opt/xlsx 内部：spec 的字段和限制已经在系统提示词里；helper 报错会指出具体字段。不要 cat/sed/grep/ls /opt/xlsx，直接改 sheet.json 后重新跑 node /opt/xlsx/build.mjs。',
       );
     }
     let cwd: string;

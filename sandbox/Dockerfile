@@ -67,7 +67,7 @@ COPY remotion/starters/ /opt/remotion/starters/
 
 # slides 任务的 pptxgenjs 预装在 /opt/pptx（版本钉死在 sandbox/pptx/package.json）。
 # 现场 npm i 在旧镜像里会因 /home/sandbox/.npm 权限 EACCES；预装 + 把 npm cache 指到 /tmp
-# 让 docx / xlsx 的现场安装也能稳定工作。helper 与 node_modules 同目录，ESM 解析不依赖 NODE_PATH。
+# 让 docx 的现场安装也能稳定工作。helper 与 node_modules 同目录，ESM 解析不依赖 NODE_PATH。
 COPY pptx/package.json /opt/pptx/package.json
 RUN cd /opt/pptx \
  && npm install --no-audit --no-fund \
@@ -75,6 +75,17 @@ RUN cd /opt/pptx \
  && npm cache clean --force \
  && chown -R 10001:10001 /opt/pptx
 COPY pptx/build.mjs /opt/pptx/build.mjs
+
+# xlsx 任务的 exceljs + 图表注入预装在 /opt/xlsx（版本钉死在 sandbox/xlsx/package.json）。
+# exceljs 本身没有图表 API，helper 自己补 OOXML；预装是为了不让每个任务都现场 npm i exceljs。
+COPY xlsx/package.json /opt/xlsx/package.json
+RUN cd /opt/xlsx \
+ && npm install --no-audit --no-fund \
+ && test -f node_modules/exceljs/package.json \
+ && test -f node_modules/jszip/package.json \
+ && npm cache clean --force \
+ && chown -R 10001:10001 /opt/xlsx
+COPY xlsx/build.mjs /opt/xlsx/build.mjs
 
 USER 10001:10001
 WORKDIR /workspace

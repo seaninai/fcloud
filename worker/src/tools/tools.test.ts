@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Sandbox } from '@fcloud/shared';
 import {
   editFileTool,
+  execTool,
   findTool,
   keepEnds,
   listDirTool,
@@ -170,6 +171,60 @@ describe('keepEnds', () => {
     expect(out).toContain('输出过长');
     expect(out.startsWith('a')).toBe(true);
     expect(out.endsWith('b')).toBe(true);
+  });
+});
+
+describe('exec 的 xlsx 自检拦截（2026-12 降 token）', () => {
+  it('xlsx 任务拦截 soffice / libreoffice，命令不执行（含大写和 ENV 前缀）', async () => {
+    for (const cmd of [
+      'soffice --headless --convert-to pdf "dist/a.xlsx"',
+      'cd /workspace && HOME=/tmp libreoffice --headless dist/a.xlsx',
+      'LibreOffice --headless --convert-to pdf dist/a.xlsx',
+    ]) {
+      const sandbox = createFakeSandbox();
+      const res = await execTool.run({ cmd }, { sandbox, taskType: 'xlsx' });
+      expect(res.ok).toBe(false);
+      expect(JSON.parse(res.content).error).toContain('系统验收');
+      expect(sandbox.execCalls).toHaveLength(0);
+    }
+  });
+
+  it('文件名 / 搜索词里出现 libreoffice 不误伤', async () => {
+    const sandbox = createFakeSandbox();
+    const res = await execTool.run({ cmd: 'ls dist/libreoffice-report.xlsx' }, { sandbox, taskType: 'xlsx' });
+    expect(res.ok).toBe(true);
+    expect(sandbox.execCalls).toHaveLength(1);
+  });
+
+  it('拦截 /opt/xlsx 内部探查，但放行 node /opt/xlsx/build.mjs', async () => {
+    for (const cmd of [
+      'grep -rn addChart /opt/xlsx/node_modules/exceljs/lib',
+      'ls /opt/xlsx/node_modules | head',
+      'cat /opt/xlsx/build.mjs | head -20',
+    ]) {
+      const sandbox = createFakeSandbox();
+      const res = await execTool.run({ cmd }, { sandbox, taskType: 'xlsx' });
+      expect(res.ok).toBe(false);
+      expect(JSON.parse(res.content).error).toContain('不要探查');
+      expect(sandbox.execCalls).toHaveLength(0);
+    }
+    const sandbox = createFakeSandbox();
+    const allowed = await execTool.run(
+      { cmd: 'node /opt/xlsx/build.mjs /workspace/sheet.json "/workspace/dist/a.xlsx"' },
+      { sandbox, taskType: 'xlsx' },
+    );
+    expect(allowed.ok).toBe(true);
+    expect(sandbox.execCalls).toHaveLength(1);
+  });
+
+  it('docx 等其它类型不拦：提示词允许它们用 LibreOffice 自检', async () => {
+    const sandbox = createFakeSandbox();
+    const res = await execTool.run(
+      { cmd: 'soffice --headless --convert-to pdf "dist/a.docx"' },
+      { sandbox, taskType: 'docx' },
+    );
+    expect(res.ok).toBe(true);
+    expect(sandbox.execCalls).toHaveLength(1);
   });
 });
 

@@ -106,6 +106,10 @@ worker ─┬─ 调 Claude API（外网）
 5. **验收**（status=`verifying`）：沙箱里用无头浏览器打开页面，截图，检查控制台报错和资源 404。不通过就回到第 3 步修复（设上限轮数）。
    文档类任务（`docx` / `xlsx`，issue #44）改走文档验收：解包读结构（段落数 / 工作表 / 公式错误值），
    再用 LibreOffice 转 PDF、转首屏 PNG 作为预览截图；产物 URL 直接指向文件本身。
+   `xlsx`（2026-12）不再让模型现场写 exceljs 脚本：沙箱预装 `/opt/xlsx/build.mjs`，模型只写
+   `sheet.json`（列 / 行 / 公式 / 图表），helper 负责表头、冻结、数字格式、合计、条件格式和图表 OOXML；
+   这样对话里不会每轮重发一份 16–21KB 的生成脚本，验收口径保持不变。xlsx 验收还会把 LibreOffice
+   导出的 PDF 全文扫一遍，抓 `#DIV/0!` 这类**计算后**才出现的错误值（exceljs 写出的公式没有缓存值）。
    演示文稿任务（`slides`，2026-12）交付真实 `.pptx`：沙箱里用 pptxgenjs 生成，验收用 LibreOffice Impress
    全页转 PDF，检查页数（用户说「约 N 页」时 N±1）、每页非空白、Noto 中文字体、16:9，并生成首页预览；
    PDF 作为第二个下载产物，`task_result.files` 同时给出 `.pptx` / `.pdf`。

@@ -67,8 +67,8 @@ export interface RunAgentOptions {
    */
   maxTokens?: number;
   /**
-   * Office 任务的轮数软上限（issue #135）。不传时 docx / xlsx 默认 `OFFICE_SOFT_TURN_LIMIT`，
-   * 其它类型为 0（不生效）。到上限时不掐断，只追加一条「现在收尾」的指令。
+   * Office 任务的轮数软上限（issue #135）。不传时 docx / slides 默认 `OFFICE_SOFT_TURN_LIMIT`，
+   * xlsx 默认 `XLSX_SOFT_TURN_LIMIT`，其它类型为 0（不生效）。到上限时不掐断，只追加一条「现在收尾」的指令。
    */
   softTurnLimit?: number;
   /** 单任务总时长上限（毫秒），0 = 不限；超时以 duration-budget 收尾。 */
@@ -116,6 +116,26 @@ const DEFAULT_MAX_TURNS = 60;
  * 这样既省 token，又不会把已经做好的产物浪费掉。
  */
 export const OFFICE_SOFT_TURN_LIMIT = 12;
+
+/**
+ * xlsx 的软上限单独收紧到 8（2026-12 降 token）。
+ *
+ * xlsx 改成「JSON spec + /opt/xlsx/build.mjs」后，正常路径是 3–4 轮：
+ * 写 spec → 跑 helper → 更新笔记/收尾。线上 13–14 轮的旧路径主要是
+ * 现场 npm i、手写脚本和自己转 PDF；8 轮足够兜住 spec 改错一两次，
+ * 再多就是在重复打磨，继续跑只会成倍放大历史重发的 token。
+ */
+export const XLSX_SOFT_TURN_LIMIT = 8;
+
+/**
+ * 按任务类型取默认软上限（显式传 softTurnLimit 时以调用方为准）。
+ * 单独抽成函数是为了让单测直接验证生产逻辑，而不是在测试里重写一遍 if。
+ */
+export function softTurnLimitFor(taskType: TaskType): number {
+  if (taskType === 'xlsx') return XLSX_SOFT_TURN_LIMIT;
+  if (taskType === 'docx' || taskType === 'slides') return OFFICE_SOFT_TURN_LIMIT;
+  return 0;
+}
 
 /** 到软上限时追加的指令（和 FINAL_TURN_INSTRUCTION 不同：这条还允许最后修一次）。 */
 export const SOFT_LIMIT_INSTRUCTION =
@@ -205,6 +225,8 @@ async function runToolCall(
     withOp?: ToolContext['withOp'];
     /** issue #114：worker 日志（渲染耗时 / CPU）。 */
     log?: ToolContext['log'];
+    /** 当前任务类型：exec 用它拦截 xlsx 的重复自检（转 PDF）。 */
+    taskType?: TaskType;
   },
 ): Promise<{ content: string; ok: boolean }> {
   const name = call.function.name;
@@ -226,6 +248,7 @@ async function runToolCall(
       recordOp: opts.recordOp,
       withOp: opts.withOp,
       log: opts.log,
+      taskType: opts.taskType,
     });
     opts.emit('tool', {
       name,
@@ -294,11 +317,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
    * 只在文件型任务生效；其它类型（site / video）不受影响 —— 它们的产物形态
    * 本来就需要更多轮（site 常要写多个文件、video 要调动画）。
    */
-  const softTurnLimit =
-    options.softTurnLimit ??
-    (options.taskType === 'docx' || options.taskType === 'xlsx' || options.taskType === 'slides'
-      ? OFFICE_SOFT_TURN_LIMIT
-      : 0);
+  const softTurnLimit = options.softTurnLimit ?? softTurnLimitFor(options.taskType);
   /** 软上限指令只追加一次，避免后续每轮都重复加。 */
   let softLimitNoticeSent = false;
 
@@ -452,7 +471,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         break;
       }
       emit('step', { title: `调用工具 ${call.function.name}` });
-      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: options.signal, recordOp: options.recordOp, withOp: options.withOp, log: options.log });
+      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: options.signal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, taskType: options.taskType });
       if (out.ok) allFailed = false;
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });
       handled += 1;

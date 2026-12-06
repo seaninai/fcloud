@@ -1,0 +1,10 @@
+{
+  "name": "fcloud-sandbox-xlsx",
+  "private": true,
+  "type": "module",
+  "description": "xlsx 任务的沙箱预装依赖：exceljs 生成表格，jszip 注入图表 OOXML",
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1"
+  }
+}
