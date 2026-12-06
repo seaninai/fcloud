@@ -8,7 +8,7 @@ import {
   XLSX_SYSTEM_PROMPT,
   systemPromptForTask,
 } from './prompts.js';
-import { OFFICE_SOFT_TURN_LIMIT, SOFT_LIMIT_INSTRUCTION } from './loop.js';
+import { OFFICE_SOFT_TURN_LIMIT, SOFT_LIMIT_INSTRUCTION, XLSX_SOFT_TURN_LIMIT, softTurnLimitFor } from './loop.js';
 import { NOTES_SECTIONS, notesInstructions } from './notes.js';
 
 describe('systemPromptForTask', () => {
@@ -110,21 +110,60 @@ describe('docx 提示词的省钱要求（issue #135）', () => {
   });
 });
 
-describe('softTurnLimit：Office 任务的轮数软上限（issue #135）', () => {
-  it('默认值只对 docx / xlsx 生效，其它类型是 0（不干扰 site / video）', () => {
-    // 通过 runAgent 的解析规则验证：office 类型 → 12；其余 → 0
-    const resolve = (taskType: string): number =>
-      taskType === 'docx' || taskType === 'xlsx' || taskType === 'slides' ? OFFICE_SOFT_TURN_LIMIT : 0;
-    expect(resolve('docx')).toBe(12);
-    expect(resolve('xlsx')).toBe(12);
-    expect(resolve('slides')).toBe(12);
-    for (const t of ['site', 'video', 'review']) expect(resolve(t)).toBe(0);
+describe('xlsx 提示词的降 token 要求（2026-12）', () => {
+  it('用沙箱预装的 /opt/xlsx/build.mjs 生成，禁止现场 npm i / 手写 OOXML', () => {
+    const p = systemPromptForTask('xlsx');
+    expect(p.startsWith(XLSX_SYSTEM_PROMPT)).toBe(true);
+    expect(p).toContain('/opt/xlsx/build.mjs');
+    expect(p).toContain('/workspace/sheet.json');
+    expect(p).toContain('不要 `npm i exceljs`');
+    expect(p).toContain('不要手写 OOXML');
+    // spec 的关键字段都在
+    expect(p).toContain('"sheets"');
+    expect(p).toContain('"columns"');
+    expect(p).toContain('"rows"');
+    expect(p).toContain('"totals"');
+    expect(p).toContain('"charts"');
+    expect(p).toContain('{row}');
+    expect(p).toContain('{first}');
+    // 模型容易去翻 exceljs 源码找图表 API；提示词直接说没有，图表由 helper 注入
+    expect(p).toContain('没有图表 API');
+    expect(p).toContain('不要用 exec 去 `/opt`');
+    // spec 上限写清楚，避免 helper 报错后才改
+    expect(p).toContain('31 字符');
+    // 兜底脚本必须是 CJS + 绝对路径（ESM 不读 NODE_PATH）
+    expect(p).toContain('gen.cjs');
+    expect(p).not.toContain('NODE_PATH=');
   });
 
-  it('软上限是 12 轮（与提示词里写的「12 轮以内」一致）', () => {
+  it('禁止重复系统验收（python / soffice / 截图），并给出 6 轮目标', () => {
+    expect(XLSX_SYSTEM_PROMPT).toContain('没有 python3');
+    expect(XLSX_SYSTEM_PROMPT).toContain('不要自己转 PDF');
+    expect(XLSX_SYSTEM_PROMPT).toContain('6 轮以内');
+    expect(XLSX_SYSTEM_PROMPT).toContain('ls -lh dist/');
+  });
+
+  it('验收口径不放松：公式错误值仍然判失败', () => {
+    expect(XLSX_SYSTEM_PROMPT).toContain('#REF!');
+    expect(XLSX_SYSTEM_PROMPT).toContain('#DIV/0!');
+    expect(XLSX_SYSTEM_PROMPT).toContain('最多 2 轮');
+  });
+});
+
+describe('softTurnLimit：Office 任务的轮数软上限（issue #135）', () => {
+  it('docx / slides 用 12 轮，xlsx 收紧到 8 轮，其它类型是 0（不干扰 site / video）', () => {
+    // 直接调生产函数，避免测试自己重写一遍 if 后和生产逻辑漂移
+    expect(softTurnLimitFor('docx')).toBe(12);
+    expect(softTurnLimitFor('xlsx')).toBe(8);
+    expect(softTurnLimitFor('slides')).toBe(12);
+    for (const t of ['site', 'video', 'review'] as const) expect(softTurnLimitFor(t)).toBe(0);
+  });
+
+  it('软上限与各自提示词里的目标轮数一致', () => {
     expect(OFFICE_SOFT_TURN_LIMIT).toBe(12);
+    expect(XLSX_SOFT_TURN_LIMIT).toBe(8);
     expect(DOCX_SYSTEM_PROMPT).toContain('12 轮以内');
-    expect(XLSX_SYSTEM_PROMPT).toContain('12 轮以内');
+    expect(XLSX_SYSTEM_PROMPT).toContain('6 轮以内');
   });
 
   it('收尾指令要求「不再调用工具」，但允许还没产物时补 1 轮', () => {

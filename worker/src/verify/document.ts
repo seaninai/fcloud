@@ -128,11 +128,15 @@ const RENDER_SCRIPT = [
   '    print (limit < 1200 ? limit : 1200)',
   '  }\')',
   'pdftoppm -png -scale-to-x "$width" -scale-to-y -1 -f 1 -l 1 -singlefile "$pdf" "$out/preview"',
+  // 供 xlsx 检查「公式计算后」的错误值（exceljs 写出的公式没有缓存值，
+  // 静态 XML 里看不到 #DIV/0!；LibreOffice 导出 PDF 时会算出来）。
+  'pdftotext "$pdf" "$out/text.txt"',
 ].join('\n');
 
 const PDF_FILTER = {
   docx: 'pdf:writer_pdf_Export:{"PageRange":{"type":"string","value":"1"}}',
-  xlsx: 'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"},"PageRange":{"type":"string","value":"1"}}',
+  // xlsx 导出全部工作表（每表一页）：预览仍只取第 1 页，但 pdftotext 能扫描所有表的计算错误。
+  xlsx: 'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"}}',
 };
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -231,7 +235,7 @@ async function renderDocumentPreview(opts: {
   file: string;
   kind: OfficeVerifyOptions['kind'];
   timeoutMs?: number;
-}): Promise<{ png: Uint8Array; width: number; height: number } | { error: string }> {
+}): Promise<{ png: Uint8Array; width: number; height: number; text: string } | { error: string }> {
   const dir = `/tmp/fcloud-office-preview-${randomUUID()}`;
   try {
     const res = await runScript(opts.sandbox, `${dir}/render.sh`, RENDER_SCRIPT, {
@@ -247,7 +251,15 @@ async function renderDocumentPreview(opts: {
     const width = png.readUInt32BE(16);
     const height = png.readUInt32BE(20);
     if (width < 1 || height < 1 || width > 1200 || height > 2401) return { error: '预览图尺寸不正确' };
-    return { png: bytes, width, height };
+    // PDF 全文（所有工作表）用于检查计算后的错误值；读不到不影响预览。
+    let text = '';
+    try {
+      const bytes = await opts.sandbox.readFile(`${dir}/text.txt`);
+      text = new TextDecoder().decode(bytes);
+    } catch {
+      text = '';
+    }
+    return { png: bytes, width, height, text };
   } catch {
     return { error: '沙箱未能完成预览图导出' };
   } finally {
@@ -332,6 +344,28 @@ export async function runDocumentVerify(opts: OfficeVerifyOptions): Promise<Brow
     ok: true,
     durationMs: Date.now() - renderStarted,
   });
+
+  // xlsx：exceljs 写出的公式单元格没有缓存值，静态 XML 探针看不到 #DIV/0! 这类
+  // 「计算后」才出现的错误；这里扫描 LibreOffice 导出的 PDF 全文（所有工作表）。
+  if (opts.kind === 'xlsx' && rendered.text.trim() !== '') {
+    const matches = [...rendered.text.matchAll(/#(?:REF!|DIV\/0!|VALUE!|NAME\?|N\/A|NUM!|NULL!)/gi)]
+      .map((m) => m[0].toUpperCase());
+    const unique = [...new Set(matches)];
+    const calcCheck: VerifyCheck = {
+      name: 'verify.xlsx.errors.calc',
+      ok: unique.length === 0,
+      detail: unique.length === 0
+        ? '公式计算后没有错误值'
+        : `表格里有计算后的错误值：${unique.slice(0, 5).join('、')}`,
+    };
+    checks.push(calcCheck);
+    opts.onProgress?.({
+      name: calcCheck.name,
+      summary: calcCheck.detail ?? '',
+      ok: calcCheck.ok,
+      durationMs: Date.now() - renderStarted,
+    });
+  }
 
   const { ok, summary } = summarize(checks);
   return { ok, checks, viewports: [viewport], summary };

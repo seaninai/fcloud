@@ -74,6 +74,51 @@ JSON
   fi
   rm -rf "$tmp" /workspace/dist/smoke.pptx
 
+  # xlsx：exceljs helper 生成带公式/合计/图表的表格，LibreOffice Calc 必须能转成 PDF 并算出数值。
+  # 只看 /opt/xlsx 目录存在发现不了「图表 OOXML 注入失败」或「公式没有缓存值」。
+  xlsx_tmp=$(mktemp -d)
+  cat > "$xlsx_tmp/spec.json" <<JSON
+{"sheets":[
+ {"name":"Detail","columns":[{"header":"项目"},{"header":"金额","format":"currency"},{"header":"数量","format":"int"}],"rows":[["A",1200,3],["B",800,5]],"totals":{"label":"合计","formulas":{"金额":"=SUM({金额})","数量":"=SUM({数量})"}}},
+ {"name":"Summary","columns":[{"header":"项目"},{"header":"金额","format":"currency","formula":"=SUMIF(Detail!\$A\$2:\$A\$3,\$A{row},Detail!\$B\$2:\$B\$3)"}],"rows":[["A",null],["B",null]]}
+],"charts":[{"sheet":"Summary","type":"bar","title":"汇总","categories":"A{first}:A{last}","series":[{"name":"金额","values":"B{first}:B{last}"}],"anchor":"D2"}]}
+JSON
+  if [ -f /opt/xlsx/build.mjs ] && node /opt/xlsx/build.mjs "$xlsx_tmp/spec.json" "/workspace/dist/smoke.xlsx" >/dev/null 2>&1; then
+    echo "OK   exceljs helper 生成 xlsx"
+  else
+    echo "MISS exceljs helper 无法生成 xlsx" >&2
+    missing=1
+  fi
+  if [ -s /workspace/dist/smoke.xlsx ] && unzip -Z1 /workspace/dist/smoke.xlsx | grep -qx "xl/charts/chart1.xml"; then
+    echo "OK   xlsx 内含图表 OOXML"
+  else
+    echo "MISS xlsx 没有图表部件" >&2
+    missing=1
+  fi
+  if [ -s /workspace/dist/smoke.xlsx ]; then
+    soffice --headless --norestore --nolockcheck -env:UserInstallation="file://$xlsx_tmp/profile" \
+      --convert-to pdf --outdir "$xlsx_tmp" /workspace/dist/smoke.xlsx >/dev/null 2>&1 || true
+    if [ -s "$xlsx_tmp/smoke.pdf" ] && pdfinfo "$xlsx_tmp/smoke.pdf" | grep -q "Pages:"; then
+      echo "OK   LibreOffice Calc 转 xlsx → PDF"
+      if pdftotext "$xlsx_tmp/smoke.pdf" - | grep -q "1,200"; then
+        echo "OK   xlsx 公式已计算（1,200）"
+      else
+        echo "MISS xlsx 公式没有算出值" >&2
+        missing=1
+      fi
+      if pdftotext "$xlsx_tmp/smoke.pdf" - | grep -Eq "#(REF!|DIV/0!|VALUE!|NAME\?|N/A)"; then
+        echo "MISS xlsx 转 PDF 后仍有公式错误值" >&2
+        missing=1
+      else
+        echo "OK   xlsx 没有公式错误值"
+      fi
+    else
+      echo "MISS LibreOffice Calc 不能把 xlsx 转成 PDF" >&2
+      missing=1
+    fi
+  fi
+  rm -rf "$xlsx_tmp" /workspace/dist/smoke.xlsx
+
   # 关键二进制真的能加载（只看文件存在发现不了半装的动态库）
   if [ "$missing" -eq 0 ]; then
     node --version

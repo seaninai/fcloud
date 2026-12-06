@@ -16,6 +16,10 @@
 - `pptxgenjs`（MIT）— https://github.com/gitbrent/PptxGenJS
   用于 slides 任务在沙箱里生成真实 `.pptx`（`sandbox/pptx/build.mjs`）；镜像构建时从 npm 安装，
   许可证文件随包分发在 `/opt/pptx/node_modules/pptxgenjs/LICENSE`。
+- `exceljs`（MIT）— https://github.com/exceljs/exceljs
+  用于 xlsx 任务在沙箱里生成真实 `.xlsx`（`sandbox/xlsx/build.mjs`）；镜像构建时安装到 `/opt/xlsx`。
+- `jszip`（MIT / GPLv3 双许可，本项目按 MIT 使用）— https://github.com/Stuk/jszip
+  exceljs 的依赖，`build.mjs` 直接用它把图表 OOXML 注入生成的 xlsx（exceljs 自身没有图表 API）。
 
 ---
 
