@@ -26,8 +26,8 @@
   - 黎明热气球 — https://vibefather.ai/templates/hot-air-balloon-rides-website
   - Y2K 铬色发售 — https://vibefather.ai/templates/y2k-chrome-fashion-drop-page
 - 许可证：https://creativecommons.org/licenses/by-nc/4.0/
-- 改动说明：提示词全部重写为中文；照片 / 3D 素材改为纯 CSS、SVG、Canvas 代码绘制（沙箱不联网、不能装 npm 包）；不自带演示站，卡片「看演示 · VibeFather」链接到对方公开的实机演示并署名。
-- 预览图：来自 VibeFather 的公开模板预览（`media.vibefather.ai`），仅用于模板卡片署名展示。
+- 改动说明：提示词全部重写为中文；照片 / 3D 素材改为纯 CSS、SVG、Canvas 代码绘制（沙箱不联网、不能装 npm 包）。
+- 演示站：由本仓库自行实现的单文件静态页（`web/public/templates/<id>/index.html`），上传到对象存储 `sites` bucket 的 `tpl-<id>/`，卡片「看演示」指向 `https://fcloud-files.cncloud.uk/p/tpl-<id>/`；预览图也是这些演示站的真实截图。
 - 商用限制：当前仓库未记录 VibeFather Pro 授权，按 CC BY-NC 4.0 仅可用于非商业展示；若 fcloud 作为商业产品分发这些模板，必须先取得 VibeFather Pro 授权（https://vibefather.ai/pricing）。演示源码属于 VibeFather Pro，本仓库没有复制。
 
 ## 沙箱运行时依赖

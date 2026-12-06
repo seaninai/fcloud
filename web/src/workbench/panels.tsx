@@ -826,9 +826,9 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
                 <b>{template.name}</b>
                 <small>{template.desc}</small>
               </button>
-              {template.demo ? (
-                <a className="wb-tdemo" href={template.demo.url} target="_blank" rel="noopener noreferrer" aria-label={`看演示：${template.name}（${template.demo.label}，新窗口）`}>
-                  看演示 · {template.demo.label} <span aria-hidden>↗</span>
+              {template.demoUrl ? (
+                <a className="wb-tdemo" href={template.demoUrl} target="_blank" rel="noopener noreferrer" aria-label={`看演示：${template.name}（新窗口）`}>
+                  看演示 <span aria-hidden>↗</span>
                 </a>
               ) : TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
                 <button type="button" className="wb-tdemo" onClick={() => setWatching(template)} aria-label={`看演示：${template.name}`}>

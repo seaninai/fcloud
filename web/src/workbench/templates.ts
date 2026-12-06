@@ -2,7 +2,8 @@
 // 机制参考了 vibefather.ai 的「简介 + 设计规范 + 变量」写法。
 // 置顶的 8 个网页模板参考 VibeFather 的免费模板（CC BY-NC 4.0）：版式与设计规范作参考，
 // 提示词全部重写为中文，素材改为纯 CSS/SVG/Canvas 绘制（沙箱不联网、不能装 npm 包）；
-// 预览图与实机演示由 VibeFather 提供并在卡片上署名。商用需另行取得 VibeFather Pro 授权。
+// 演示站与预览图都是我们自己实现的静态页，放在 sites bucket 的 tpl-<id>/ 下经 fcloud-files 展示。
+// 商用需另行取得 VibeFather Pro 授权。
 // 设计规范见 styles.ts（改编自 MIT 开源的 awesome-claude-design / awesome-design-md，已去品牌化）。
 //
 // 提示词控制在一两千字内：说清楚给谁用、有哪些区块、长什么样、怎么验收，模型更容易照做。
@@ -25,10 +26,10 @@ export interface Template {
   /** 真实渲染的预览截图（web/public/templates/<id>.webp） */
   image?: string;
   /**
-   * 外部实机演示（第三方免费模板提供）。有值时卡片显示「看演示 · <label>」外链，
-   * 不内嵌、不复制对方源码；label 同时用于署名。
+   * 演示站地址：我们自己的静态演示，上传到对象存储 sites bucket 的 `tpl-<id>/`，
+   * 经 fcloud-files 只读域名展示（和前面模板的「看演示」一样新窗口打开）。
    */
-  demo?: { url: string; label: string };
+  demoUrl?: string;
   /** 视频模板的画幅（issue #79）：竖屏封面在 16:10 的方格里要按 contain 显示 */
   aspect?: 'portrait' | 'landscape';
   prompt: string;
@@ -75,7 +76,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'perfume-product-page', kind: 'site', name: '香水单品页', desc: '腮红与琥珀的香氛页：香调金字塔、尺寸选择、体验装',
     palette: ['#f7e4e0', '#fdf8f5', '#c9863b', '#4a3833'], layout: 'hero', image: '/templates/perfume-product-page.webp',
-    demo: { url: 'https://demo.vibefather.ai/df3cbeab-f022-4a31-bfa6-d7675f7d9fd9/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-perfume-product-page/',
     prompt: `帮我做一个香水单品官网（单页）。
 
 品牌：[品牌]
@@ -107,7 +108,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'sushi-omakase-restaurant-website', kind: 'site', name: '寿司 Omakase', desc: '暗色静谧的板前寿司：当季八贯、主厨故事、选座预订',
     palette: ['#0d0b09', '#171310', '#c8873a', '#ede6db'], layout: 'hero', image: '/templates/sushi-omakase-restaurant-website.webp',
-    demo: { url: 'https://demo.vibefather.ai/a2aa2a3b-9d85-47e7-a73b-a3109c0095ab/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-sushi-omakase-restaurant-website/',
     prompt: `帮我做一个高端板前寿司（omakase）的预约型官网（单页）。
 
 店名：[店名]
@@ -134,7 +135,7 @@ export const TEMPLATES: Template[] = [
   {
     id: '3d-photo-gallery', kind: 'site', name: '3D 摄影走廊', desc: '无尽走廊里的 24 幅老照片：四间展厅、索引、灯箱',
     palette: ['#0b0a09', '#15130f', '#c99a5b', '#ece4d6'], layout: 'grid', image: '/templates/3d-photo-gallery.webp',
-    demo: { url: 'https://demo.vibefather.ai/dc09a434-d7f5-413a-b789-1f40dd8a8342/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-photo-gallery/',
     prompt: `帮我做一个沉浸式线上摄影展（单页）。
 
 档案馆名：[档案馆名]
@@ -166,7 +167,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'techno-club-night-event-page', kind: 'site', name: 'Techno 酸性之夜', desc: '酸性绿与电紫的 techno 之夜：合成试听、阵容、票务与入场须知',
     palette: ['#080808', '#c6ff00', '#8b00ff', '#ffffff'], layout: 'hero', image: '/templates/techno-club-night-event-page.webp',
-    demo: { url: 'https://demo.vibefather.ai/2392216c-3d86-46ae-b023-cac51818f016/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-techno-club-night-event-page/',
     prompt: `帮我做一个虚构的 techno 周五夜店活动页（单页，不卖真票）。
 
 活动名：[活动名]
@@ -193,7 +194,7 @@ export const TEMPLATES: Template[] = [
   {
     id: '3d-cathedral-light-tour', kind: 'site', name: '哥特教堂光之旅', desc: '第一人称走进哥特中殿，六个建筑站点随日光改变',
     palette: ['#12110f', '#1b1916', '#d8b26e', '#f2ece1'], layout: 'split', image: '/templates/3d-cathedral-light-tour.webp',
-    demo: { url: 'https://demo.vibefather.ai/d1b59aae-d0ff-48cc-b4d6-e62e57d5e7e5/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-cathedral-light-tour/',
     prompt: `帮我做一个第一人称的哥特教堂建筑导览（单页）。
 
 品牌 / 项目名：[品牌]
@@ -224,7 +225,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'snow-globe-toy', kind: 'site', name: '雪景球玩具', desc: '拖拽摇晃的雪景球：三座小世界、黄铜铭牌留言',
     palette: ['#0b1917', '#132b26', '#d2a85f', '#f3efe3'], layout: 'split', image: '/templates/snow-globe-toy.webp',
-    demo: { url: 'https://demo.vibefather.ai/36e48929-b683-4720-90d8-71800c61ef66/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-snow-globe-toy/',
     prompt: `帮我做一个可以在浏览器里摇的雪景球玩具（单页）。
 
 品牌：[品牌]
@@ -257,7 +258,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'hot-air-balloon-rides-website', kind: 'site', name: '黎明热气球', desc: '黎明热气球：飞行时间线、套餐、礼券与预约表单',
     palette: ['#ffc9b3', '#fff9f3', '#ee8a63', '#46365b'], layout: 'hero', image: '/templates/hot-air-balloon-rides-website.webp',
-    demo: { url: 'https://demo.vibefather.ai/28d42bfe-2a84-4e6a-8bcf-143a8e44eae2/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-hot-air-balloon-rides-website/',
     prompt: `帮我做一个热气球黎明飞行的预约型官网（单页）。
 
 品牌：[品牌]
@@ -287,7 +288,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'y2k-chrome-fashion-drop-page', kind: 'site', name: 'Y2K 铬色发售', desc: '液态金属字标与倒计时：限量四款、尺码、等待名单',
     palette: ['#07060d', '#160b36', '#27f2ff', '#f2f5fc'], layout: 'hero', image: '/templates/y2k-chrome-fashion-drop-page.webp',
-    demo: { url: 'https://demo.vibefather.ai/c2380ec9-9c0a-4c6f-80da-eb30533bc8fd/index.html', label: 'VibeFather' },
+    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-y2k-chrome-fashion-drop-page/',
     prompt: `帮我做一个 Y2K 风格的限量服装发售页（单页，纯前端演示）。
 
 品牌：[品牌]

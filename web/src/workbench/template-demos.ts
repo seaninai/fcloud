@@ -2,7 +2,8 @@
 //
 // 网页 / PPT 的演示是静态站点目录（/templates/<id>/，新窗口打开）；
 // 视频模板（issue #79）的演示是一段真实渲染的 mp4（/templates/<id>.mp4，用 <video controls> 播）；
-// 第三方免费模板（置顶 8 个）不自带演示站，卡片用 template.demo 链接到对方的实机演示并署名。
+// 第三方免费模板（置顶 8 个）的演示站由我们自己实现，上传到 sites bucket 的 tpl-<id>/，
+// 卡片用 template.demoUrl 指向 fcloud-files 的只读地址，和本地演示一样新窗口打开。
 export const TEMPLATE_DEMOS = new Set([
   'cafe-warm', 'saas-swiss', 'ai-launch', 'portfolio-brutal',
   'devtool-terminal', 'dashboard-data', 'blog-glass', 'app-glass',

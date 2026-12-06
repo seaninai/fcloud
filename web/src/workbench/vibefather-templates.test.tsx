@@ -3,7 +3,7 @@
 // 盯的是可点、可见的东西：
 //   1. 网页标签下前 8 个就是这 8 个模板，顺序固定；
 //   2. 每张卡都有仓库里真实存在的预览图（不靠外链）；
-//   3. 「看演示」指向 VibeFather 的实机演示并带署名，点它不会误选模板；
+//   3. 「看演示」指向我们自己放到 S3 的演示站，点它不会误选模板；
 //   4. 提示词带可替换变量、通用网页要求和 CC BY-NC 署名。
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -44,16 +44,17 @@ describe('置顶的 VibeFather 免费模板', () => {
     }
   });
 
-  it('「看演示」指向 VibeFather 实机演示并署名，点它不会误选模板', () => {
+  it('「看演示」指向我们自己放到 S3 的演示站，点它不会误选模板', () => {
     const onChoose = vi.fn();
     render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={onChoose} onClose={vi.fn()} />);
     for (const id of IDS) {
       const template = byId(id);
-      const link = screen.getByRole('link', { name: `看演示：${template.name}（VibeFather，新窗口）` });
-      expect(link.getAttribute('href')).toMatch(/^https:\/\/demo\.vibefather\.ai\/[0-9a-f-]+\/index\.html$/);
+      const link = screen.getByRole('link', { name: `看演示：${template.name}（新窗口）` });
+      expect(template.demoUrl).toBe(`https://fcloud-files.cncloud.uk/p/tpl-${id}/`);
+      expect(link.getAttribute('href')).toBe(template.demoUrl);
       expect(link.getAttribute('target')).toBe('_blank');
       expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-      expect(link.textContent).toContain('VibeFather');
+      expect(link.textContent).toContain('看演示');
       expect(link.closest('button')).toBeNull();
       link.addEventListener('click', (event) => event.preventDefault());
       fireEvent.click(link);
@@ -63,10 +64,10 @@ describe('置顶的 VibeFather 免费模板', () => {
     expect(onChoose).toHaveBeenCalledWith(expect.objectContaining({ id: 'perfume-product-page' }));
   });
 
-  it('预览图直接显示，不需要本地演示站', () => {
+  it('预览图直接显示，不依赖本地演示目录', () => {
     const { container } = render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={vi.fn()} onClose={vi.fn()} />);
     for (const id of IDS) {
-      // 这 8 个模板没有本地演示目录，缩略图仍必须显示真实封面
+      // 这 8 个模板的演示站在 S3，不在 web 的 /templates/<id>/ 目录，缩略图仍必须显示
       expect(TEMPLATE_DEMOS.has(id)).toBe(false);
       expect(container.querySelector(`img[src="/templates/${id}.webp"]`)).not.toBeNull();
     }
