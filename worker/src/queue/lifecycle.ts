@@ -28,8 +28,9 @@ import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSand
 import type { ChatMessage, LLMClient } from '../llm/types.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
 import { runDocumentVerify } from '../verify/document.js';
+import { runSlidesVerify } from '../verify/slides.js';
 import { buildFixPrompt, humanizeError, infraFailureReport, truncate, type BrowserVerifyReport } from '../verify/report.js';
-import type { VerifyCheck } from '@fcloud/shared';
+import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
 import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
 import { toolsForTask } from '../tools/index.js';
@@ -48,6 +49,11 @@ export const ARTIFACT_DIR = '/workspace/dist';
 
 /** 验收不过时最多让 agent 修几轮（issue #40：最多 2 轮）。 */
 export const MAX_FIX_ROUNDS = 2;
+/**
+ * slides 的版式修复最多 1 轮（2026-12）：
+ * 页数在 N±1 内就交付，不要为了凑页数反复调 JSON；与提示词里的「最多 1 轮」一致。
+ */
+export const SLIDES_MAX_FIX_ROUNDS = 1;
 
 export interface LifecycleDeps {
   db: Db;
@@ -484,6 +490,8 @@ export function createLifecycle(deps: LifecycleDeps) {
       const required = requiredArtifactFor(task.type);
       let verifyReport: BrowserVerifyReport | null = null;
       let fixRounds = 0;
+      // slides 只允许一轮版式修复；其他类型的验收修复上限保持 2 轮。
+      const maxFixRounds = task.type === 'slides' ? SLIDES_MAX_FIX_ROUNDS : MAX_FIX_ROUNDS;
       // 审查意见：修复轮的 token 不能被覆盖。第一轮 + 每轮修复的 usage 都要累加，
       // 否则用量统计只记最后一轮（少算一整轮 agent 的消耗）。
       const usage = { ...result.usage };
@@ -513,11 +521,11 @@ export function createLifecycle(deps: LifecycleDeps) {
           await progress.log(`这次没能自动验收（${verifyReport.summary}），任务照常完成`);
           break;
         }
-        if (verifyReport.ok || fixRounds >= MAX_FIX_ROUNDS) break;
+        if (verifyReport.ok || fixRounds >= maxFixRounds) break;
 
         // 不通过：把要点喂回 agent 修（不塞原始输出）
         fixRounds += 1;
-        await progress.log(`验收没通过，让 agent 修（第 ${fixRounds}/${MAX_FIX_ROUNDS} 轮）：${verifyReport.summary}`);
+        await progress.log(`验收没通过，让 agent 修（第 ${fixRounds}/${maxFixRounds} 轮）：${verifyReport.summary}`);
 
         // issue #81 第 3 条：把验收问题并进工程笔记的「已知问题与下一步」。
         // 由程序确定性写入而不是指望模型顺手记：修复轮收到的是 buildFixPrompt，
@@ -596,16 +604,28 @@ export function createLifecycle(deps: LifecycleDeps) {
       const officeFile = task.type === 'docx' || task.type === 'xlsx'
         ? findOfficeFile(result.files, task.type)
         : undefined;
+      // slides：.pptx 是主产物；验收阶段生成的同名 .pdf 是第二个下载。
+      const pptxFile = task.type === 'slides' ? findPptxFile(result.files) : undefined;
+      const pdfFile = pptxFile?.replace(/\.pptx$/i, '.pdf');
       // 视频的产物 URL 也必须是 mp4 文件本身：目录 URL 在 nginx 上是 404，
       // 成果卡的 <video> 播不了（2026-12-04 线上视频任务验收通过但页面放不出来）。
       const videoFile = task.type === 'video' ? findVideoFile(result.files) : undefined;
-      let siteUrl = videoFile ? fileUrl(deps.filesBaseUrl, taskId, videoFile) : dirUrl;
+      let siteUrl = videoFile
+        ? fileUrl(deps.filesBaseUrl, taskId, videoFile)
+        : pptxFile
+          ? fileUrl(deps.filesBaseUrl, taskId, pptxFile)
+          : dirUrl;
+      const files: TaskResultFile[] = [];
       for (const file of uploaded) {
-        // docx / xlsx：产物记为自己的 kind（下载类），其余按 contentType 归类
+        // 下载类产物记为自己的 kind；其余按 contentType 归类。
         const isOffice = officeFile !== undefined && file.key === `${taskId}/${officeFile}`;
+        const isPptx = pptxFile !== undefined && file.key === `${taskId}/${pptxFile}`;
+        const isPdf = pdfFile !== undefined && file.key === `${taskId}/${pdfFile}`;
         const kind = isOffice
           ? (task.type as 'docx' | 'xlsx')
-          : file.contentType.startsWith('video/') ? 'video' : 'site';
+          : isPptx ? 'pptx'
+            : isPdf ? 'pdf'
+              : file.contentType.startsWith('video/') ? 'video' : 'site';
         await deps.db.insertArtifact({
           taskId,
           kind,
@@ -618,6 +638,13 @@ export function createLifecycle(deps: LifecycleDeps) {
           // 文件本身（对象 key 就是 <taskId>/<文件名>，与 nginx 的路径映射一致）
           siteUrl = fileUrl(deps.filesBaseUrl, taskId, officeFile);
         }
+        if (isPptx) {
+          siteUrl = fileUrl(deps.filesBaseUrl, taskId, pptxFile);
+          files.push({ kind: 'pptx', name: pptxFile, url: siteUrl });
+        }
+        if (isPdf) {
+          files.push({ kind: 'pdf', name: pdfFile, url: fileUrl(deps.filesBaseUrl, taskId, pdfFile) });
+        }
       }
       await progress.fromAgent({
         v: 1,
@@ -625,7 +652,12 @@ export function createLifecycle(deps: LifecycleDeps) {
         seq: 0,
         ts: new Date().toISOString(),
         kind: 'artifact',
-        data: { kind: officeFile ? (task.type as 'docx' | 'xlsx') : videoFile ? 'video' : 'site', url: siteUrl },
+        data: {
+          kind: officeFile ? (task.type as 'docx' | 'xlsx')
+            : pptxFile ? 'pptx'
+              : videoFile ? 'video' : 'site',
+          url: siteUrl,
+        },
       });
 
       // 5b. 截图作为产物上传：Office 使用 preview.png，其它截图按视口命名。
@@ -633,7 +665,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       const screenshotUrls: string[] = [];
       for (const v of verifyReport?.viewports ?? []) {
         if (!v.screenshot || v.screenshot.byteLength === 0) continue;
-        const screenshotName = officeFile ? 'preview' : v.name;
+        const screenshotName = officeFile || pptxFile ? 'preview' : v.name;
         const objectKey = `${taskId}/__checks/${screenshotName}.png`;
         try {
           await deps.store.put({ bucket: 'sites', objectKey, body: v.screenshot, contentType: 'image/png' });
@@ -684,6 +716,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         tokens: usage,
         checks: verifyReport?.checks,
         screenshots: screenshotUrls,
+        ...(files.length > 0 ? { files } : {}),
         handoff: result.handoff,
       });
       await progress.done('done', siteUrl);
@@ -822,6 +855,23 @@ export function createLifecycle(deps: LifecycleDeps) {
           }),
         );
       }
+      if (task.type === 'slides') {
+        const file = findPptxFile(result.files);
+        if (!file) {
+          // requiredArtifactFor 已经拦过，这里兜底
+          return { ok: false, checks: [], viewports: [], summary: '没有可验收的 .pptx 文件' };
+        }
+        return await ops.withOp(
+          { taskId: task.id, kind: 'verify_document', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
+          () => runSlidesVerify({
+            sandbox,
+            file,
+            prompt: task.prompt,
+            artifactDir: ARTIFACT_DIR,
+            onProgress,
+          }),
+        );
+      }
       return await ops.withOp(
         { taskId: task.id, kind: 'verify_browser', sandbox, ok: (r) => (r as BrowserVerifyReport).ok },
         () => runBrowserVerify({
@@ -855,6 +905,8 @@ export function createLifecycle(deps: LifecycleDeps) {
       checks?: VerifyCheck[];
       /** issue #40：截图 URL，写进 task_result.screenshots。 */
       screenshots?: string[];
+      /** slides：可直接下载的 .pptx / .pdf（写进 task_result.files）。 */
+      files?: TaskResultFile[];
       /** issue #81：本轮交接摘要（agent 触发过上下文压缩才有）。 */
       handoff?: string;
       /** issue #110：按环节的沙箱实测占用（读不到的项是 null）。 */
@@ -888,6 +940,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         summary: opts.summary,
         ...(opts.checks && opts.checks.length > 0 ? { checks: opts.checks } : {}),
         ...(opts.screenshots && opts.screenshots.length > 0 ? { screenshots: opts.screenshots } : {}),
+        ...(opts.files && opts.files.length > 0 ? { files: opts.files } : {}),
       },
     });
     await deps.db.touchConversation(task.conversationId);
@@ -914,7 +967,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
 function profileFor(type: TaskType): SandboxProfile {
   // Office 验证用 LibreOffice 转 PDF，内存峰值可能超过 build 的 512Mi（issue #110）。
-  if (isOfficeTaskType(type)) return 'office';
+  // slides 也要跑 Impress，同样用 office 规格。
+  if (isOfficeTaskType(type) || type === 'slides') return 'office';
   return type === 'video' ? 'render' : 'build';
 }
 
@@ -934,6 +988,9 @@ export function requiredArtifactFor(type: TaskType): { label: string; test: (fil
   if (type === 'xlsx') {
     return { label: 'Excel 表格（.xlsx）', test: (files) => files.some((f) => f.toLowerCase().endsWith('.xlsx')) };
   }
+  if (type === 'slides') {
+    return { label: 'PowerPoint 演示文稿（.pptx）', test: (files) => files.some((f) => f.toLowerCase().endsWith('.pptx')) };
+  }
   return { label: 'index.html', test: (files) => files.includes('index.html') };
 }
 
@@ -951,6 +1008,11 @@ export function fileUrl(filesBaseUrl: string, taskId: string, file: string): str
 
 export function findOfficeFile(files: string[], kind: 'docx' | 'xlsx'): string | undefined {
   return files.find((f) => f.toLowerCase().endsWith(`.${kind}`));
+}
+
+/** dist 里的 .pptx：优先取第一个（提示词要求恰好一个）。 */
+export function findPptxFile(files: string[]): string | undefined {
+  return files.find((f) => f.toLowerCase().endsWith('.pptx'));
 }
 
 export { listArtifactFiles };

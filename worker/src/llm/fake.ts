@@ -93,6 +93,16 @@ function turnIndex(messages: ChatMessage[]): number {
   return turn;
 }
 
+/** 假模型给 slides 任务用的最小 deck spec（3 页，含表格/图表各一页）。 */
+const FAKE_DECK = {
+  title: 'fcloud e2e 演示文稿',
+  slides: [
+    { title: 'fcloud e2e 演示文稿', subtitle: '脚本化假模型生成' },
+    { title: '核心数据', bullets: ['数据一：42', '数据二：+18%'], table: { headers: ['指标', '数值'], rows: [['数据一', '42'], ['数据二', '+18%']] } },
+    { title: '趋势', bullets: ['连续增长'], chart: { type: 'bar', categories: ['Q1', 'Q2', 'Q3'], series: [{ name: '增长', values: [10, 14, 18] }] } },
+  ],
+};
+
 function textResult(content: string): LLMResult {
   return {
     content,
@@ -128,10 +138,15 @@ export function createFakeLLM(options: FakeLLMOptions = {}): LLMClient {
       if (req.signal?.aborted) throw abortError();
       await sleep(turnDelayMs, req.signal);
 
+      const system = req.messages.find((message) => message.role === 'system')?.content ?? '';
+      const slidesTask = system.includes('/opt/pptx/build.mjs') || system.includes('演示文稿 agent');
+
       // 收尾轮（loop.ts 收尾请求不带 tools）：只输出结论。
       if (!req.tools || req.tools.length === 0) {
         return textResult(
-          '已完成：在 /workspace/dist 下生成了 index.html（单文件、相对路径、无后端依赖）。打开 index.html 即可预览。',
+          slidesTask
+            ? '已完成：在 /workspace/dist 下生成了真实的 .pptx，并已通过验收。'
+            : '已完成：在 /workspace/dist 下生成了 index.html（单文件、相对路径、无后端依赖）。打开 index.html 即可预览。',
         );
       }
 
@@ -141,6 +156,22 @@ export function createFakeLLM(options: FakeLLMOptions = {}): LLMClient {
       if (SLOW_MARKER.test(prompt)) {
         // 慢任务：每轮睡 1 秒。用户点「停止」后，worker 在下一轮 / 下一个工具调用前就能看到取消标记。
         return toolResult('exec', { cmd: 'sleep 1', timeout_ms: 10_000 });
+      }
+
+      if (slidesTask) {
+        if (turn === 0) {
+          return toolResult('write_file', { path: '/workspace/deck.json', content: JSON.stringify(FAKE_DECK, null, 2) });
+        }
+        if (turn === 1) {
+          return toolResult('exec', {
+            cmd: 'node /opt/pptx/build.mjs /workspace/deck.json "/workspace/dist/fcloud e2e 演示.pptx"',
+            timeout_ms: 60_000,
+          });
+        }
+        if (turn === 2) {
+          return toolResult('exec', { cmd: 'ls -la dist', timeout_ms: 10_000 });
+        }
+        return textResult('已生成 3 页 PowerPoint：dist/fcloud e2e 演示.pptx（含表格与图表）。');
       }
 
       if (turn === 0) {

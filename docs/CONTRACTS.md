@@ -28,7 +28,7 @@ task id 会出现在产物网址里：`<FILES_BASE_URL>/<taskId>/`。
 | `conversations` | 会话（左侧列表里的一项），一个会话包含多轮 |
 | `messages` | 对话消息。`content` 是 JSON，见 §6 |
 | `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1） |
-| `artifacts` | 任务产物索引（对象存储中的文件） |
+| `artifacts` | 任务产物索引（对象存储中的文件）。`kind` 含 `site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot` |
 
 **任务实测占用（issue #110）**：`tasks` 上有四列，worker 在写终态前从沙箱 cgroup 读一次，
 按环节记账，攒数据后再按类型调 requests / limits / 配额。
@@ -73,7 +73,8 @@ queued ──▶ running ──▶ verifying ──▶ done
 ```
 
 - `type`：`site` | `video` | `slides` | `review` | `docx` | `xlsx`。`video` 进 `fcloud.render`，其余进 `fcloud.tasks`。
-  `docx` / `xlsx`（issue #44）产出单个 Office 文件，与 `site` / `slides` 共用任务队列。
+  `docx` / `xlsx`（issue #44）产出单个 Office 文件；`slides`（2026-12）产出 `.pptx` + 验收生成的 `.pdf`，
+  与 `site` 共用任务队列。
 - 消息里**只放 id**，任务详情一律从 MySQL 读。
 - **worker 规则**：
   1. 收到消息先查 MySQL：任务已是终态 → 直接 ack 并跳过（保证幂等）。
@@ -170,7 +171,10 @@ type MessageContent =
   | { type: 'task_result'; taskId: string; status: 'done' | 'failed' | 'canceled'; url: string | null; summary: string
       // issue #40 新增（可选，向后兼容）：
       checks?: Array<{ name: string; ok: boolean; detail?: string }>   // FinalCheck 验收结果
-      screenshots?: string[] }                                          // 桌面/手机截图 URL
+      screenshots?: string[]                                           // 桌面/手机截图 URL
+      // 2026-12 slides 新增（可选，向后兼容）：
+      files?: Array<{ kind: 'pptx' | 'pdf'; name: string; url: string }> // 可直接下载的产物文件
+  }
   | { type: 'uploads'; uploadIds: string[] };
 ```
 
@@ -180,12 +184,14 @@ type MessageContent =
 
 | 任务类型 | `task.url` 指向 | 说明 |
 |---|---|---|
-| `site` / `slides` | `<FILES_BASE_URL>/<taskId>/` | 目录，服务端补 `index.html` |
+| `site` | `<FILES_BASE_URL>/<taskId>/` | 目录，服务端补 `index.html` |
 | `video` | `<FILES_BASE_URL>/<taskId>/` | 目录，前端在其中找 `*.mp4` |
 | `docx` / `xlsx` | `<FILES_BASE_URL>/<taskId>/<文件名>` | **文件本身**，可直接下载 |
+| `slides` | `<FILES_BASE_URL>/<taskId>/<文件名>.pptx` | **文件本身**；同名的 `.pdf` 在 `task_result.files` 里 |
 
-`docx` / `xlsx` 的卡片预览图与其它类型一致，走 `task_result.screenshots`
-（LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里会有 `verify.docx.*` / `verify.xlsx.*`。
+`docx` / `xlsx` / `slides` 的卡片预览图与其它类型一致，走 `task_result.screenshots`
+（LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里分别有 `verify.docx.*` / `verify.xlsx.*` / `verify.slides.*`。
+`slides` 新任务的 `task_result.files` 同时给出 `.pptx` 与 `.pdf`；老任务没有 `files`，前端保留旧的网页预览回退。
 
 ---
 
@@ -346,7 +352,7 @@ interface ExecResult { exitCode: number; stdout: string; stderr: string; duratio
 
 - 沙箱工作目录 `/workspace`，以非 root 用户运行，可访问公网（npm），**不能**访问任何内部服务。
 - 沙箱里**没有任何密钥**。LLM 调用、S3 上传都在 worker 进程里做。
-- `site`、`slides`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx` 使用 `office`（1Gi / 0.5 核），`video` 使用 `render`（1.5Gi / 1.5 核）。
+- `site`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx`、`slides` 使用 `office`（1Gi / 0.5 核；`slides` 要跑 LibreOffice Impress 转 PDF），`video` 使用 `render`（1.5Gi / 1.5 核）。
 
 ### 9.1 按工具调用记录重活占用（issue #115）
 

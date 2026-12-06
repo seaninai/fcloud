@@ -38,10 +38,10 @@ const PRODUCTS = [
     shape: 'slides',
     kind: 'Slides',
     title: '幻灯片',
-    desc: '给一个主题或一段材料，得到一套能在浏览器里翻页演示的幻灯片。',
+    desc: '给一个主题或一段材料，得到一套可下载、可编辑的 .pptx 演示文稿（同时生成 PDF）。',
     spec: [
       { dt: '比例', dd: '16:9' },
-      { dt: '演示', dd: '浏览器全屏，键盘翻页' },
+      { dt: '交付', dd: '.pptx + PDF' },
     ],
     cap: 'SLIDES · 16 : 9',
   },

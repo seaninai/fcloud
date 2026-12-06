@@ -2,7 +2,8 @@
 # 不含任何密钥；以非 root 用户运行；工作目录 /workspace（由 k8s emptyDir 挂载）。
 #
 # 内容：Node 22 + npm、git、ripgrep、Chromium（无头截图/验收）、ffmpeg（视频）、中文字体，
-#      LibreOffice（issue #44：docx / xlsx 验收时转 PDF 出预览图）+ poppler-utils（pdftoppm）。
+#      LibreOffice（docx / xlsx / pptx 验收时转 PDF 出预览图）+ poppler-utils（pdftoppm/pdffonts），
+#      pptxgenjs（slides 任务生成真实 .pptx，预装在 /opt/pptx）。
 FROM node:22-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -15,7 +16,7 @@ RUN for attempt in 1 2 3; do \
            ca-certificates curl git ripgrep tar gzip xz-utils unzip jq procps \
            chromium fonts-noto-cjk fonts-noto-color-emoji \
            ffmpeg \
-           libreoffice-writer libreoffice-calc poppler-utils \
+           libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils \
       && rm -rf /var/lib/apt/lists/* \
       && break \
       || { echo "apt 第 $attempt 轮失败，重试"; rm -rf /var/lib/apt/lists/*; }; \
@@ -35,9 +36,11 @@ RUN set -eu; \
     fc-list :lang=zh | head -n 1 | grep -q . \
       || { echo "沙箱镜像缺少中文字体（fc-list :lang=zh 为空）" >&2; exit 1; }
 
-# 只装 writer + calc（不带整套 LibreOffice 和 Impress/Draw/Base）：
-# 体积从 ~700MB 降到 ~380MB，覆盖 docx / xlsx 两类产物的转 PDF 需求。
-# 冷启动：soffice 首次调用要初始化用户 profile（约 3~6s），之后每次转换 2~5s。
+# writer + calc + impress（Impress 会带 Draw）：
+#   - docx / xlsx：Writer / Calc 转 PDF 出预览；
+#   - slides：Impress 把 pptx 全页转 PDF，再做页数 / 空白页 / 字体验收。
+# 不装整套 LibreOffice（Base 等）。冷启动：soffice 首次调用要初始化用户 profile（约 3~6s），
+# 之后每次转换 2~5s。
 
 # 无头浏览器：用系统 Chromium，不让 Playwright / Puppeteer 再下载一份
 ENV CHROME_PATH=/usr/bin/chromium \
@@ -62,9 +65,21 @@ RUN cd /opt/remotion \
  && chown -R 10001:10001 /opt/remotion
 COPY remotion/starters/ /opt/remotion/starters/
 
+# slides 任务的 pptxgenjs 预装在 /opt/pptx（版本钉死在 sandbox/pptx/package.json）。
+# 现场 npm i 在旧镜像里会因 /home/sandbox/.npm 权限 EACCES；预装 + 把 npm cache 指到 /tmp
+# 让 docx / xlsx 的现场安装也能稳定工作。helper 与 node_modules 同目录，ESM 解析不依赖 NODE_PATH。
+COPY pptx/package.json /opt/pptx/package.json
+RUN cd /opt/pptx \
+ && npm install --no-audit --no-fund \
+ && test -f node_modules/pptxgenjs/package.json \
+ && npm cache clean --force \
+ && chown -R 10001:10001 /opt/pptx
+COPY pptx/build.mjs /opt/pptx/build.mjs
+
 USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/sandbox \
+    NPM_CONFIG_CACHE=/tmp/npm-cache \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_AUDIT=false

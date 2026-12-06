@@ -1,0 +1,9 @@
+{
+  "name": "fcloud-pptx",
+  "private": true,
+  "type": "module",
+  "description": "fcloud sandbox helper: build a 16:9 PPTX from a JSON spec with pptxgenjs",
+  "dependencies": {
+    "pptxgenjs": "4.0.1"
+  }
+}

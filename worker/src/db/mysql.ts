@@ -1,7 +1,7 @@
 // MySQL 访问层（CONTRACTS §2）。worker 只写 running / verifying / 终态和 token 用量；
 // 读任务、会话、历史消息。
 import mysql from 'mysql2/promise';
-import type { TaskStatus, TaskType } from '@fcloud/shared';
+import type { ArtifactKind, TaskStatus, TaskType } from '@fcloud/shared';
 import { TERMINAL_STATUSES, isTerminal } from '@fcloud/shared';
 
 export interface TaskRow {
@@ -107,7 +107,7 @@ export interface Db {
   /** 写一条产物索引。 */
   insertArtifact(opts: {
     taskId: string;
-    kind: 'site' | 'video' | 'docx' | 'xlsx' | 'report' | 'src' | 'upload' | 'screenshot';
+    kind: ArtifactKind;
     bucket: string;
     objectKey: string;
     size: number;

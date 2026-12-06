@@ -43,6 +43,7 @@ export const CONTENT_TYPES: Record<string, string> = {
   // 点「打开」时下载而不是用 Office / 预览器打开。
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 
 /** 按文件名取 Content-Type；未知扩展名退回 octet-stream（宁可下载也不猜错）。 */
@@ -108,7 +109,7 @@ export interface ObjectStore {
   /** 读对象；不存在返回 null。 */
   get(key: { bucket: string; objectKey: string }): Promise<Uint8Array | null>;
   /** 写对象。 */
-  put(key: { bucket: string; objectKey: string; body: Uint8Array; contentType?: string }): Promise<void>;
+  put(key: { bucket: string; objectKey: string; body: Uint8Array; contentType?: string; contentDisposition?: string }): Promise<void>;
   /** 把沙箱目录打成 tar.gz（排除 node_modules / .git / 缓存 / 大媒体文件）后上传到 src。 */
   uploadSourceArchive(sandbox: Sandbox, opts: { conversationId: string }): Promise<{ key: string; size: number }>;
   /** 恢复源码到沙箱（对象不存在时返回 false）。 */
@@ -172,7 +173,13 @@ export function createObjectStore(opts: {
     maxAttempts: 5, // 见 retryOnClockSkew 的说明
   });
 
-  const putBytes = async (bucket: string, objectKey: string, body: Uint8Array, contentType?: string): Promise<void> => {
+  const putBytes = async (
+    bucket: string,
+    objectKey: string,
+    body: Uint8Array,
+    contentType?: string,
+    contentDisposition?: string,
+  ): Promise<void> => {
     await retryOnClockSkew(() =>
       client.send(
         new PutObjectCommand({
@@ -180,6 +187,7 @@ export function createObjectStore(opts: {
           Key: objectKey,
           Body: body,
           ...(contentType ? { ContentType: contentType } : {}),
+          ...(contentDisposition ? { ContentDisposition: contentDisposition } : {}),
         }),
       ),
     );
@@ -213,7 +221,9 @@ export function createObjectStore(opts: {
         const body = new Uint8Array(data);
         const key = `${prefix.replace(/\/+$/, '')}/${rel}`;
         const contentType = contentTypeFor(rel);
-        await putBytes(bucket, key, body, contentType);
+        // 下载类文件带 attachment：跨源时浏览器会忽略 <a download>，PDF 否则会内嵌打开。
+        const contentDisposition = /\.(pptx|pdf)$/i.test(rel) ? 'attachment' : undefined;
+        await putBytes(bucket, key, body, contentType, contentDisposition);
         uploaded.push({ key, size: body.byteLength, contentType });
       }
       return uploaded;
@@ -232,8 +242,8 @@ export function createObjectStore(opts: {
       }
     },
 
-    async put({ bucket, objectKey, body, contentType }) {
-      await putBytes(bucket, objectKey, body, contentType);
+    async put({ bucket, objectKey, body, contentType, contentDisposition }) {
+      await putBytes(bucket, objectKey, body, contentType, contentDisposition);
     },
 
     async uploadSourceArchive(sandbox, { conversationId }) {

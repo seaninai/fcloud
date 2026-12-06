@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { TASK_TYPES } from '@fcloud/shared';
-import { DOCX_SYSTEM_PROMPT, SITE_SYSTEM_PROMPT, VIDEO_SYSTEM_PROMPT, XLSX_SYSTEM_PROMPT, systemPromptForTask } from './prompts.js';
+import {
+  DOCX_SYSTEM_PROMPT,
+  SITE_SYSTEM_PROMPT,
+  SLIDES_SYSTEM_PROMPT,
+  VIDEO_SYSTEM_PROMPT,
+  XLSX_SYSTEM_PROMPT,
+  systemPromptForTask,
+} from './prompts.js';
 import { OFFICE_SOFT_TURN_LIMIT, SOFT_LIMIT_INSTRUCTION } from './loop.js';
 import { NOTES_SECTIONS, notesInstructions } from './notes.js';
 
@@ -23,10 +30,11 @@ describe('systemPromptForTask', () => {
     expect(p).toContain('remotion still');
   });
 
-  it('docx / xlsx / video 各有专用提示词，其余沿用站点提示词', () => {
+  it('docx / xlsx / slides / video 各有专用提示词，review 沿用站点提示词', () => {
     const base: Record<string, string> = {
       docx: DOCX_SYSTEM_PROMPT,
       xlsx: XLSX_SYSTEM_PROMPT,
+      slides: SLIDES_SYSTEM_PROMPT,
       video: VIDEO_SYSTEM_PROMPT,
     };
     for (const t of TASK_TYPES) {
@@ -52,6 +60,39 @@ describe('systemPromptForTask', () => {
   });
 });
 
+describe('slides 提示词：真实 .pptx，不再做网页 deck', () => {
+  it('要求用沙箱预装的 helper 生成 .pptx，并禁止 index.html / npm i', () => {
+    const p = systemPromptForTask('slides');
+    expect(p.startsWith(SLIDES_SYSTEM_PROMPT)).toBe(true);
+    expect(p).toContain('/workspace/dist/');
+    expect(p).toContain('.pptx');
+    expect(p).toContain('/opt/pptx/build.mjs');
+    expect(p).toContain('不要做网页');
+    expect(p).toContain('不要生成 index.html');
+    expect(p).toContain('不要 `npm i pptxgenjs`');
+    // 16:9 / 中文字体 / 表格 / 图表 / 不要塞满
+    expect(p).toContain('16:9');
+    expect(p).toContain('Noto Sans CJK SC');
+    expect(p).toContain('table');
+    expect(p).toContain('chart');
+    expect(p).toContain('不要把整页塞满文字');
+  });
+
+  it('页数 N±1、版式最多 1 轮（与 docx #135 的口径一致）', () => {
+    expect(SLIDES_SYSTEM_PROMPT).toContain('N±1');
+    expect(SLIDES_SYSTEM_PROMPT).toContain('最多做 1 轮');
+    expect(SLIDES_SYSTEM_PROMPT).toContain('不要为了「正好 N 页」');
+    expect(SLIDES_SYSTEM_PROMPT).toContain('最多 1 轮');
+  });
+
+  it('不混入站点提示词的交付要求（dist/index.html、Vite、390px）', () => {
+    // 允许出现「不要生成 index.html」这句禁令，但不能把 dist/index.html 当成交付物。
+    expect(SLIDES_SYSTEM_PROMPT).not.toContain('dist/index.html');
+    expect(SLIDES_SYSTEM_PROMPT).not.toContain('Vite');
+    expect(SLIDES_SYSTEM_PROMPT).not.toContain('390px');
+  });
+});
+
 describe('docx 提示词的省钱要求（issue #135）', () => {
   // 线上实测一次 2 页 Word 用了 78.5 万 tokens_in、23–35 轮，大半是在「把 3 页压成正好 2 页」。
   // 下面三条是针对性约束，缺任何一条都可能让模型重新陷入反复微调。
@@ -73,10 +114,11 @@ describe('softTurnLimit：Office 任务的轮数软上限（issue #135）', () =
   it('默认值只对 docx / xlsx 生效，其它类型是 0（不干扰 site / video）', () => {
     // 通过 runAgent 的解析规则验证：office 类型 → 12；其余 → 0
     const resolve = (taskType: string): number =>
-      taskType === 'docx' || taskType === 'xlsx' ? OFFICE_SOFT_TURN_LIMIT : 0;
+      taskType === 'docx' || taskType === 'xlsx' || taskType === 'slides' ? OFFICE_SOFT_TURN_LIMIT : 0;
     expect(resolve('docx')).toBe(12);
     expect(resolve('xlsx')).toBe(12);
-    for (const t of ['site', 'slides', 'video', 'review']) expect(resolve(t)).toBe(0);
+    expect(resolve('slides')).toBe(12);
+    for (const t of ['site', 'video', 'review']) expect(resolve(t)).toBe(0);
   });
 
   it('软上限是 12 轮（与提示词里写的「12 轮以内」一致）', () => {

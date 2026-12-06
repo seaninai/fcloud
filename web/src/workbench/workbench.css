@@ -209,6 +209,9 @@ html:not(.dark) .wb-hdr .wb-incog { color: rgb(var(--gold)); background: rgb(var
 .wb .wb-office-shot { position: relative; flex: 0 0 100%; height: clamp(128px, 42cqw, 240px); overflow: hidden; border: 1px solid rgb(var(--edge)); border-radius: 10px; background: rgb(var(--sunken)); cursor: zoom-in; }
 .wb-office-shot img { position: absolute; inset: 0 auto auto 0; display: block; width: 100%; height: auto; }
 .wb-office-shot.sheet img { inset: 0; height: 100%; padding: 10px; object-fit: contain; }
+/* slides 首页预览固定 16:9，先占位再加载，避免图片出来时把卡片顶开 */
+.wb-office-shot.slide { height: auto; aspect-ratio: 16 / 9; }
+.wb-office-shot.slide img { inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .wb-office-shot span { position: absolute; inset: 8px 8px auto auto; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid rgb(var(--edge)); border-radius: 8px; background: rgb(var(--card)); color: rgb(var(--ink)); }
 .wb-office-shot:hover span { color: rgb(var(--gold-soft)); }
 .wb-card .ok { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid rgb(var(--lift) / .05); font-size: 11.5px; color: rgb(var(--jade)); }

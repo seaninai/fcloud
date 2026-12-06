@@ -172,17 +172,20 @@ export function infraFailureReport(reason: string): BrowserVerifyReport {
 export function summarize(checks: VerifyCheck[]): { ok: boolean; summary: string } {
   const failed = checks.filter((c) => !c.ok);
   if (failed.length === 0) {
-    // 文档类（issue #44）的成功文案不该是「页面在桌面和手机上都能打开」。
+    // 文档 / 演示文稿类（issue #44 / 2026-12 slides）的成功文案不该是「页面…」。
+    const isSlides = checks.some((c) => c.name.startsWith('verify.slides.'));
     const isOffice = checks.some((c) => c.name.startsWith('verify.docx.') || c.name.startsWith('verify.xlsx.'));
     return {
       ok: true,
-      summary: isOffice
-        ? 'FinalCheck 验收通过：文件能正常打开，内容非空，已生成预览图。'
-        : 'FinalCheck 验收通过：页面在桌面和手机上都能正常打开，没有报错。',
+      summary: isSlides
+        ? 'FinalCheck 验收通过：PPTX 能正常打开，页数符合要求，每页都有内容，中文字体正常，已生成 PDF 与预览图。'
+        : isOffice
+          ? 'FinalCheck 验收通过：文件能正常打开，内容非空，已生成预览图。'
+          : 'FinalCheck 验收通过：页面在桌面和手机上都能正常打开，没有报错。',
     };
   }
   // 挑最严重的一条当总结：优先溢出 / 网络，其次 console
-  const priority = ['overflow', 'network', 'links', 'video', 'console', 'open'];
+  const priority = ['overflow', 'network', 'links', 'video', 'blank', 'font', 'pages', 'pdf', 'aspect', 'preview', 'console', 'open'];
   const worst =
     [...failed].sort((a, b) => {
       const ai = priority.findIndex((p) => a.name.endsWith(p));
@@ -205,8 +208,14 @@ export function buildFixPrompt(report: BrowserVerifyReport): string {
   lines.push('');
   lines.push('要求：');
   lines.push('- 只改导致上面问题的文件，不要重写整个项目。');
-  lines.push('- 手机宽度（390px）下不许出现横向滚动条；用相对路径引用资源，不要以 `/` 开头。');
-  lines.push('- 修完不用自己跑浏览器，直接收尾即可。');
+  if (report.checks.some((c) => c.name.startsWith('verify.slides.'))) {
+    lines.push('- 改 `/workspace/deck.json` 后重新跑 `node /opt/pptx/build.mjs /workspace/deck.json "/workspace/dist/<标题>.pptx"`；不要做网页。');
+    lines.push('- 页数按用户要求允许 ±1；每页保留标题和要点，不要把整页塞满文字；中文字体由 helper 固定为 Noto Sans CJK SC。');
+    lines.push('- 版式只调这一轮，改完直接收尾，不要反复数页数。');
+  } else {
+    lines.push('- 手机宽度（390px）下不许出现横向滚动条；用相对路径引用资源，不要以 `/` 开头。');
+    lines.push('- 修完不用自己跑浏览器，直接收尾即可。');
+  }
   return lines.join('\n');
 }
 

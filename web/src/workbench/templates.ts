@@ -28,7 +28,7 @@ export interface Template {
 
 export const KIND_META: Record<TemplateKind, { label: string; action: string; hint: string; ready: boolean }> = {
   site: { label: '网页', action: '做网页', hint: '能直接访问的网站', ready: true },
-  slides: { label: 'PPT', action: '做 PPT', hint: '网页版演示文稿', ready: true },
+  slides: { label: 'PPT', action: '做 PPT', hint: '可下载的 .pptx（同时生成 PDF）', ready: true },
   // issue #79：视频已上线（Remotion 渲染 mp4，页面可播放）
   video: { label: '视频', action: '做视频', hint: '可播放的 .mp4', ready: true },
   // issue #44 已落地：docx / xlsx 能真实生成、验收并下载，这里随之开放
@@ -46,10 +46,10 @@ const COMMON_SITE = `
 
 const COMMON_SLIDES = `
 通用要求：
-- 做成网页版演示文稿：dist/index.html 打开即是第 1 页，16:9 画布居中缩放，←/→、空格、点击翻页，右下角页码，URL hash 记住当前页（#/3）。
-- 每页只讲一件事：一个标题 + 不超过 5 条要点或一张图表；图表用 SVG 手绘，不用外部库。
-- 手机竖屏时画布等比缩小、可左右滑动翻页。
-- 文案按我给的变量写成正式、简洁的中文。`;
+- 交付一个真实的 PowerPoint 文件（.pptx，16:9），不是网页：每页标题 + 2~5 条要点；有数据时用表格或图表，不要整页塞满文字。
+- 中文字体用 Noto Sans CJK SC；文案按我给的变量写成正式、简洁的中文，不要留英文占位。
+- 「约 N 页」允许 ±1 页；版式最多调 1 轮，不要为了正好 N 页反复微调。
+- 第一页是封面；总页数包含封面与结束页。`;
 
 // issue #79：和 worker/src/agent/prompts.ts 的 VIDEO_SYSTEM_PROMPT 对齐——
 // 720p、30fps、交付 dist/video.mp4、Noto Sans CJK SC、不联网取素材。
@@ -278,7 +278,7 @@ App 名：[App 名]
 主要成果：[3 条]
 问题与下一步：[2–3 条]
 
-页面：封面 → 目录 → 核心数据（大数字页）→ 成果 3 页（每页一条，配 SVG 图表）→ 问题分析 → 下一步计划（时间轴）→ 需要的支持 → 结束页。${COMMON_SLIDES}`,
+页面：封面 → 目录 → 核心数据（表格）→ 成果 3 页（每页一条，配图表）→ 问题分析 → 下一步计划（时间轴用要点表达）→ 需要的支持 → 结束页。${COMMON_SLIDES}`,
   },
   {
     id: 'deck-pitch', kind: 'slides', style: 'cinematic-dark', name: '创业路演', desc: '问题、方案、市场、商业模式、团队、融资',
@@ -293,7 +293,7 @@ App 名：[App 名]
 团队：[核心成员]
 融资需求：[金额与用途]
 
-页面：封面 → 问题 → 解决方案 → 产品演示（HTML 画界面示意）→ 市场规模（同心圆图）→ 商业模式 → 竞品对比（表格）→ 进展与数据 → 团队 → 融资计划 → 联系方式。${COMMON_SLIDES}`,
+页面：封面 → 问题 → 解决方案 → 产品演示（要点 + 表格描述界面）→ 市场规模（图表）→ 商业模式 → 竞品对比（表格）→ 进展与数据 → 团队 → 融资计划 → 联系方式。${COMMON_SLIDES}`,
   },
   {
     id: 'deck-lesson', kind: 'slides', style: 'warm-editorial', name: '课程课件', desc: '知识讲解 + 例题 + 课堂小测',
@@ -304,7 +304,7 @@ App 名：[App 名]
 学生：[年级 / 背景]
 知识点：[3–4 个知识点]
 
-页面：封面 → 学习目标 → 每个知识点 2 页（讲解页 + 例题页）→ 课堂小测 2 页（选择题，点选项立即显示对错）→ 小结 → 课后作业。图示用 SVG。${COMMON_SLIDES}`,
+页面：封面 → 学习目标 → 每个知识点 2 页（讲解页 + 例题页）→ 课堂小测 2 页（题目与答案要点）→ 小结 → 课后作业。图示用表格或图表。${COMMON_SLIDES}`,
   },
   {
     id: 'deck-launch', kind: 'slides', style: 'neon-brutalist', name: '产品发布会', desc: '新品亮点、参数、价格与上市时间',
@@ -316,7 +316,7 @@ App 名：[App 名]
 关键参数：[参数列表]
 价格与上市时间：[价格、日期]
 
-页面：开场（只有产品名，巨大字号）→ 为什么做它 → 三个卖点各一页（大标题 + CSS 画的产品示意）→ 参数对比表 → 使用场景 → 价格与版本 → 上市时间 → 结束页。${COMMON_SLIDES}`,
+页面：开场（产品名 + 一句副标题）→ 为什么做它 → 三个卖点各一页（大标题 + 要点）→ 参数对比表 → 使用场景 → 价格与版本 → 上市时间 → 结束页。${COMMON_SLIDES}`,
   },
 
   // ---------------- 文档（#44 支持后开放） ----------------
@@ -466,7 +466,17 @@ App 名：[App 名]
   },
 ];
 
-/** 发给模型的完整提示词 = 场景 + 设计规范。输入框里也显示完整内容，用户能看到、能改。 */
-export const fullPrompt = (template: Template): string => template.style ? `${template.prompt.trim()}${styleSpec(template.style)}` : template.prompt.trim();
+/**
+ * 发给模型的完整提示词 = 场景 + 设计规范。输入框里也显示完整内容，用户能看到、能改。
+ *
+ * slides 不追加网页 CSS 规范（styleSpec）：PPTX 的版式由 worker 的 helper 固定，
+ * 再塞 HTML/CSS 规则只会把模型带回「做网页」的老路；只保留模板的强调色。
+ */
+export const fullPrompt = (template: Template): string => {
+  if (template.kind === 'slides') {
+    return `${template.prompt.trim()}\n\n配色强调色：${template.palette[2]}（写进 deck.json 的 theme.accent，不带 #）。`;
+  }
+  return template.style ? `${template.prompt.trim()}${styleSpec(template.style)}` : template.prompt.trim();
+};
 
 export const templatesOf = (kind: TemplateKind): Template[] => TEMPLATES.filter((template) => template.kind === kind);

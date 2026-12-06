@@ -165,6 +165,12 @@ jobs:
           SANDBOX_INT_TEST: '1'
           SANDBOX_TEST_IMAGE: fcloud-sandbox-e2e:latest
 
+      - name: PPTX 验收（真实 Docker 沙箱）
+        run: npm run -w worker test:int -- src/verify/slides.int.test.ts
+        env:
+          SANDBOX_INT_TEST: '1'
+          SANDBOX_TEST_IMAGE: fcloud-sandbox-e2e:latest
+
       - name: 视频抽帧验收（真实 Docker 沙箱）
         run: npm run -w worker test:int -- src/verify/video.int.test.ts
         env:

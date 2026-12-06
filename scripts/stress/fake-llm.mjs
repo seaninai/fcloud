@@ -89,6 +89,16 @@ const SLIDES_HTML = `<!doctype html>
 </html>
 `;
 
+const SLIDES_SPEC = {
+  title: '一杯咖啡的旅程',
+  subtitle: '压测演示稿',
+  slides: [
+    { title: '一杯咖啡的旅程', subtitle: '压测演示稿' },
+    { title: '产地', bullets: ['高海拔慢熟豆更紧实', '水洗处理带来干净酸质'] },
+    { title: '冲煮', bullets: ['固定粉水比与水温', '每次只改一个变量'], table: { headers: ['参数', '值'], rows: [['粉水比', '1:15'], ['水温', '92°C']] } },
+  ],
+};
+
 const DOCX_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>压测周报</title></head>
@@ -186,16 +196,22 @@ function plan(type, turn, allowTools) {
     if (turn === 1) return { kind: 'tool', name: 'exec', args: { cmd: DOCX_CONVERT, timeout_ms: 120_000 } };
     return { kind: 'text', text: 'Word 文档已生成到 /workspace/dist/report.docx。' };
   }
-  // site / slides：都按 index.html 交付
+  if (type === 'slides') {
+    if (turn === 0) {
+      return { kind: 'tool', name: 'write_file', args: { path: '/workspace/deck.json', content: JSON.stringify(SLIDES_SPEC, null, 2) } };
+    }
+    if (turn === 1) {
+      return {
+        kind: 'tool',
+        name: 'exec',
+        args: { cmd: 'node /opt/pptx/build.mjs /workspace/deck.json "/workspace/dist/压测演示.pptx"', timeout_ms: 120_000 },
+      };
+    }
+    return { kind: 'text', text: '已完成 slides 任务，产物在 /workspace/dist/压测演示.pptx。' };
+  }
+  // site
   if (turn === 0) {
-    return {
-      kind: 'tool',
-      name: 'write_file',
-      args: {
-        path: '/workspace/dist/index.html',
-        content: type === 'slides' ? SLIDES_HTML : SITE_HTML,
-      },
-    };
+    return { kind: 'tool', name: 'write_file', args: { path: '/workspace/dist/index.html', content: SITE_HTML } };
   }
   return { kind: 'text', text: `已完成 ${type} 任务，产物在 /workspace/dist/index.html。` };
 }
