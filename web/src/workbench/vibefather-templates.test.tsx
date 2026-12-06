@@ -8,6 +8,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TemplatePicker } from './panels.js';
+import { TEMPLATE_DEMOS } from './template-demos.js';
 import { TEMPLATES, fullPrompt, templatesOf, type Template } from './templates.js';
 
 const PUBLIC_FILES = Object.keys(import.meta.glob('../../public/templates/*.webp')).map((path) =>
@@ -64,8 +65,11 @@ describe('置顶的 VibeFather 免费模板', () => {
 
   it('预览图直接显示，不需要本地演示站', () => {
     const { container } = render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={vi.fn()} onClose={vi.fn()} />);
-    const img = container.querySelector('img[src="/templates/perfume-product-page.webp"]');
-    expect(img).not.toBeNull();
+    for (const id of IDS) {
+      // 这 8 个模板没有本地演示目录，缩略图仍必须显示真实封面
+      expect(TEMPLATE_DEMOS.has(id)).toBe(false);
+      expect(container.querySelector(`img[src="/templates/${id}.webp"]`)).not.toBeNull();
+    }
   });
 
   it('没有 style 的模板，fullPrompt 不追加任何风格规范', () => {
