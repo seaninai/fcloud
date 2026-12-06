@@ -22,7 +22,14 @@ export interface ConversationOptions {
   redis: Redis;
   amqpUrl: string;
   /** issue #43：对话回合用的轻量 LLM 配置（缺失时对话回合返回一句人话错误）。 */
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    silenceTimeoutMs?: number;
+    timeoutMs?: number;
+  };
   /** 全站每日 token 上限（总闸，与 worker 同一个 key）。 */
   dailyTokenBudget: number;
   /**

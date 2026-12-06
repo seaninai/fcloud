@@ -45,7 +45,14 @@ export interface TurnRunnerOptions {
   mysql: Pool;
   redis: Redis;
   amqpUrl: string;
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    silenceTimeoutMs?: number;
+    timeoutMs?: number;
+  };
   /** 全站每日 token 上限（总闸，与 worker 同一个 key，超了对话回合也不再调模型）。 */
   dailyTokenBudget: number;
   /** 单个用户每日 token 额度（issue #77；不传则不做用户级限制，只受全站总闸约束）。 */
@@ -57,7 +64,7 @@ export interface TurnRunnerOptions {
   context?: { contextWindow?: number; historyBudgetRatio?: number };
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
-  /** 单回合总超时（毫秒），默认 60s（与 chat-llm 的默认一致）。 */
+  /** 兼容旧调用；线上保护由 chat-llm 的静默看门狗（CHAT_SILENCE_TIMEOUT_MS，默认 180s）负责。 */
   timeoutMs?: number;
 }
 
@@ -383,7 +390,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         },
       },
     );
-    // 注意：runTurn 内部有 60s 超时保护，这里不再额外计时
+    // 注意：runTurn 内部用静默看门狗（默认 180s 无数据才 abort），这里不再额外计时
     reply = outcome.text;
     build = outcome.build;
     usage = outcome.usage;

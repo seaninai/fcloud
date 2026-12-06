@@ -80,8 +80,16 @@ export interface ChatCompleteOptions {
    */
   onReasoning?: (delta: string) => void;
   signal?: AbortSignal;
-  /** 请求超时（毫秒），默认 60s。 */
+  /**
+   * 总超时（毫秒）。0 / 不传 = 不设总时长（FinalCheck 的口径：长任务/长提示词不按整回合墙钟杀）。
+   * 保留给测试 / 特殊调用方；线上默认 0。
+   */
   timeoutMs?: number;
+  /**
+   * 静默超时（毫秒）：连续这么久**一个数据块都没收到**才 abort；收到任何 chunk（正文、
+   * reasoning、SSE 心跳）就重置。默认 180s；0 关闭。这是防「网关挂死」的主保护。
+   */
+  silenceTimeoutMs?: number;
 }
 
 export class ChatLlmError extends Error {
@@ -213,8 +221,11 @@ export function toolSchemaFor(name: ToolName): unknown {
   }
 }
 
-/** 解析 SSE：逐行读 `data: {...}`，返回每个 JSON 对象。 */
-async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<Record<string, unknown>> {
+/** 解析 SSE：逐行读 `data: {...}`，返回每个 JSON 对象。onActivity 在每个原始 chunk 到达时触发。 */
+async function* readSse(
+  body: ReadableStream<Uint8Array>,
+  onActivity?: () => void,
+): AsyncGenerator<Record<string, unknown>> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -222,6 +233,7 @@ async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<Record
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      onActivity?.();
       buffer += decoder.decode(value, { stream: true });
       let index = buffer.indexOf('\n');
       while (index >= 0) {
@@ -275,9 +287,30 @@ interface StreamDelta {
  */
 export async function runChatTurn(opts: ChatCompleteOptions): Promise<ChatTurnOutcome> {
   const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-  const timeoutMs = opts.timeoutMs ?? 60_000;
+  // FinalCheck 的口径：不按整回合总时长杀，只杀「连续 N 秒零字节」。思考模型可能
+  // 推理很久，但只要还在吐 chunk（正文/reasoning/心跳）就继续等。
+  const timeoutMs = opts.timeoutMs ?? 0;
+  const silenceTimeoutMs = opts.silenceTimeoutMs ?? 180_000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  let silenceHit = false;
+  let totalHit = false;
+  const touchSilence = (): void => {
+    if (silenceTimeoutMs <= 0) return;
+    if (silenceTimer) clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(() => {
+      silenceHit = true;
+      controller.abort();
+    }, silenceTimeoutMs);
+  };
+  touchSilence();
+  if (timeoutMs > 0) {
+    totalTimer = setTimeout(() => {
+      totalHit = true;
+      controller.abort();
+    }, timeoutMs);
+  }
   // 外部 signal 也要能取消
   if (opts.signal) {
     if (opts.signal.aborted) controller.abort();
@@ -320,7 +353,7 @@ export async function runChatTurn(opts: ChatCompleteOptions): Promise<ChatTurnOu
     }
     if (!res.body) throw new ChatLlmError('大模型没有返回内容');
 
-    for await (const chunk of readSse(res.body)) {
+    for await (const chunk of readSse(res.body, touchSilence)) {
       // usage 在最后一个 chunk 里（stream_options.include_usage）
       const u = (chunk as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage;
       if (u) {
@@ -373,11 +406,20 @@ export async function runChatTurn(opts: ChatCompleteOptions): Promise<ChatTurnOu
       }
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new ChatLlmError('对话回合超时或已取消');
+    if ((e as Error).name === 'AbortError') {
+      if (silenceHit) {
+        throw new ChatLlmError(`对话回合等待模型响应超过 ${Math.round(silenceTimeoutMs / 1000)} 秒（网关无数据）`);
+      }
+      if (totalHit) {
+        throw new ChatLlmError(`对话回合超时（${Math.round(timeoutMs / 1000)} 秒）`);
+      }
+      throw new ChatLlmError('对话回合已取消');
+    }
     if (e instanceof ChatLlmError) throw e;
     throw new ChatLlmError('大模型请求失败', (e as Error).message);
   } finally {
-    clearTimeout(timer);
+    if (silenceTimer) clearTimeout(silenceTimer);
+    if (totalTimer) clearTimeout(totalTimer);
   }
 
   // 解析工具调用参数：按 id 聚合后逐个解析。

@@ -197,8 +197,10 @@ export interface TurnHandlers {
   done: (result: { status: 'done' | 'failed'; taskId: string | null; error?: string }) => void;
 }
 
-/** 回合超过这么久还没收到 done，就当它结束了（api 重启等情况下不让界面一直转圈）。 */
-const turnDeadline = 120_000;
+/** 回合超过这么久还没收到 done，就当它结束了（api 重启等情况下不让界面一直转圈）。
+ *  真正的超时由 api 的静默看门狗（默认 180s 无数据）发 failed done；这里只做 10 分钟的兜底，
+ *  不能比它短，否则长提示词的正常回合会被前端先关掉。 */
+const turnDeadline = 10 * 60_000;
 
 export function subscribeToTurn(turnId: string, conversationId: string, handlers: TurnHandlers): () => void {
   let latestSequence = 0;
