@@ -82,6 +82,8 @@ queued ──▶ running ──▶ verifying ──▶ done
   2. 任务结束（写入终态）之后才 ack。
   3. 沙箱容量不足（`SandboxCapacityError`，issue #109）：**不 ack**，消息留在 worker 手里；任务状态回到 `queued`（`started_at` 清空，`/api/tasks/:id/queue` 因此仍显示排队位置），worker 内按退避（5s→30s）原地重试创建沙箱，同一队列内先来先做。超过上限（默认 30 分钟）才退回旧流程：`attempt` 保持不变发到 `fcloud.retry`，然后 ack 原消息。
   4. 其他异常：`attempt < 3` → `attempt+1` 发到 `fcloud.retry`；否则写 `failed`。
+  5. **崩溃重投（broker redelivery）也计入尝试次数**（2026-12-06 崩溃实验）：worker 被 SIGKILL 后消息回队列、`redelivered=true`，新 worker 接管重做时把 `tasks.attempt` **加一**（`GREATEST(attempt, 消息attempt) + 1`）。累计超过 `MAX_TASK_ATTEMPTS`（3）时**不再建沙箱、直接写 `failed`**（错误文案「任务多次中断、自动重做了几次仍未完成，已停止重试」）。
+     不加这一条时：崩溃重投不走上面第 4 条，`attempt` 一直是 1，`attempt < 3` 永远成立 → worker 反复崩就能无限重跑、无限烧 token（线上崩溃实验复现）。
 
 `fcloud.retry` 的声明：`{ durable: true, arguments: { "x-message-ttl": 30000, "x-dead-letter-exchange": "", "x-dead-letter-routing-key": "fcloud.tasks" } }`。（视频任务重试也回 `fcloud.tasks`，worker 收到 `type=video` 时再转发到 `fcloud.render`。）
 
