@@ -65,7 +65,10 @@ interface RecordedOp {
 }
 
 /** 按 ops.withOp 的契约做假实现：执行 fn → 按 ok 回调判定 → 回传实测值。 */
-function fakeWithOp(recorded: RecordedOp[], metrics: OpMetrics = { cpuMs: 12_345, memPeakBytes: 678_000_000, wallMs: 4_321 }) {
+function fakeWithOp(
+  recorded: RecordedOp[],
+  metrics: OpMetrics = { cpuMs: 12_345, memPeakBytes: 678_000_000, memDeltaBytes: 12_000_000, wallMs: 4_321 },
+) {
   return async <T>(input: RecordedOp & { onMeasured?: (m: OpMetrics) => void }, fn: () => Promise<T>): Promise<T> => {
     const result = await fn();
     recorded.push({ kind: input.kind, detail: input.detail ?? null, ok: input.ok });

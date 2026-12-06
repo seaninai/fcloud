@@ -14,7 +14,9 @@ import {
   compactCommand,
   createOpsRecorder,
   isHeavyExec,
+  memDeltaBetween,
   OP_KINDS,
+  resolveDetail,
   type OpKind,
 } from './ops.js';
 import type { Db } from '../db/mysql.js';
@@ -234,7 +236,7 @@ describe('buildOpMetrics', () => {
         end: { cpuUseMicros: 1_500_000, memPeakBytes: 200 },
         wallMs: 1000,
       }),
-    ).toEqual({ cpuMs: 1000, memPeakBytes: 200, wallMs: 1000 });
+    ).toEqual({ cpuMs: 1000, memPeakBytes: 200, memDeltaBytes: 100, wallMs: 1000 });
   });
 
   it('计数回绕（end < start）→ cpuMs null', () => {
@@ -245,6 +247,145 @@ describe('buildOpMetrics', () => {
   it('非法 wallMs → null', () => {
     expect(buildOpMetrics({ wallMs: Number.NaN }).wallMs).toBeNull();
     expect(buildOpMetrics({ wallMs: -5 }).wallMs).toBeNull();
+  });
+});
+
+// 迁移 013：mem_peak_bytes 是累计峰值（单调不减），所以「这一步自己用了多少」要看 delta。
+describe('memDeltaBetween（验收段自己涨了多少）', () => {
+  it('两端都读到 → 差值', () => {
+    expect(memDeltaBetween(100_000_000, 536_870_912)).toBe(436_870_912);
+  });
+
+  it('没涨是有效值 0（不是 null）', () => {
+    expect(memDeltaBetween(536_870_912, 536_870_912)).toBe(0);
+  });
+
+  it('任一端读不到 → null', () => {
+    expect(memDeltaBetween(null, 100)).toBeNull();
+    expect(memDeltaBetween(100, null)).toBeNull();
+    expect(memDeltaBetween(null, null)).toBeNull();
+  });
+
+  it('end < start（换了沙箱 / 计数器重置）→ null，不记负数', () => {
+    expect(memDeltaBetween(200, 100)).toBeNull();
+  });
+
+  it('非有限数 → null', () => {
+    expect(memDeltaBetween(Number.NaN, 100)).toBeNull();
+    expect(memDeltaBetween(100, Number.POSITIVE_INFINITY)).toBeNull();
+  });
+});
+
+// 2026-12-06：verify_* 的 detail 原来恒为 NULL，线上查不出「为什么失败」。
+describe('detail 函数：把失败原因写进 task_ops（内存顶格调查）', () => {
+  it('resolveDetail：字符串原样、null 原样、函数用 result + error 求值', () => {
+    const warns: string[] = [];
+    const logger = { warn: (m: string) => warns.push(m) };
+    expect(resolveDetail(undefined, 'r', null, 'verify_browser', logger)).toBeNull();
+    expect(resolveDetail('固定说明', 'r', null, 'verify_browser', logger)).toBe('固定说明');
+    expect(resolveDetail((r) => `结果=${String(r)}`, 'ok', null, 'verify_browser', logger)).toBe('结果=ok');
+    expect(resolveDetail((_r, e) => `错误=${(e as Error).message}`, 'ok', new Error('起不来'), 'verify_browser', logger))
+      .toBe('错误=起不来');
+  });
+
+  it('detail 函数抛错只 warn，返回 null（不影响任务）', () => {
+    const warns: string[] = [];
+    const logger = { warn: (m: string) => warns.push(m) };
+    const out = resolveDetail(() => { throw new Error('函数炸了'); }, 'r', null, 'verify_browser', logger);
+    expect(out).toBeNull();
+    expect(warns.some((w) => w.includes('detail'))).toBe(true);
+  });
+
+  it('withOp：fn 抛错时 detail 能拿到异常文本，且落库为 ok=false', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([{ cpuUseMicros: 0, memPeakBytes: null }]);
+
+    await expect(
+      recorder.withOp(
+        { taskId: 't', kind: 'verify_browser', sandbox, detail: (_r, e) => (e as Error).message },
+        async () => {
+          throw new Error('验收脚本执行失败（exit 1）：VERIFY_ERROR');
+        },
+      ),
+    ).rejects.toThrow('验收脚本执行失败');
+
+    expect(written[0]).toMatchObject({ ok: false, detail: '验收脚本执行失败（exit 1）：VERIFY_ERROR' });
+  });
+
+  it('withOp：页面不合格时 detail 能拿到返回值里的第一条 failed check', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([{ cpuUseMicros: 0, memPeakBytes: null }]);
+
+    await recorder.withOp(
+      {
+        taskId: 't',
+        kind: 'verify_browser',
+        sandbox,
+        ok: (r) => (r as { ok: boolean }).ok,
+        detail: (r) => (r as { checks: Array<{ name: string; ok: boolean }> }).checks.find((c) => !c.ok)?.name ?? null,
+      },
+      async () => ({ ok: false, checks: [{ name: 'verify.desktop.open', ok: true }, { name: 'verify.mobile.overflow', ok: false }] }),
+    );
+
+    expect(written[0]).toMatchObject({ ok: false, detail: 'verify.mobile.overflow' });
+  });
+
+  it('withOp：通过时 detail 返回 null（不往库里塞无用信息）', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([{ cpuUseMicros: 0, memPeakBytes: null }]);
+
+    await recorder.withOp(
+      { taskId: 't', kind: 'verify_browser', sandbox, detail: () => null },
+      async () => ({ ok: true, checks: [] }),
+    );
+
+    expect(written[0]).toMatchObject({ ok: true, detail: null });
+  });
+
+  it('落库前统一截断到 200 字（detail 函数返回长文本也一样）', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([{ cpuUseMicros: 0, memPeakBytes: null }]);
+
+    await recorder.withOp(
+      { taskId: 't', kind: 'verify_browser', sandbox, detail: () => 'x'.repeat(500) },
+      async () => 'ok',
+    );
+
+    expect(written[0]!.detail!.length).toBeLessThanOrEqual(EXEC_DETAIL_MAX_CHARS);
+  });
+});
+
+// 迁移 013：把 start 的峰值也落库（事后能核对 delta 是否可信）。
+describe('withOp / recordOp 落库内存基线', () => {
+  it('withOp：memStartPeakBytes 是 start 的 peak，memDeltaBytes 是差值', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([
+      { cpuUseMicros: 1_000_000, memPeakBytes: 300_000_000 },
+      { cpuUseMicros: 2_000_000, memPeakBytes: 536_870_912 },
+    ]);
+
+    await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+
+    expect(written[0]).toMatchObject({
+      memPeakBytes: 536_870_912,
+      memStartPeakBytes: 300_000_000,
+      memDeltaBytes: 236_870_912,
+    });
+  });
+
+  it('withOp：start 读不到 → 两列都 null，end 的累计峰值照常记', async () => {
+    const { recorder, written } = harness();
+    const { sandbox } = fakeSandbox([{ cpuUseMicros: null, memPeakBytes: null }, { cpuUseMicros: 5, memPeakBytes: 400 }]);
+
+    await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
+
+    expect(written[0]).toMatchObject({ memPeakBytes: 400, memStartPeakBytes: null, memDeltaBytes: null });
+  });
+
+  it('recordOp：没传 start / end 时两列都是 null（老调用方不受影响）', async () => {
+    const { recorder, written } = harness();
+    await recorder.recordOp({ taskId: 't', kind: 'exec_heavy', wallMs: 6000 });
+    expect(written[0]).toMatchObject({ memStartPeakBytes: null, memDeltaBytes: null });
   });
 });
 

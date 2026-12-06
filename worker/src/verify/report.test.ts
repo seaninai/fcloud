@@ -12,6 +12,7 @@ import {
   shortPath,
   summarize,
   truncate,
+  verifyFailureDetail,
   READY_TIMEOUT_TEXT,
   type BrowserVerifyReport,
   type ViewportReport,
@@ -67,6 +68,53 @@ describe('checksForViewport：把人话写进 detail', () => {
     expect(c.ok).toBe(false);
     expect(c.detail).toContain('/assets/logo.png');
     expect(c.detail).toContain('不存在（404）');
+  });
+});
+
+describe('verifyFailureDetail：把「为什么失败」压进 task_ops.detail', () => {
+  const report = (over: Partial<BrowserVerifyReport> = {}): BrowserVerifyReport => ({
+    ok: true,
+    checks: [],
+    viewports: [],
+    summary: '通过',
+    ...over,
+  });
+
+  it('通过 → null（不往库里塞无用信息）', () => {
+    expect(verifyFailureDetail(report(), null)).toBeNull();
+  });
+
+  it('工具抛错优先：返回异常文本（含 exit 码），不是报告的 summary', () => {
+    expect(verifyFailureDetail(report(), new Error('验收脚本执行失败（exit 1）：VERIFY_ERROR: boom')))
+      .toBe('验收脚本执行失败（exit 1）：VERIFY_ERROR: boom');
+    // 非 Error 也压成字符串
+    expect(verifyFailureDetail(undefined, 'chromium 没能启动')).toBe('chromium 没能启动');
+  });
+
+  it('页面不合格 → 第一条 failed check 的 name（checks 顺序即优先级）', () => {
+    const out = verifyFailureDetail(
+      report({
+        ok: false,
+        checks: [
+          { name: 'verify.desktop.open', ok: true },
+          { name: 'verify.mobile.overflow', ok: false },
+          { name: 'verify.links', ok: false },
+        ],
+        summary: '验收没通过：手机宽度下页面横向溢出 120px（还有 1 项问题）',
+      }),
+      null,
+    );
+    expect(out).toBe('verify.mobile.overflow');
+  });
+
+  it('没有 checks 但不 ok → 退化成 summary（不能返回空）', () => {
+    const out = verifyFailureDetail(report({ ok: false, checks: [], summary: '没有可验收的视频文件' }), null);
+    expect(out).toBe('没有可验收的视频文件');
+  });
+
+  it('返回值形状不认识（null / 字符串）→ null，不抛', () => {
+    expect(verifyFailureDetail(null, null)).toBeNull();
+    expect(verifyFailureDetail('报告', null)).toBeNull();
   });
 });
 

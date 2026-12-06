@@ -58,6 +58,8 @@ export interface RecordOpInput {
 export interface OpMetrics {
   cpuMs: number | null;
   memPeakBytes: number | null;
+  /** 这段自己的内存增量（end.peak - start.peak）；读不到 / 计数器回退时为 null，0 是有效值。 */
+  memDeltaBytes: number | null;
   wallMs: number | null;
 }
 
@@ -71,7 +73,15 @@ export interface WithOpInput {
     | { sampleUsage?(): Promise<SandboxSample>; sampleOom?(): Promise<SandboxOomSample> };
   /** 这步是否成功；传函数则在 fn 返回后判断（验收步骤用它判断 report.ok）。默认 true。 */
   ok?: boolean | ((result: unknown) => boolean);
-  detail?: string | null;
+  /**
+   * 附加说明（写进 task_ops.detail，VARCHAR(200)，自动压成一行并截断）。
+   *
+   * 传函数时在 fn 之后求值，拿到返回值与产生的异常 —— 验收步骤用它把「为什么失败」写进去：
+   *   - 工具抛错（浏览器起不来 / 脚本 exit 1）→ 异常文本；
+   *   - 验收跑完但页面不合格 → 第一条 failed check 的 name。
+   * 函数本身抛错只 warn，不影响 fn 的结果（统计不能反过来搞坏任务）。
+   */
+  detail?: string | null | ((result: unknown, error: unknown) => string | null);
   /**
    * 采样结束后回调这次实测值（issue #114：render_video 要把 CPU / 内存峰值 / 耗时写进工具返回值）。
    * 回调抛错只 warn，不影响 fn 的结果与落库。
@@ -111,10 +121,34 @@ export interface OpsRecorder {
   withOp<T>(input: WithOpInput, fn: () => Promise<T>): Promise<T>;
 }
 
-/** 把命令文本收敛成能存进 VARCHAR(200) 的一行（换行压成空格，超长截断加省略号）。 */
+/**
+ * 把命令文本收敛成能存进 VARCHAR(200) 的一行（换行压成空格，超长截断加省略号）。
+ */
 export function compactCommand(text: string): string {
   const oneLine = text.replace(/\s+/g, ' ').trim();
   return oneLine.length <= EXEC_DETAIL_MAX_CHARS ? oneLine : `${oneLine.slice(0, EXEC_DETAIL_MAX_CHARS - 1)}…`;
+}
+
+/**
+ * 求一次 withOp 的 detail（可能是固定值、函数或空）。
+ *
+ * 函数抛错只 warn 并返回 null：统计字段算不出来，不能把一次正常的验收变成失败。
+ */
+export function resolveDetail(
+  detail: WithOpInput['detail'],
+  result: unknown,
+  error: unknown,
+  kind: OpKind,
+  logger: OpsLogger,
+): string | null {
+  if (detail === undefined || detail === null) return null;
+  if (typeof detail === 'string') return detail;
+  try {
+    return detail(result, error);
+  } catch (e) {
+    logger.warn(`计算 ${kind} 的 detail 失败（记 null，不影响任务）：${(e as Error).message}`);
+    return null;
+  }
 }
 
 /**
@@ -127,7 +161,15 @@ export function isHeavyExec(wallMs: number, thresholdMs: number = EXEC_HEAVY_THR
   return Number.isFinite(wallMs) && wallMs > thresholdMs;
 }
 
-/** 由两次采样 + 挂钟时间合成一行 task_ops 的数值部分。 */
+/**
+ * 由两次采样 + 挂钟时间合成一行 task_ops 的数值部分。
+ *
+ * `memPeakBytes` 是**累计峰值**（cgroup 的 memory.peak，单调不减），`memDeltaBytes` 才是
+ * 「这一段自己涨了多少」（迁移 013）。两者不能混用：
+ *   - 看「沙箱最高吃多少」用 memPeakBytes；
+ *   - 看「这一步（比如浏览器验收）自己用了多少」用 memDeltaBytes。
+ * end < start 说明计数器不是同一个沙箱 / 回绕了，按读不到记 null（不写负数）。
+ */
 export function buildOpMetrics(input: {
   start?: SandboxSample | null;
   end?: SandboxSample | null;
@@ -136,11 +178,29 @@ export function buildOpMetrics(input: {
   return {
     cpuMs: cpuMsBetween(input.start?.cpuUseMicros ?? null, input.end?.cpuUseMicros ?? null),
     memPeakBytes: input.end?.memPeakBytes ?? null,
+    memDeltaBytes: memDeltaBetween(input.start?.memPeakBytes ?? null, input.end?.memPeakBytes ?? null),
     wallMs:
       input.wallMs !== null && input.wallMs !== undefined && Number.isFinite(input.wallMs) && input.wallMs >= 0
         ? Math.round(input.wallMs)
         : null,
   };
+}
+
+/**
+ * 两次 memory.peak 的差（这一段自己涨了多少）。
+ *
+ * null 的三种情况都是「读不到」而不是 0：
+ *   - 任一端没采到；
+ *   - end < start（不是同一个沙箱、或计数器被重置）；
+ *   - 值不是有限数。
+ * `0` 是有效值：读到了，这两次之间内存峰值没再涨。
+ */
+export function memDeltaBetween(start: number | null, end: number | null): number | null {
+  if (start === null || end === null) return null;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const delta = end - start;
+  if (delta < 0) return null;
+  return Math.round(delta);
 }
 
 /** 采样一次；失败 / 没有这个方法都返回 null（绝不抛）。 */
@@ -194,6 +254,8 @@ export function createOpsRecorder(
         taskId: input.taskId,
         kind: input.kind,
         ...metrics,
+        // 迁移 013：把基线也存下来，事后能核对 delta 是否可信（start 读不到 → NULL）
+        memStartPeakBytes: input.start?.memPeakBytes ?? null,
         ok: input.ok ?? true,
         detail: input.detail == null ? null : compactCommand(input.detail),
         // undefined（老调用方没传）按「不适用」处理，写成 NULL —— 与「开关关闭」同口径
@@ -243,11 +305,14 @@ export function createOpsRecorder(
     // 但采样与落库的失败必须吞掉。用 try/finally 保证「即使 fn 抛了也记一行」。
     let result: T;
     let failed = false;
+    /** fn 抛出的原始错误：给 detail 函数用（它要能写出「为什么失败」）。 */
+    let failure: unknown = null;
     try {
       result = await fn();
       return result;
     } catch (e) {
       failed = true;
+      failure = e;
       throw e;
     } finally {
       // 先还令牌再记台账：让下一个重活能尽早开始
@@ -278,7 +343,7 @@ export function createOpsRecorder(
         end,
         wallMs,
         ok,
-        detail: input.detail,
+        detail: resolveDetail(input.detail, failed ? undefined : result!, failure, input.kind, logger),
         tokenWaitMs,
         tokenDegraded,
         oomKilled: oom.oomKilled,
