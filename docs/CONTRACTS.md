@@ -352,7 +352,8 @@ interface ExecResult { exitCode: number; stdout: string; stderr: string; duratio
 
 - 沙箱工作目录 `/workspace`，以非 root 用户运行，可访问公网（npm），**不能**访问任何内部服务。
 - 沙箱里**没有任何密钥**。LLM 调用、S3 上传都在 worker 进程里做。
-- `site`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx`、`slides` 使用 `office`（1Gi / 0.5 核；`slides` 要跑 LibreOffice Impress 转 PDF），`video` 使用 `render`（1.5Gi / 1.5 核）。
+- `site`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx`、`slides` 使用 `office`（**512Mi** / 0.5 核；`slides` 要跑 LibreOffice Impress 转 PDF），`video` 使用 `render`（1.5Gi / 1.5 核）。
+  - `office` 原为 1Gi，2026-12-06 按线上 `task_ops` 分位数降到 512Mi：docx max 385.6 / slides max 268 / xlsx max 244.6 MiB，合并 P99 = 386 MiB（1Gi 时只用 38%）。降到 512Mi 后 P99 用到 75%，配额能同时开的沙箱数从 3（3072/1024）提到 6（3072/512），与 `build` 一致，**ResourceQuota / LimitRange 都不用改**。理由与数据见 `docs/CAPACITY-JOURNEY.md` §9。
 
 ### 9.1 按工具调用记录重活占用（issue #115）
 

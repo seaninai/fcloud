@@ -98,7 +98,7 @@ const printEvent = (event: ProgressEvent): void => {
 const main = async (): Promise<void> => {
   console.log(`任务 ${taskId}：${prompt}`);
   console.log(`模型 ${cfg.llm.model}  沙箱镜像 ${cfg.sandbox.image}  类型 ${taskType}`);
-  // docx / xlsx / slides 要用 office 规格（1Gi；slides 要跑 LibreOffice Impress），site / review 用 build（512Mi）
+  // docx / xlsx / slides 要用 office 规格（512Mi；slides 要跑 LibreOffice Impress），site / review 用 build（512Mi）
   const profile = isOfficeTaskType(taskType) || taskType === 'slides' ? 'office' : 'build';
   const sandbox = await driver.create({ taskId, profile });
   sandboxId = sandbox.id;

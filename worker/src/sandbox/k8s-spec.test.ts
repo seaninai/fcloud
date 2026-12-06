@@ -29,7 +29,7 @@ describe('k8s 沙箱 Pod 规格', () => {
 
   it.each([
     ['build', '500m', '512Mi', '2Gi'],
-    ['office', '500m', '1Gi', '4Gi'],
+    ['office', '500m', '512Mi', '4Gi'],
     ['render', '1500m', '1536Mi', '4Gi'],
   ] as const)('为 %s profile 设置资源', (profile, cpu, memory, ephemeral) => {
     const profiledPod = buildSandboxPod({ name: 'x', taskId: 'x', profile, image: 'i', maxLifetimeSeconds: 1 }) as any;
