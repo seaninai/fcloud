@@ -31,6 +31,7 @@ import { runDocumentVerify } from '../verify/document.js';
 import { runSlidesVerify } from '../verify/slides.js';
 import { buildFixPrompt, humanizeError, infraFailureReport, truncate, type BrowserVerifyReport } from '../verify/report.js';
 import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
+import { MAX_TASK_ATTEMPTS } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
 import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
 import { verifyFailureDetail } from '../verify/report.js';
@@ -55,6 +56,25 @@ export const MAX_FIX_ROUNDS = 2;
  * 页数在 N±1 内就交付，不要为了凑页数反复调 JSON；与提示词里的「最多 1 轮」一致。
  */
 export const SLIDES_MAX_FIX_ROUNDS = 1;
+
+/**
+ * 崩溃重投（broker redelivery）最多接管几次。
+ *
+ * 背景（2026-12-06 崩溃实验）：worker 被 SIGKILL 后消息回队列、redelivered=true 被新 worker
+ * 接管重做 —— 这条路径**不走** `attempt < MAX_TASK_ATTEMPTS` 那一套（那是业务异常的重试），
+ * 于是 attempt 一直是 1，反复崩就无限重跑、无限烧 token。
+ *
+ * 现在接管时把 `tasks.attempt` 加一（Db.markRunning 的 bumpOnTakeover），
+ * 这样崩溃重投也消费同一份重试额度：`attempt` 超过 MAX_TASK_ATTEMPTS 时判 failed。
+ * 用 `>` 而不是 `>=`：接管的加一发生在**开始执行之前**，此时 attempt 已经代表「这一次是第几次」。
+ */
+export function takeoverExceedsAttempts(attemptAfterBump: number): boolean {
+  return attemptAfterBump > MAX_TASK_ATTEMPTS;
+}
+
+/** 崩溃重投达到上限时给用户看的同一句话（人话，不含内部细节）。 */
+export const REDELIVERY_EXCEEDED_TEXT =
+  '任务多次中断、自动重做了几次仍未完成，已停止重试。可以重新发起任务。';
 
 export interface LifecycleDeps {
   db: Db;
@@ -247,13 +267,47 @@ export function createLifecycle(deps: LifecycleDeps) {
     //    - redelivered（broker 重投 = 上一个 worker 崩了没 ack）：允许接管停在 running 的任务，
     //      否则重启后就永远跳过、任务卡死在 running（CONTRACTS §3 要求「从这一轮开头重做」）。
     //    - 普通投递：只有 queued 能抢，重复投递的并发消费者在这里拿不到就跳过。
+    //    - 重投接管要把 attempt 加一（bumpOnTakeover）：让崩溃重跑也消耗重试额度，
+    //      否则 worker 反复崩会无限重跑、无限烧 token（2026-12-06 崩溃实验）。
     const takeover = delivery.redelivered;
-    if (!(await deps.db.markRunning(taskId, { allowTakeover: takeover, attempt: message.attempt }))) {
+    if (!(await deps.db.markRunning(taskId, {
+      allowTakeover: takeover,
+      attempt: message.attempt,
+      ...(takeover ? { bumpOnTakeover: true } : {}),
+    }))) {
       logger.info(`任务 ${taskId} 已被其他消费者接手，跳过`);
       ack();
       return { outcome: 'skipped', reason: 'not-queued' };
     }
-    if (takeover) logger.info(`任务 ${taskId} 是 broker 重投（上一个 worker 未 ack），接管并从这一轮开头重做`);
+
+    // 接管后的 attempt 是「这一次是第几次」，超过 MAX_TASK_ATTEMPTS 就停止重跑。
+    // 必须重新读一次库（markRunning 的返回值只说抢到没抢到，不给新 attempt）。
+    // 读库失败按「没超」处理：统计读不到不该把任务直接判死。
+    let attemptNow = message.attempt;
+    if (takeover) {
+      try {
+        const refreshed = await deps.db.getTask(taskId);
+        if (refreshed) attemptNow = refreshed.attempt;
+      } catch (e) {
+        logger.warn(`任务 ${taskId} 重投后读 attempt 失败（按消息里的 ${message.attempt} 继续）：${(e as Error).message}`);
+      }
+      if (takeoverExceedsAttempts(attemptNow)) {
+        logger.warn(
+          `任务 ${taskId} 已被 broker 重投接管 ${attemptNow} 次（上限 ${MAX_TASK_ATTEMPTS}），停止重跑并判 failed`,
+        );
+        const progress = createProgressEmitter(taskId, {
+          publishProgress: (e) => deps.redis.publishProgress(e),
+        });
+        await progress.error(REDELIVERY_EXCEEDED_TEXT);
+        await finish(task, 'failed', { summary: '', error: REDELIVERY_EXCEEDED_TEXT, url: null });
+        await progress.done('failed', null);
+        ack();
+        return { outcome: 'failed', reason: 'redelivery-exceeded' };
+      }
+      logger.info(
+        `任务 ${taskId} 是 broker 重投（上一个 worker 未 ack），接管并从这一轮开头重做（第 ${attemptNow}/${MAX_TASK_ATTEMPTS} 次执行）`,
+      );
+    }
 
     const progress = createProgressEmitter(taskId, {
       publishProgress: (e) => deps.redis.publishProgress(e),

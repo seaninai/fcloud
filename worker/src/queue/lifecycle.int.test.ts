@@ -450,6 +450,48 @@ describe.runIf(runnable)('任务生命周期（真 MySQL / Redis / S3 / Docker�
     expect(d.calls).toEqual(['ack']);
   }, 240_000);
 
+  it('崩溃重投计入尝试次数：连续 redeliver 到上限后 failed（不再无限重跑）', async () => {
+    const taskId = ulid().toLowerCase();
+    await insertTask(conn, taskId, 'p');
+    const lc = lifecycleFor(failingLLM);
+
+    // 真 MySQL 验证 SQL 语义：GREATEST(attempt, 消息) + 1
+    //   消息 attempt 一直是 1（broker 原样重投崩溃那条），每一次接管都把库里的 attempt 推进
+    const seen: Array<{ status?: unknown; attempt?: unknown }> = [];
+    const outcomes: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const d = fakeDelivery(taskId, 'site', 1, true);
+      outcomes.push((await lc.handle(d.delivery)).outcome);
+      seen.push(await taskStatus(conn, taskId) ?? {});
+      expect(d.calls).toEqual(['ack']);
+    }
+
+    // attempt 每次都 +1：1 → 2 → 3 → 4（最后一次超限）
+    expect(seen.map((r) => Number(r.attempt))).toEqual([2, 3, 4]);
+    expect(outcomes).toEqual(['retry', 'retry', 'failed']);
+
+    const row = await taskStatus(conn, taskId);
+    expect(row?.status).toBe('failed');
+    expect(String(row?.error)).toContain('自动重做');
+    // 库里 attempt 停在超限前的那次（4），不会被反复重投继续推高
+    expect(Number(row?.attempt)).toBe(4);
+  }, 240_000);
+
+  it('重投接管不动业务重试的额度：消息 attempt 更大时取消息值 + 1', async () => {
+    const taskId = ulid().toLowerCase();
+    await insertTask(conn, taskId, 'p');
+    const lc = lifecycleFor(failingLLM);
+
+    // 业务重试已经推到 attempt=2（库里 2），然后这次是崩溃重投（消息也是 2）
+    await db.markRunning(taskId, { attempt: 2 });
+    await db.requeueTask(taskId);
+    const d = fakeDelivery(taskId, 'site', 2, true);
+    await lc.handle(d.delivery);
+
+    // GREATEST(2, 2) + 1 = 3，而不是 GREATEST(2,2)=2（那会白吃一次额度）
+    expect(Number((await taskStatus(conn, taskId))?.attempt)).toBe(3);
+  }, 240_000);
+
   it('getHistory 取最近的 HISTORY_LIMIT 条（长会话里最新的消息一定在，且按时间正序）', async () => {
     const taskId = ulid().toLowerCase();
     const { conversationId } = await insertTask(conn, taskId, '第 0 条');
