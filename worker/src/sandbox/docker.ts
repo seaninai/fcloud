@@ -21,10 +21,11 @@ interface ProfileLimits {
   cpus: string;
 }
 
-// 沙箱资源上限见 CONTRACTS §9。
+// 沙箱资源上限见 CONTRACTS §9（与 k8s-spec.ts 的 PROFILE_RESOURCES 一一对应，改一处必须改另一处）。
+// office 1g → 512m 的理由见 k8s-spec.ts 顶部注释（线上 P99=386MiB）。
 const PROFILE_LIMITS: Record<SandboxProfile, ProfileLimits> = {
   build: { memory: '512m', cpus: '0.5' },
-  office: { memory: '1g', cpus: '0.5' },
+  office: { memory: '512m', cpus: '0.5' },
   render: { memory: '1536m', cpus: '1.5' },
 };
 

@@ -7,9 +7,14 @@ export const SANDBOX_LABEL = 'fcloud.sandbox';
 export const SANDBOX_UID = 10001;
 
 // 沙箱资源上限见 CONTRACTS §9。
+//
+// office 从 1Gi 降到 512Mi（2026-12-06，依据线上 task_ops 的分位数）：
+//   docx max 385.6 / slides max 268 / xlsx max 244.6 MiB，合并 P99 = 386 MiB。
+//   1Gi 时只用到 38%；改 512Mi 后 P99 用到 75%，而配额能同时开的沙箱数从 3 个（3072/1024）
+//   提到 6 个（3072/512），与 build 一致 —— 配额和 LimitRange 都不用动。
 export const PROFILE_RESOURCES: Record<SandboxProfile, { cpu: string; memory: string; ephemeral: string }> = {
   build: { cpu: '500m', memory: '512Mi', ephemeral: '2Gi' },
-  office: { cpu: '500m', memory: '1Gi', ephemeral: '4Gi' },
+  office: { cpu: '500m', memory: '512Mi', ephemeral: '4Gi' },
   render: { cpu: '1500m', memory: '1536Mi', ephemeral: '4Gi' },
 };
 

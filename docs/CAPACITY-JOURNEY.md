@@ -93,3 +93,50 @@ worker 从队列一次领 `WORKER_PREFETCH` 个任务，k8s 里沙箱数量受 `
 3. **关联配置一起改**：prefetch、配额、LimitRange、代码默认值互相引用。
 4. **新机制做成开关**，压测数据决定开不开。
 5. **压测有刹车、有回滚**，回滚以仓库为准。
+
+## 9. office 规格从 1Gi 降到 512Mi（2026-12-06）
+
+上面第 2 节说了 `WORKER_PREFETCH` 要和「配额能同时开的沙箱数」对齐。等 office 建起
+真正的 `.pptx` / `.docx`（#114、#3）之后，这里出现了一个不对称：
+
+| profile | limits.memory | 3072Mi 配额能同时开 | 实测占用 |
+|---|---|---|---|
+| build（site） | 512Mi | **6** | P99 = 512Mi（顶格，但 2 条顶格的任务都成功、0 OOM） |
+| office（docx/xlsx/slides） | 1Gi | **3** | P99 = **386MiB**（只用掉 38%） |
+| render（video） | 1536Mi | 2（独占时 1） | P99 = 1462Mi |
+
+也就是说：office 按 1Gi 申请，**一半以上的内存是空占的**，而它一占就顶掉两个 build 的位置。
+于是混合负载下只要有一个 docx 在跑，`WORKER_PREFETCH=6` 就领不满 6 个沙箱 —— 第 2 节那个
+「prefetch 大于能开的沙箱数就会白等」的老问题，在 office 上又出现了。
+
+线上 `task_ops` 近 7 天的分位数（`verify_document`，含 LibreOffice 转 PDF）：
+
+| 类型 | 次数 | 最大 | 说明 |
+|---|---|---|---|
+| docx | — | **385.6 MiB** | 最大的一条，也是三种里最重的 |
+| slides | — | **268 MiB** | Impress 转 PDF，比 docx 轻 |
+| xlsx | — | **244.6 MiB** | 最轻 |
+| 三者合并 | — | **P99 = 386 MiB** | |
+
+**结论：512Mi 够用，配额不用动。**
+
+- 512Mi 下 P99（386MiB）用到 **75%**，留 126Mi 余量；最大值 385.6MiB 也在 512 以内。
+- 配额能同时开的 office 沙箱从 **3 → 6**，与 build 完全一致 —— 混合负载不再被 office 顶掉位置。
+- `ResourceQuota`（3072Mi / pods 6 / limits.cpu 3000m）和 `LimitRange`（max 1536Mi）**都不改**：
+  512Mi 本来就在 LimitRange 的 default 之内（`k8s/01-sandbox-quota.yaml` 里 LimitRange 的
+  `default` 就是 `memory: 512Mi`，`max` 1536Mi 够 render 用）。
+- 两处代码必须一起改：`worker/src/sandbox/k8s-spec.ts` 的 `PROFILE_RESOURCES`（线上 k8s）
+  和 `worker/src/sandbox/docker.ts` 的 `PROFILE_LIMITS`（本地 docker）。只改一处会让本地
+  复验跑在旧规格上，测出来的数字和线上对不上。
+
+### 为什么另外两个 profile 不动
+
+- **build 保持 512Mi**：site 的 P99 就是 512Mi（顶格），但「顶格」在这台机器上不等于危险 ——
+  2026-12-06 的复现实验（4 张 4000×3000 图的页面）说明 `memory.peak` 里约 300MiB 是**图片解码的
+  页缓存**（`memory.stat` 的 `file`），`anon`（真实堆）稳定在 ~180MiB；页缓存可回收，
+  所以 peak 顶格本身不致命。判据改成**「出现『失败且 peak=512』再上 640 + 配额 4096」**：
+  先观察，不为顶格付并发。
+- **render 保持 1536Mi**：P99 = 1462Mi（用到 95%），已经贴着上限，降不了；调到 1792 会把
+  render 并发降到 1（它是独占型大任务，第 3 节排水就是为了它）。
+- **pods 6 不放宽**：`limits.memory` 才是真瓶颈。pods 只是数量上限，放宽它而内存不够时，
+  多出来的 Pod 一样会被 `exceeded quota` 拒绝 —— 没有效果。

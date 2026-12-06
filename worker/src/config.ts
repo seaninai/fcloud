@@ -54,7 +54,7 @@ export interface WorkerConfig {
      * 代码默认仍是 3（本地 docker 小机器更稳）。
      * prefetch 大于这个数，多领到的任务只能等容量（issue #109 已让它们原地等、不丢位置），
      * 但会白占着消息、拉长排队感知时长。
-     * office（1Gi）与 render（1.5Gi / 1.5 核）占得更多，混合时容量更紧 —— 由容量等待兜住。
+     * office（512Mi，2026-12-06 从 1Gi 降下来，理由见 docs/CAPACITY-JOURNEY.md §9）与 render（1.5Gi / 1.5 核）占得更多，混合时容量更紧 —— 由容量等待兜住。
      * 改这里时一起改 k8s/20-app-config.yaml 的 WORKER_PREFETCH 和 01-sandbox-quota.yaml。
      */
     prefetch: number;
