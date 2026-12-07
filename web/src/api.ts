@@ -16,6 +16,11 @@ export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   tasks: Task[];
+  /**
+   * 刷新续接：该会话当前仍在跑的对话回合（服务端 Redis `turn-active:<id>`）。
+   * 没有 / 老 api 没这个字段时是 null/undefined，前端按「没有活动回合」处理。
+   */
+  activeTurnId?: string | null;
   fetchedAt?: number;
 }
 

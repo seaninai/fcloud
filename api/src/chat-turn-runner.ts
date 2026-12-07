@@ -31,6 +31,7 @@ import {
 } from './memory-store.js';
 import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
+import { clearTurnActive } from './turn-active.js';
 
 export interface TurnJob {
   turnId: string;
@@ -432,6 +433,13 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     } catch {
       /* 停止时 Redis 可能已关，忽略 */
     }
+  } finally {
+    // 回合结束（done / failed；也包括上面的额度早退路径）后清掉 active 指针。
+    // compare-and-delete：旧回合删不掉新回合的指针（同一会话并发时后者优先）。
+    // 清理失败只 warn——不能让 Redis 抖动改变回合结果；残留指针最多活到 TTL。
+    await clearTurnActive(opts.redis, job.conversationId, job.turnId).catch(() => {
+      log.warn({ turnId: job.turnId, conversationId: job.conversationId }, 'Could not clear the active turn pointer');
+    });
   }
 
   return {

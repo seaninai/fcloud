@@ -98,6 +98,7 @@ queued ──▶ running ──▶ verifying ──▶ done
 | `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每秒检查，命中后 abort 模型请求并销毁沙箱 |
 | `tokens:<YYYYMMDD>` | int | api / worker | 当日 token 总用量（`INCRBY`），超过 `DAILY_TOKEN_BUDGET`（全站总闸）后 worker 暂停领新任务 |
 | `tokens:<YYYYMMDD>:u:<userId>` | int | api / worker | **单个用户**当日用量（issue #77），超过该用户的 `daily_token_budget`（NULL 时用 `DAILY_TOKEN_BUDGET_PER_USER`）只拦这个用户。TTL = 次日 UTC 零点 + 1 小时，跨天自动过期 |
+| `turn-active:<conversationId>` | string(turnId) | api | 该会话**当前仍在跑**的对话回合（§5.1 的刷新续接）。创建回合时在 202 返回前写入，TTL 2 小时（`LIMITS.turnActiveTtlSeconds`，只是崩溃兜底）。回合结束（done / failed）时用 Lua **compare-and-delete**：值仍是本回合才删，避免旧回合删掉新回合的指针；删除会话时无条件 `DEL` |
 
 ---
 
@@ -145,6 +146,16 @@ api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；�
   - `taskId` 为 null → 这轮只是聊天，没有起沙箱（或建任务时 running 配额已满，此时 text 里会说清）。
 - 回合结束后写一条 `assistant` + `{ type: 'text', text: <完整回复> }` 消息（刷新页面还能看到）。
 - 事件存在 `progress-log:<turnId>`（同样的 LTRIM 500 / TTL 1 天），所以晚连也能回放。
+
+**刷新续接**（`turn-active:<conversationId>`，见 §4）：
+
+- 创建回合时 api 在 202 返回**之前**写 `turn-active:<conversationId> = turnId`（TTL 2 小时）。
+- `GET /api/conversations/:id` 返回 `activeTurnId: string | null`；前端载入会话详情时若有它，
+  就以它作为当前回合订阅 SSE（SSE 会回放已发生的 `status` / `text` / `thought` / `done`）。
+- 回合结束（done / failed）时 api 用 compare-and-delete 删掉指针；若回放里已经有 `done`，
+  前端收尾并刷新会话，不会把旧回合一直挂在界面上。
+- 同一会话先后创建两个回合时指针指向**最新**一个；旧回合结束时它的 turnId 与当前值不匹配，
+  不会误删新回合的指针。
 
 **订阅**：`GET /api/turns/:turnId/events?conversationId=<id>`（SSE，格式同上，见 §7）。
 
@@ -211,7 +222,7 @@ type MessageContent =
 | GET | `/api/conversations` | — | `{ conversations: Conversation[] }`（按 updated_at 倒序） |
 | POST | `/api/conversations` | `{ title? }` | 201 `{ conversation }` |
 | PATCH | `/api/conversations/:id` | `{ title }` | 200 `{ conversation }`（重命名；空标题 400，非本人 404） |
-| GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks }` |
+| GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks, activeTurnId }`。`activeTurnId` 是该会话仍在跑的对话回合 id，没有则 `null`（§5.1 刷新续接） |
 | DELETE | `/api/conversations/:id` | — | 204（软删除） |
 | POST | `/api/conversations/:id/messages` | `{ text, taskType?: TaskType, uploadIds?: string[] }` | 不带 `taskType`：202 `{ message, turn }`（**对话回合，不起沙箱**）；带 `taskType`：202 `{ message, task }`（直接建任务并入队） |
 | GET | `/api/turns/:turnId/events?conversationId=<id>` | — | SSE `event: progress`（对话回合事件流，§5.1）。必须带 `conversationId` 且该会话属于当前用户，否则 404 |
