@@ -120,11 +120,15 @@ export function normalizeFilename(raw: unknown): string | null {
   const cleaned = base
     // 控制字符 + 引号/尖括号/竖线/问号/星号/冒号（Windows 非法文件名 + 头注入字符）
     .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_')
+    // bidi / 零宽控制符：避免文件名显示顺序被伪造
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned || cleaned === '.' || cleaned === '..') return null;
-  // 留出 `<uploadId>/` 前缀，key 总长也远小于 S3 的 1024 上限
-  return cleaned.length > 200 ? cleaned.slice(0, 200) : cleaned;
+  // 留出 `<uploadId>/` 前缀，key 总长也远小于 S3 的 1024 上限。
+  // 按 code point 截断，不能用 slice：会在代理对中间切开 emoji，MySQL/SDK 编码报错。
+  const chars = Array.from(cleaned);
+  return chars.length > 200 ? chars.slice(0, 200).join('') : cleaned;
 }
 
 /** 按文件名后缀推断 MIME；未知返回 null。 */

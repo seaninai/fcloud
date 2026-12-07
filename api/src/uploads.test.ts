@@ -96,9 +96,23 @@ describe('上传参数校验', () => {
     }
   });
 
-  it('超长文件名截到 200 字符', () => {
+  it('超长文件名按 code point 截到 200 字符（不切开 emoji 代理对）', () => {
     const name = `${'a'.repeat(300)}.png`;
     expect(normalizeFilename(name)).toHaveLength(200);
+    const withEmoji = `${'a'.repeat(199)}😀tail.png`;
+    const result = normalizeFilename(withEmoji);
+    expect(Array.from(result ?? '')).toHaveLength(200);
+    expect(result?.endsWith('😀')).toBe(true);
+    // 不能留下孤立的高/低代理项（合法 emoji 的 code point 在 0x1F600，不在 D800–DFFF）
+    expect([...(result ?? '')].every((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code < 0xd800 || code > 0xdfff;
+    })).toBe(true);
+  });
+
+  it('去掉 bidi / 零宽控制符（防文件名显示顺序伪造）', () => {
+    expect(normalizeFilename('invoice\u202egnp.exe')).toBe('invoicegnp.exe');
+    expect(normalizeFilename('a\u200bb.png')).toBe('ab.png');
   });
 
   it('Content-Type：客户端给的白名单类型优先，否则按扩展名推断', () => {
