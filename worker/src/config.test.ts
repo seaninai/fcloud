@@ -54,6 +54,14 @@ describe('loadConfig', () => {
     expect(cfg.queue.capacity).toEqual({ retryBaseMs: 5_000, retryMaxMs: 30_000, maxWaitMs: 30 * 60_000 });
     expect(cfg.filesBaseUrl).toBe('http://127.0.0.1:8088/p');
     expect(cfg.sandbox.staleMs).toBe(30 * 60_000);
+    // 360 搜索兜底默认关闭；整次搜索硬上限 40s
+    expect(cfg.webSearch).toEqual({ thirdPartyFallback: false, totalTimeoutMs: 40_000 });
+  });
+
+  it('WEB_SEARCH_360 / WEB_SEARCH_TOTAL_TIMEOUT_MS 可显式开启/调整，默认只认 true', () => {
+    expect(loadConfig({ ...baseEnv(), WEB_SEARCH_360: 'true' }).webSearch.thirdPartyFallback).toBe(true);
+    expect(loadConfig({ ...baseEnv(), WEB_SEARCH_360: '1' }).webSearch.thirdPartyFallback).toBe(false);
+    expect(loadConfig({ ...baseEnv(), WEB_SEARCH_TOTAL_TIMEOUT_MS: '8000' }).webSearch.totalTimeoutMs).toBe(8000);
   });
 
   it('环境变量覆盖默认值', () => {

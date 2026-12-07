@@ -95,3 +95,46 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## 360 搜索兜底（WEB_SEARCH_360，默认关闭）
+
+### 背景
+
+聊天与 worker 的 `web_search` 原先只有 Bing + DuckDuckGo 两个无需 API key 的后端。国内网络实测：
+
+- `www.bing.com` 会被重定向到 `cn.bing.com`，后者对「实体 + 主题」query 只返回实体官网/百科，忽略主题词、`site:` 和引号；
+- DuckDuckGo HTML（`html.duckduckgo.com`）直连超时，原「0 条结果才回退」永远触发不了；
+- Bing News RSS 会重定向到 cn.bing.com 首页，Google News RSS / GDELT API 也不可达。
+
+因此增加了 360 资讯（`news.so.com/ns`）和 360 网页（`www.so.com/s`）作为**可选**兜底。
+
+### 默认状态：关闭
+
+- `WEB_SEARCH_360` 不设置或为 `false` 时，代码**完全不会请求 360**；只走 Bing / DuckDuckGo。
+- 只有显式设置 `WEB_SEARCH_360=true` 才启用；`1`、`yes` 等写法会被当作 `false`（api 配置非法值会直接报错）。
+- 这保证生产行为默认不变，是否开启由用户/维护者决定。
+
+### 开启方式
+
+```bash
+WEB_SEARCH_360=true
+# 可选：worker 整次搜索硬上限（默认 40s；api 固定 15s）
+WEB_SEARCH_TOTAL_TIMEOUT_MS=40000
+```
+
+- api：`WEB_SEARCH_360` 经 `ApiConfig.webSearch` → 对话回合 → `runChatWebTool`，整次搜索硬上限 15s。
+- worker：`WEB_SEARCH_360` 经 `WorkerConfig.webSearch` → lifecycle → `ToolContext.webSearch`，默认整次 40s。
+- 到期（deadline）会返回已经收集到的结果并带「搜索总超时」note；只有调用方显式取消（外部 signal）才返回 `cancelled`。
+
+### 合规与稳定性风险
+
+- `so.com/robots.txt`：`Disallow: /s`、`/link`；
+- `news.so.com/robots.txt`：`Disallow: /ns?`。
+- 这里的实现是**用户主动触发、低频、单条**的查询转发，不爬取、不批量抓取，与仓库现有的 Bing/DDG HTML 抓取属于同一类风险；但严格来说仍不是 robots 合规的抓取方式。
+- 如果部署/客户要求严格执行 robots 或第三方条款，保持 `WEB_SEARCH_360=false`，并改用有合同的搜索 API（Bing Search API、SerpAPI 等付费服务）。
+- 360 页面可能触发风控/返回空页；当前对资讯和网页各做一次 250ms 重试，失败就交给下一个后端。生产开启时需要监控失败率与延迟。
+
+### 解析约束
+
+- 只接受标题链接上的绝对 http(s) URL（`data-url` / `data-mdurl`），拒绝空值、相对地址、协议非 http(s)、带账号密码、以及所有 `so.com` / `*.so.com` 站内页。
+- 解析失败返回 0 条，不伪造结果；`site:` 与 `allowedDomains` 是两个独立硬白名单，必须同时满足。

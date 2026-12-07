@@ -3,7 +3,7 @@
 // 与 worker 任务 agent 的 web_fetch/web_search 的区别：
 //   - 跑在 api 进程里，服务所有用户，所以限额更紧
 //   - 每回合最多 1 次搜索 + 1 次抓取（不提供 offset 续读）
-//   - 搜索 5 条 / 10s；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向
+//   - 搜索 5 条 / 单后端 10s / 整次硬上限 15s；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向
 //   - 进程内 4 个并发名额，队列 8 个、最多等 8s；满了就让模型跳过联网
 //   - 外部内容一律当数据，不当指令；返回文本里明确告诉模型要附来源 URL
 import type { FastifyBaseLogger } from 'fastify';
@@ -31,6 +31,11 @@ export interface ChatWebUsage {
 export interface ChatWebToolOptions {
   log?: FastifyBaseLogger;
   signal?: AbortSignal;
+  /**
+   * 第三方（360 资讯/网页）兜底。**默认关闭**，只有调用方显式传 true 才开启；
+   * 线上由 WEB_SEARCH_360 透传（见 config.ts / docs/THIRD_PARTY.md）。
+   */
+  thirdPartyFallback?: boolean;
   /** 测试注入；生产用全局 fetch。 */
   fetchImpl?: FetchLike;
   /** 测试注入；生产用 node:dns。 */
@@ -55,6 +60,8 @@ export function formatWebSearch(result: WebSearchResult): string {
   result.results.forEach((row, index) => {
     lines.push(`${index + 1}. ${row.title}`);
     lines.push(`   ${row.url}`);
+    const meta = [row.source, row.date].filter(Boolean).join(' · ');
+    if (meta) lines.push(`   ${meta}`);
     if (row.snippet) lines.push(`   ${clip(row.snippet, 300)}`);
   });
   lines.push('需要细节就挑一个具体 URL 用 web_fetch 打开；回答引用这些内容必须附 URL，搜不到就说搜不到。');
@@ -101,14 +108,16 @@ export async function runChatWebTool(
     if (query === '') return { text: '（搜索关键词为空，没有联网。）' };
     await opts.onActivity?.('正在联网搜索…');
     try {
-      const total = AbortSignal.timeout(CHAT_WEB_LIMITS.searchTotalTimeoutMs);
-      const searchSignal = opts.signal ? AbortSignal.any([opts.signal, total]) : total;
       const result = await withWebSlot(() => webSearch({
         query,
         count: Math.max(1, Math.min(CHAT_WEB_LIMITS.searchCount, call.call.count)),
         timeoutMs: CHAT_WEB_LIMITS.searchTimeoutMs,
+        totalTimeoutMs: CHAT_WEB_LIMITS.searchTotalTimeoutMs,
+        thirdPartyFallback: opts.thirdPartyFallback === true,
         ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
-        signal: searchSignal,
+        // 这里只传调用方的取消信号；15s 硬上限由 totalTimeoutMs 控制，避免把
+        // 「预算到期」误判成「用户取消」而丢掉已拿到的结果。
+        ...(opts.signal ? { signal: opts.signal } : {}),
       }), opts.signal);
       opts.log?.info({ tool: 'web_search', results: 'error' in result ? 0 : result.results.length }, 'Chat web tool');
       return { text: formatWebSearch(result) };

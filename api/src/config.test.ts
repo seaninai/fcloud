@@ -23,10 +23,20 @@ describe('API configuration', () => {
       dailyTokenBudgetPerUser: 300_000_000,
       // issue #74：历史预算用的上下文窗口与比例
       context: { contextWindow: 200_000, historyBudgetRatio: 0.5 },
+      // 360 搜索兜底默认关闭
+      webSearch: { thirdPartyFallback: false },
       // 重活令牌面板：与 worker 读同一个 HEAVY_TOKEN_ENABLED，没设就是关
       heavyTokens: { enabled: false, total: 3 },
     });
     expect(parseApiConfig({ ...valid, PORT: '18000' }).port).toBe(18000);
+  });
+
+  it('WEB_SEARCH_360 默认关闭，只有显式 true 才开启', () => {
+    expect(parseApiConfig(valid).webSearch).toEqual({ thirdPartyFallback: false });
+    expect(parseApiConfig({ ...valid, WEB_SEARCH_360: 'true' }).webSearch.thirdPartyFallback).toBe(true);
+    // 只认 true/false；'1' / 'yes' 当配置错误，避免静默打开第三方抓取
+    expect(() => parseApiConfig({ ...valid, WEB_SEARCH_360: '1' })).toThrow(/WEB_SEARCH_360/);
+    expect(() => parseApiConfig({ ...valid, WEB_SEARCH_360: 'yes' })).toThrow(/WEB_SEARCH_360/);
   });
 
   it('重活令牌的开关与总份额都从环境变量读（与 worker 同源）', () => {

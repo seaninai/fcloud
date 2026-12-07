@@ -1,11 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
   checkUrlTarget,
   decodeEntities,
   htmlToText,
+  isNewsQuery,
   isPrivateAddress,
+  normalizeNewsQuery,
   parseBingHtml,
   parseDuckHtml,
+  parseSoNewsHtml,
+  parseSoWebHtml,
+  queryTopicTerms,
+  resultCoversQuery,
+  resultMentionsQuery,
+  stripSearchOperators,
   unwrapBingUrl,
   webFetch,
   webSearch,
@@ -13,6 +22,7 @@ import {
 } from './index.js';
 
 const PUBLIC_LOOKUP = async (): Promise<Array<{ address: string }>> => [{ address: '93.184.216.34' }];
+const fixture = (name: string): string => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8');
 
 const htmlResponse = (html: string, status = 200, contentType = 'text/html; charset=utf-8'): Response =>
   new Response(html, { status, headers: { 'content-type': contentType } });
@@ -150,5 +160,288 @@ describe('web_search', () => {
     if ('error' in result) throw new Error(result.error);
     expect(result.engine).toBe('bing');
     expect(result.results.map((r) => r.url)).toEqual(['https://a.example.com/1']);
+  });
+
+  it('360 资讯解析：真实页面 fixture（标题 / 文章 URL / 来源 / 时间）', () => {
+    const rows = parseSoNewsHtml(fixture('so-news-real.html'));
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows[0]).toMatchObject({
+      title: '比特币"二哥"紧急抛售,AI巨头或将暂停密码学研究',
+      url: 'https://finance.sina.com.cn/stock/roll/2026-12-07/doc-inkcifnn6598929.shtml',
+      source: '新浪财经',
+      date: '2小时前',
+    });
+    expect(rows.some((r) => r.title.includes('Anthropic') && r.title.includes('密码学'))).toBe(true);
+    expect(rows.every((r) => r.url.startsWith('https://') && !r.url.includes('so.com'))).toBe(true);
+  });
+
+  it('360 网页解析：真实页面 fixture（data-mdurl 直接给站外地址）', () => {
+    const rows = parseSoWebHtml(fixture('so-web-real.html'));
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(rows[0]).toMatchObject({
+      title: 'Post-quantum Cryptography - Microsoft Research: Downloads',
+      url: 'https://www.microsoft.com/en-us/research/project/post-quantum-cryptography/downloads/',
+    });
+    expect(rows[1]).toMatchObject({ url: 'https://arxiv.org/html/2610.38054v1', date: '2024年5月22日' });
+    expect(rows.every((r) => !r.url.includes('so.com'))).toBe(true);
+  });
+
+  it('360 解析：单引号 / 属性顺序 / 协议相对 URL 都能处理', () => {
+    const news = [
+      `<li data-url='//news.example/a' class='full-txt res-list group' data-from="news">`,
+      `<a href='//news.example/a'><h3 class='g-title'>Anthropic 密码学</h3>`,
+      `<p class='g-linkinfo'><cite class='sitename'>示例</cite><span class='time'>1小时前</span></p></a></li>`,
+    ].join('');
+    expect(parseSoNewsHtml(news)[0]).toMatchObject({
+      title: 'Anthropic 密码学',
+      url: 'https://news.example/a',
+      source: '示例',
+      date: '1小时前',
+    });
+
+    const web = `<h3 class='res-title'><a target='_blank' data-mdurl='//example.com/doc' href='https://www.so.com/link?m=x'>Example <em>Doc</em></a></h3>`;
+    expect(parseSoWebHtml(web)[0]).toMatchObject({ title: 'Example Doc', url: 'https://example.com/doc' });
+  });
+
+  it('360 解析：data-url/data-mdurl 缺失、空值、相对地址、站内地址都返回 0 条', () => {
+    expect(parseSoNewsHtml('<li class="full-txt res-list group" data-from="news"><h3>无 URL</h3></li>')).toEqual([]);
+    expect(parseSoNewsHtml('<li class="full-txt res-list group" data-url="" data-from="news"><h3>空 URL</h3></li>')).toEqual([]);
+    expect(parseSoNewsHtml('<li class="full-txt res-list group" data-url="/s?q=x" data-from="news"><h3>相对 URL</h3></li>')).toEqual([]);
+    expect(parseSoNewsHtml('<li class="full-txt res-list group" data-url="https://news.so.com/s?q=x" data-from="news"><h3>站内 URL</h3></li>')).toEqual([]);
+
+    expect(parseSoWebHtml('<h3 class="res-title"><a>无 URL</a></h3>')).toEqual([]);
+    expect(parseSoWebHtml('<h3 class="res-title"><a data-mdurl="">空 mdurl</a></h3>')).toEqual([]);
+    expect(parseSoWebHtml('<h3 class="res-title"><a data-mdurl="/s?q=x" href="https://example.com/a">相对</a></h3>')).toEqual([]);
+    expect(
+      parseSoWebHtml('<h3 class="res-title"><a data-mdurl="https://www.so.com/s?q=x">站内</a></h3>'),
+    ).toEqual([]);
+    // data-mdurl 为空时回退到站外 href
+    expect(
+      parseSoWebHtml('<h3 class="res-title"><a data-mdurl="" href="https://example.com/a">回退 href</a></h3>')[0]?.url,
+    ).toBe('https://example.com/a');
+  });
+
+  it('query 主题词：剥离搜索运算符，英文按 token 而不是子串', () => {
+    expect(stripSearchOperators('site:anthropic.com filetype:pdf intitle:"cryptography" -bitcoin OR anthropic')).toBe('cryptography anthropic');
+    expect(queryTopicTerms('site:anthropic.com cryptography')).toEqual(['cryptography']);
+
+    expect(isNewsQuery('Anthropic 破解密码学最近的事情')).toBe(true);
+    expect(isNewsQuery('Anthropic post-quantum cryptography')).toBe(false);
+
+    const entityOnly = [{ title: 'Home \\ Anthropic', url: 'https://www.anthropic.com/', snippet: 'Anthropic is an AI safety company' }];
+    expect(resultCoversQuery('Anthropic 破解密码学最近的事情', entityOnly)).toBe(false);
+    const onTopic = [{ title: 'Anthropic 重大密码学突破', url: 'https://x', snippet: '破解 ML-KEM 后量子密码' }];
+    expect(resultCoversQuery('Anthropic 破解密码学最近的事情', onTopic)).toBe(true);
+
+    // site: 是运算符，不是主题词：正常站内结果不能被误杀
+    const siteRows = [{ title: 'Post-quantum Cryptography - Anthropic', url: 'https://www.anthropic.com/research', snippet: 'cryptography research' }];
+    expect(resultCoversQuery('site:anthropic.com cryptography', siteRows)).toBe(true);
+
+    // 英文缩写不能按子串命中
+    expect(resultCoversQuery('ai', [{ title: 'said', url: 'https://x', snippet: 'said' }])).toBe(false);
+    expect(resultCoversQuery('go', [{ title: 'google', url: 'https://x', snippet: 'google' }])).toBe(false);
+    expect(resultMentionsQuery('ai', [{ title: 'said', url: 'https://x', snippet: 'said' }])).toBe(false);
+    // 中文仍按子串命中（密码 命中 密码学）
+    expect(resultMentionsQuery('Anthropic 密码', [{ title: 'Anthropic 密码学突破', url: 'https://x', snippet: '' }])).toBe(true);
+    // 纯年份 / 单字 query 没有主题词，不触发换后端
+    expect(queryTopicTerms('2026')).toEqual([]);
+    expect(resultCoversQuery('2026', entityOnly)).toBe(true);
+    expect(queryTopicTerms('好')).toEqual([]);
+    expect(resultCoversQuery('好', entityOnly)).toBe(true);
+  });
+
+  it('新闻 query 去掉最近/news/年份等填充词后再试一次', () => {
+    expect(normalizeNewsQuery('Anthropic cryptography research news 2026')).toBe('Anthropic cryptography');
+    expect(normalizeNewsQuery('Anthropic 破解密码学最近的事情')).toBe('Anthropic 破解密码学');
+  });
+
+  it('Bing 只返回实体主页时回退 360 资讯', async () => {
+    const bingHtml = `<li class="b_algo"><h2><a href="https://www.anthropic.com/">Home \\ Anthropic</a></h2><p>Anthropic is an AI safety company</p></li>`;
+    const newsHtml = `
+      <li class="full-txt res-list group" data-url="https://news.example/a"><h3>Anthropic 破解密码学突破</h3><cite class="sitename">甲</cite><span class="time">1小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/b"><h3>密码学新进展</h3><cite class="sitename">乙</cite><span class="time">3小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/c"><h3>Anthropic 密码研究</h3><cite class="sitename">丙</cite><span class="time">5小时前</span></li>`;
+    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+      if (url.includes('news.so.com')) return htmlResponse(newsHtml);
+      if (url.includes('so.com')) return htmlResponse('');
+      if (url.includes('bing.com')) return htmlResponse(bingHtml);
+      return htmlResponse('');
+    });
+    const result = await webSearch({ query: 'Anthropic 破解密码学最近的事情', count: 5, fetchImpl, thirdPartyFallback: true });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.engine).toBe('360-news');
+    expect(result.results.map((r) => r.url)).toEqual([
+      'https://news.example/a',
+      'https://news.example/b',
+      'https://news.example/c',
+    ]);
+    expect(result.note).toContain('bing');
+  });
+
+  it('360 资讯整句 0 条时用去掉填充词的 query 重试', async () => {
+    const bingHtml = `<li class="b_algo"><h2><a href="https://www.anthropic.com/">Home \\ Anthropic</a></h2><p>Anthropic is an AI safety company</p></li>`;
+    const newsHtml = `
+      <li class="full-txt res-list group" data-url="https://news.example/a"><h3>Anthropic cryptography news</h3><cite class="sitename">甲</cite><span class="time">1小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/b"><h3>Anthropic cryptography research</h3><cite class="sitename">乙</cite><span class="time">2小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/c"><h3>Anthropic cryptography update</h3><cite class="sitename">丙</cite><span class="time">3小时前</span></li>`;
+    const calls: string[] = [];
+    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.includes('news.so.com')) {
+        const q = new URL(url).searchParams.get('q') ?? '';
+        return htmlResponse(q.includes('research') ? '' : newsHtml);
+      }
+      if (url.includes('bing.com')) return htmlResponse(bingHtml);
+      return htmlResponse('');
+    });
+    const result = await webSearch({ query: 'Anthropic cryptography research news 2026', count: 5, fetchImpl, thirdPartyFallback: true });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.engine).toBe('360-news');
+    expect(result.query).toBe('Anthropic cryptography research news 2026');
+    expect(calls.some((u) => u.includes('news.so.com') && decodeURIComponent(u).includes('research'))).toBe(true);
+    expect(calls.some((u) => u.includes('news.so.com') && !decodeURIComponent(u).includes('research'))).toBe(true);
+  });
+
+  it('thirdPartyFallback 默认关闭：不请求任何 360 后端', async () => {
+    const calls: string[] = [];
+    const bingHtml = `<li class="b_algo"><h2><a href="https://www.anthropic.com/">Home \\ Anthropic</a></h2><p>Anthropic is an AI safety company</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.includes('bing.com')) return htmlResponse(bingHtml);
+      return htmlResponse('');
+    });
+    const result = await webSearch({ query: 'Anthropic 破解密码学最近的事情', count: 5, fetchImpl });
+    expect('error' in result).toBe(false);
+    if ('error' in result) throw new Error(result.error);
+    expect(result.engine).toBe('bing');
+    expect(calls.some((u) => u.includes('so.com'))).toBe(false);
+  });
+
+  it('Bing 切题时不再请求兜底后端', async () => {
+    const bingHtml = `
+      <li class="b_algo"><h2><a href="https://example.com/docs">Example docs</a></h2><p>Example docs snippet</p></li>
+      <li class="b_algo"><h2><a href="https://example.com/guide">Example guide</a></h2><p>Example guide snippet</p></li>
+      <li class="b_algo"><h2><a href="https://example.com/api">Example API</a></h2><p>Example API snippet</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
+    const result = await webSearch({ query: 'example docs', count: 5, fetchImpl });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.engine).toBe('bing');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('allowedDomains 与 site: 取交集，不并集放行', async () => {
+    const bingHtml = `
+      <li class="b_algo"><h2><a href="https://docs.anthropic.com/docs">docs</a></h2><p>docs</p></li>
+      <li class="b_algo"><h2><a href="https://www.anthropic.com/docs">www</a></h2><p>docs</p></li>
+      <li class="b_algo"><h2><a href="https://openai.com/docs">other</a></h2><p>docs</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
+    const result = await webSearch({
+      query: 'site:docs.anthropic.com docs',
+      allowedDomains: ['anthropic.com'],
+      fetchImpl,
+      thirdPartyFallback: false,
+    });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.results.map((r) => r.url)).toEqual(['https://docs.anthropic.com/docs']);
+  });
+
+  it('allowedDomains 与 site: 不相交时不返回任何结果', async () => {
+    const bingHtml = `<li class="b_algo"><h2><a href="https://openai.com/docs">other</a></h2><p>docs</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
+    const result = await webSearch({
+      query: 'site:openai.com docs',
+      allowedDomains: ['anthropic.com'],
+      fetchImpl,
+      thirdPartyFallback: false,
+    });
+    expect('error' in result && result.error).toContain('搜索失败');
+  });
+
+  it('query 里的 site: 拆成域名过滤，站外结果不返回', async () => {
+    const bingHtml = `<li class="b_algo"><h2><a href="https://pypi.org/project/cryptography/">cryptography</a></h2><p>python package</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
+    const result = await webSearch({ query: 'site:anthropic.com cryptography', fetchImpl, thirdPartyFallback: false });
+    expect('error' in result && result.error).toContain('搜索失败');
+  });
+
+  it('全部后端都没有结果时返回错误', async () => {
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(''));
+    const result = await webSearch({ query: 'nothing here', fetchImpl });
+    expect('error' in result && result.error).toContain('搜索失败');
+  });
+
+  it('总超时到期返回已收集的 best + 超时 note，不返回 cancelled', async () => {
+    vi.useFakeTimers();
+    try {
+      const bingHtml = `<li class="b_algo"><h2><a href="https://www.anthropic.com/">Home \\ Anthropic</a></h2><p>Anthropic is an AI safety company</p></li>`;
+      // 故意不响应 AbortSignal：deadline 必须靠 getText 的 race guard 收尾。
+      const never: FetchLike = () => new Promise<Response>(() => {});
+      const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes('bing.com')) return htmlResponse(bingHtml);
+        return never(url, init);
+      });
+      const pending = webSearch({ query: 'Anthropic 破解密码学最近的事情', count: 5, timeoutMs: 1000, totalTimeoutMs: 1000, fetchImpl });
+      await vi.advanceTimersByTimeAsync(1200);
+      const result = await pending;
+      expect('error' in result).toBe(false);
+      if ('error' in result) throw new Error(result.error);
+      expect(result.engine).toBe('bing');
+      expect(result.note).toContain('搜索总超时');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('重试串行执行，且内部 deadline 不冒充用户取消', async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      // 故意不响应 AbortSignal：deadline 必须靠 getText 的 race guard 收尾。
+      const never: FetchLike = () => new Promise<Response>(() => {});
+      const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(url);
+        if (url.includes('bing.com')) {
+          return calls.filter((u) => u.includes('bing.com')).length === 1 ? htmlResponse('') : never(url, init);
+        }
+        return never(url, init);
+      });
+      const pending = webSearch({ query: 'nothing here', timeoutMs: 1000, totalTimeoutMs: 1000, fetchImpl, thirdPartyFallback: false });
+      await vi.advanceTimersByTimeAsync(1400);
+      const result = await pending;
+      expect('error' in result).toBe(true);
+      if (!('error' in result)) throw new Error('expected error');
+      expect(result.cancelled).toBeUndefined();
+      expect(result.error).toContain('搜索总超时');
+      expect(calls.filter((u) => u.includes('bing.com')).length).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('外部 signal 在重试 sleep 窗口 abort 时立即返回 cancelled', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctl = new AbortController();
+      const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+        if (url.includes('bing.com')) return htmlResponse('');
+        return new Promise<Response>(() => {});
+      });
+      const pending = webSearch({ query: 'nothing here', totalTimeoutMs: 5000, fetchImpl, signal: ctl.signal });
+      await vi.advanceTimersByTimeAsync(20);
+      ctl.abort();
+      const result = await pending;
+      expect('error' in result && result.cancelled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('预取消的 signal 不发任何网络请求', async () => {
+    const ctl = new AbortController();
+    ctl.abort();
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(''));
+    const result = await webSearch({ query: 'anything', fetchImpl, signal: ctl.signal });
+    expect('error' in result && result.cancelled).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

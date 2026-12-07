@@ -110,6 +110,11 @@ export interface ApiConfig {
   dailyTokenBudgetPerUser: number;
   context: { contextWindow: number; historyBudgetRatio: number };
   /**
+   * 联网搜索的第三方兜底（360 资讯/网页）。**默认关闭**：只有显式设置
+   * WEB_SEARCH_360=true 才开启；合规要求严格时保持关闭，或换付费搜索 API。
+   */
+  webSearch: { thirdPartyFallback: boolean };
+  /**
    * 重活令牌面板（与 worker 同一个 ConfigMap 注入的开关）。
    * 未启用时后台显示「未启用」，api 不会去读 Redis 里那几个 heavy:* 键。
    */
@@ -179,6 +184,11 @@ export function parseApiConfig(env: Environment): ApiConfig {
   if (!/^\d+$/.test(chatSilenceTimeoutMs) || Number(chatSilenceTimeoutMs) > 3_600_000) {
     throw new ConfigurationError('CHAT_SILENCE_TIMEOUT_MS must be an integer from 0 to 3600000.');
   }
+  // 360 兜底默认关闭：只认显式 true（与 HEAVY_TOKEN_ENABLED 同口径，'1'/'yes' 都当关）。
+  const webSearch360 = env.WEB_SEARCH_360 ?? 'false';
+  if (webSearch360 !== 'true' && webSearch360 !== 'false') {
+    throw new ConfigurationError('WEB_SEARCH_360 must be true or false.');
+  }
 
   return {
     mysqlUrl,
@@ -197,6 +207,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
     dailyTokenBudget: Number(dailyTokenBudget),
     dailyTokenBudgetPerUser: Number(dailyTokenBudgetPerUser),
     context: { contextWindow: Number(contextWindow), historyBudgetRatio: Number(historyBudgetRatio) },
+    webSearch: { thirdPartyFallback: webSearch360 === 'true' },
     // 重活令牌面板：与 worker 读同一个 HEAVY_TOKEN_ENABLED（同一个 ConfigMap 注入）。
     // 没设就是 false → 后台显示「未启用」。
     heavyTokens: { enabled: parseHeavyEnabled(env), total: parseHeavyTotal(env) },

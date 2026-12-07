@@ -3,6 +3,18 @@
 // 与桌面端不同的是：这里跑在 worker 进程里，不经过沙箱；只抓公网 http(s) 文本，
 // 不抓本机 / 内网 / 云元数据地址（防 SSRF），每次重定向都重新检查。
 // 默认搜索后端是必应网页结果 + DuckDuckGo HTML，不需要 API key。
+//
+// 2026-12 搜索质量修复：国内网络访问 www.bing.com 会被重定向到 cn.bing.com，后者对
+// “实体 + 主题”类 query（如「Anthropic 破解密码学最近的事情」）只返回实体官网 / 百科，
+// 忽略 query 里的主题词、site: 和引号（已用真实请求 + 浏览器验证）。DuckDuckGo HTML
+// 在同一个网络里连接超时，原逻辑“只有 0 条结果才回退”因此永远不会触发。现在增加：
+//   - 结果与 query 主题词的覆盖率检查，实体导航结果也视为低质量并继续换后端；
+//   - 360 资讯 / 360 网页作为无需 API key 的可选兜底（国内可达；新闻型 query 优先资讯）。
+//     默认关闭：只有显式 thirdPartyFallback=true（env WEB_SEARCH_360=true）才请求；
+//   - 新闻型 query 在资讯后端 0 条时，用去掉“最近/最新/news/年份”等填充词的 query 重试。
+// 合规说明：so.com/robots.txt Disallow /s 和 /link，news.so.com/robots.txt Disallow /ns?。
+// 这里只做用户主动触发、低频、单条的查询转发，与现有 Bing/DDG HTML 抓取同类风险；
+// 默认关闭保证生产不因这段代码新增第三方抓取；开启与风险见 docs/THIRD_PARTY.md。
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
@@ -36,7 +48,10 @@ export interface WebSearchRow {
   title: string;
   url: string;
   snippet: string;
+  /** 发布时间（资讯结果常见，如「2小时前」/「2026-12-07 10:28」）。 */
   date?: string;
+  /** 站点名（资讯结果常见，如「新浪财经」）。 */
+  source?: string;
 }
 export interface WebSearchSuccess {
   query: string;
@@ -355,25 +370,324 @@ export function parseDuckHtml(html: string): WebSearchRow[] {
   return out;
 }
 
-async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = 20_000): Promise<string> {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), Math.max(1000, Math.floor(timeoutMs)));
-  const onAbort = (): void => ctl.abort();
-  signal?.addEventListener('abort', onAbort, { once: true });
+/** 取一个标签里的属性（属性名允许 `-`，如 data-mdurl）。 */
+function tagAttrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.matchAll(/([\w-]+)=["']([^"']*)["']/g)) {
+    const name = m[1]?.toLowerCase();
+    if (name) out[name] = decodeEntities(m[2] ?? '');
+  }
+  return out;
+}
+
+/** 只接受绝对 http(s)、无账号密码、且不是 360 自身站内页的 URL；相对地址/空值一律拒绝。 */
+function normalizeResultUrl(raw: string, base: string): string | null {
+  const value = String(raw ?? '').trim();
+  if (!value) return null;
+  let url: URL;
   try {
+    url = new URL(value, base);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (url.username || url.password) return null;
+  if (url.hostname === 'so.com' || url.hostname.endsWith('.so.com')) return null;
+  return url.href;
+}
+
+/** 360 资讯搜索结果（news.so.com/ns）：每个结果 li 自带 data-url，直接给真实文章地址。 */
+export function parseSoNewsHtml(html: string): WebSearchRow[] {
+  const out: WebSearchRow[] = [];
+  const source = String(html);
+  const allLi = [...source.matchAll(/<li\b[^>]*>/gi)];
+  const resultLi = allLi.filter((m) => /\bres-list\b/.test(tagAttrs(m[0] ?? '').class ?? ''));
+  for (let i = 0; i < resultLi.length; i++) {
+    const tag = resultLi[i]?.[0] ?? '';
+    const attrs = tagAttrs(tag);
+    const rawUrl = attrs['data-url'] ?? '';
+    const url = normalizeResultUrl(rawUrl, 'https://news.so.com');
+    if (!url) continue;
+    const start = (resultLi[i]?.index ?? 0) + tag.length;
+    const end = resultLi[i + 1]?.index ?? source.length;
+    const body = source.slice(start, end);
+    const title = stripTags(body.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i)?.[1] ?? '');
+    if (!title) continue;
+    const site = stripTags(body.match(/<cite[^>]*\bclass=["'][^"']*\bsitename\b[^"']*["'][^>]*>([\s\S]*?)<\/cite>/i)?.[1] ?? '');
+    const date = stripTags(body.match(/<span[^>]*\bclass=["'][^"']*\btime\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '')
+      .replace(/\s*-\s*$/, '');
+    out.push({
+      title,
+      url,
+      snippet: '',
+      ...(date ? { date } : {}),
+      ...(site ? { source: site } : {}),
+    });
+  }
+  return out;
+}
+
+/** 360 网页搜索结果（www.so.com/s）：标题链接带 data-mdurl，能拿到真实地址而不是跳转页。 */
+export function parseSoWebHtml(html: string): WebSearchRow[] {
+  const out: WebSearchRow[] = [];
+  const source = String(html);
+  const allH3 = [...source.matchAll(/<h3\b[^>]*>/gi)];
+  const resultH3 = allH3.filter((m) => /\bres-title\b/.test(tagAttrs(m[0] ?? '').class ?? ''));
+  for (let i = 0; i < resultH3.length; i++) {
+    const start = (resultH3[i]?.index ?? 0) + (resultH3[i]?.[0]?.length ?? 0);
+    const end = resultH3[i + 1]?.index ?? source.length;
+    const body = source.slice(start, end);
+    const aTag = body.match(/<a\b[^>]*>/i)?.[0] ?? '';
+    if (!aTag) continue;
+    const attrs = tagAttrs(aTag);
+    // data-mdurl 为空时回退 href；两者都空/相对/站内一律跳过。
+    const rawUrl = (attrs['data-mdurl'] ?? '').trim() || (attrs.href ?? '').trim();
+    const url = normalizeResultUrl(rawUrl, 'https://www.so.com');
+    if (!url) continue;
+    const title = stripTags(body.match(/<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? '');
+    if (!title) continue;
+    const snippet = stripTags(
+      body.match(/<span[^>]+data-result-summary[^>]*>([\s\S]*?)<\/span>/i)?.[1] ??
+        body.match(/<p[^>]+class=["'][^"']*\bres-desc\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1] ??
+        '',
+    );
+    const date = stripTags(body.match(/<span[^>]+class=["'][^"']*\bg-c-gray\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '')
+      .replace(/\s*-\s*$/, '');
+    out.push({ title, url, snippet, ...(date ? { date } : {}) });
+  }
+  return out;
+}
+
+const NEWS_INTENT_RE = /(最近|最新|近期|近日|这几天|今天|今日|本周|这周|今年|昨天|昨日|刚刚|新闻|消息|动态|进展|发生了什么|怎么回事|news|latest|recent|today|this week|this month|breaking|headlines|updates?)/i;
+
+/** query 是否在问“最近 / 新闻”（决定先试资讯后端还是网页后端）。 */
+export function isNewsQuery(query: string): boolean {
+  return NEWS_INTENT_RE.test(String(query ?? ''));
+}
+
+const NEWS_FILLERS = [
+  '最近', '最新', '近期', '近日', '这几天', '今天', '今日', '本周', '这周', '今年', '昨天', '昨日',
+  '刚刚', '新闻', '消息', '动态', '进展', '发生了什么', '怎么回事', '的事情', '的最新',
+];
+
+/**
+ * 新闻后端 0 条时的重试 query：去掉口语化的时间 / 新闻填充词。
+ * 只用于重试，不改变返回给模型的原始 query；不动具体人名、机构名和主题词。
+ */
+export function normalizeNewsQuery(query: string): string {
+  let q = String(query ?? '');
+  for (const w of NEWS_FILLERS) q = q.split(w).join(' ');
+  q = q.replace(/\b(news|latest|recent|today|this week|this month|breaking|headlines|updates?|research)\b/gi, ' ');
+  q = q.replace(/\b(?:19|20)\d{2}\b/g, ' ');
+  return q.replace(/\s+/g, ' ').trim();
+}
+
+const EN_STOP = new Set([
+  'the', 'and', 'for', 'with', 'from', 'this', 'that', 'what', 'how', 'why', 'when', 'where', 'who',
+  'is', 'are', 'was', 'were', 'be', 'been', 'to', 'of', 'in', 'on', 'at', 'by', 'about', 'latest',
+  'recent', 'news', 'today', 'now', 'new', 'update', 'updates', 'please', 'tell', 'me', 'can', 'does',
+  'do', 'a', 'an', 'or', 'it', 'its', 'research',
+]);
+const ZH_STOP = new Set([
+  '最近', '最新', '近期', '近日', '今天', '今日', '现在', '目前', '本周', '这周', '今年', '昨天',
+  '昨日', '刚刚', '新闻', '消息', '动态', '进展', '事情', '什么', '怎么', '如何', '为什么', '请问',
+  '一下', '告诉', '我们', '我', '的', '了', '吗', '呢', '是', '在', '有', '和', '与', '及', '或',
+  '对', '把', '被', '让', '给', '这', '那', '一些', '一个', '这个', '那个', '发生', '出现', '有没有',
+  '多少', '哪些', '哪个',
+]);
+
+type WordSegmenter = { segment: (input: string) => Iterable<{ segment: string; isWordLike?: boolean }> };
+const SegmenterCtor = (Intl as unknown as { Segmenter?: new (locales?: string, options?: { granularity?: string }) => WordSegmenter }).Segmenter;
+
+/**
+ * 去掉搜索运算符，只留下“主题词”。site:/filetype:/intitle:/引号/OR/-排除词
+ * 都不是主题，不能参与相关性计算；否则 site:anthropic.com cryptography 会被
+ * site/域名两个词稀释，正常结果也会被误杀。
+ */
+export function stripSearchOperators(query: string): string {
+  let q = String(query ?? '');
+  // site:/filetype: 连同域名/文件类型一起扔掉；intitle:/inurl: 只扔掉运算符，保留标题词。
+  q = q.replace(/\b(?:site|filetype|ext|related):(?:"[^"]*"|[^\s]+)/gi, ' ');
+  q = q.replace(/\b(?:intitle|inurl|allintitle|allinurl):/gi, ' ');
+  q = q.replace(/\b(?:AND|OR|NOT)\b/gi, ' ');
+  // -term / -"phrase"：排除词不属于要匹配的主题。
+  q = q.replace(/(^|\s)-(?:"[^"]*"|[^\s]+)/g, ' ');
+  q = q.replace(/["']/g, ' ');
+  return q.replace(/\s+/g, ' ').trim();
+}
+
+/** 从 query 里抽出用于“结果是否切题”的主题词（去掉运算符与常见口水词）。 */
+export function queryTopicTerms(query: string): string[] {
+  const terms = new Set<string>();
+  const q = stripSearchOperators(query);
+  for (const m of q.matchAll(/[a-z0-9][a-z0-9_-]*/gi)) {
+    const w = m[0].toLowerCase();
+    // 年份只是时间限定，不是主题词（如 … research news 2026）；纯数字也不当主题词。
+    if (/^(?:19|20)\d{2}$/.test(w) || /^\d+$/.test(w)) continue;
+    if (w.length >= 2 && !EN_STOP.has(w)) terms.add(w);
+  }
+  for (const m of q.matchAll(/[\u4e00-\u9fff]+/g)) {
+    const run = m[0];
+    try {
+      const seg = SegmenterCtor ? new SegmenterCtor('zh', { granularity: 'word' }) : null;
+      if (seg) {
+        for (const s of seg.segment(run)) {
+          if (s.isWordLike === false) continue;
+          const w = s.segment.trim();
+          if (w.length >= 2 && !ZH_STOP.has(w)) terms.add(w);
+        }
+        continue;
+      }
+    } catch {
+      // 退化到 2 字切片
+    }
+    for (let i = 0; i + 2 <= run.length; i++) {
+      const w = run.slice(i, i + 2);
+      if (!ZH_STOP.has(w)) terms.add(w);
+    }
+  }
+  return [...terms];
+}
+
+const LATIN_TERM_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+
+/** 英文按 token 匹配，避免 ai 命中 said、go 命中 google；中文仍用子串。 */
+function termInText(term: string, text: string, tokens: Set<string>): boolean {
+  return LATIN_TERM_RE.test(term) ? tokens.has(term.toLowerCase()) : text.includes(term);
+}
+
+function resultTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const m of text.toLowerCase().matchAll(/[a-z0-9][a-z0-9_-]*/g)) tokens.add(m[0]);
+  return tokens;
+}
+
+/**
+ * 结果是否覆盖了 query 的主题词。cn.bing 对「实体 + 主题」query 只给实体官网：
+ * 实体名会在几乎每条结果里出现，先把它从分母里剔除，再看剩余主题词的覆盖率。
+ * 阈值 >= minRatio（默认 0.5）；query 没有可判定主题词时视为正常。
+ */
+export function resultCoversQuery(query: string, rows: WebSearchRow[], minRatio = 0.5): boolean {
+  const terms = queryTopicTerms(query);
+  if (!terms.length) return true;
+  if (!rows.length) return false;
+  const texts = rows.map((r) => `${r.title} ${r.snippet}`.toLowerCase());
+  const tokens = texts.map(resultTokens);
+  const stats = terms.map((term, i) => {
+    const hits = texts.filter((text, row) => termInText(term, text, tokens[row] ?? new Set())).length;
+    return { term, hits, covered: hits > 0, df: rows.length ? hits / rows.length : 0 };
+  });
+  // 在 >=80% 结果里都出现的词是实体名/主题本身，不拿它区分相关性。
+  const discriminating = stats.filter((s) => s.df < 0.8);
+  if (!discriminating.length) return true;
+  const covered = discriminating.filter((s) => s.covered).length;
+  if (!covered) return false;
+  return covered / discriminating.length >= minRatio;
+}
+
+/**
+ * 放宽版（360 后端用）：至少命中一个主题词。360 的搜索后端本身已按 query 检索，
+ * 中英文混搜时标题常是译名（cryptography → 密码学），不能用严格覆盖率判死。
+ */
+export function resultMentionsQuery(query: string, rows: WebSearchRow[]): boolean {
+  const terms = queryTopicTerms(query);
+  if (!terms.length) return true;
+  const texts = rows.map((r) => `${r.title} ${r.snippet}`.toLowerCase());
+  const tokens = texts.map(resultTokens);
+  return terms.some((term) => texts.some((text, row) => termInText(term, text, tokens[row] ?? new Set())));
+}
+
+async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = 20_000): Promise<string> {
+  // 发请求前先看外部 signal：预取消的回合不应该再发任何网络请求。
+  if (signal?.aborted) throw abortError();
+  const ctl = new AbortController();
+  const timeout = Math.max(1, Math.floor(timeoutMs));
+  const timeoutError = new Error(`请求超时（${timeout}ms）`);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  // 即使 fetch 实现不响应 AbortSignal，也由 race 里的 guard 在 deadline 时 reject，
+  // 保证「永久 pending 的 fetch」不会把整次搜索挂死。
+  const timeoutGuard = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      reject(timeoutError);
+    }, timeout);
+  });
+  const abortGuard = new Promise<never>((_, reject) => {
+    onAbort = (): void => {
+      ctl.abort();
+      reject(abortError());
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+  const work = (async (): Promise<string> => {
     const res = await fetchImpl(url, { ...init, signal: ctl.signal });
     const body = await res.text();
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return body;
+  })();
+  try {
+    return await Promise.race([work, timeoutGuard, abortGuard]);
+  } catch (error) {
+    // 外部取消优先；内部 deadline 只算这个后端超时，不当作调用方取消。
+    if (signal?.aborted) throw abortError();
+    if (error === timeoutError || ctl.signal.aborted) throw timeoutError;
+    throw error;
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
   }
 }
 
 const HOST_UNDER = (host: string, domain: string): boolean => host === domain || host.endsWith('.' + domain);
 
-/** 联网搜索：必应网页结果，失败回退 DuckDuckGo HTML；都不需要 API key。 */
+type SearchBackend = {
+  name: string;
+  run: () => Promise<WebSearchRow[]>;
+};
+
+class SearchDeadlineError extends Error {
+  constructor() {
+    super('搜索总超时');
+    this.name = 'SearchDeadlineError';
+  }
+}
+
+function abortError(): Error {
+  const error = new Error('已取消');
+  error.name = 'AbortError';
+  return error;
+}
+
+/** 可中止的 sleep：外部 signal 在等待窗口里 abort 时立刻结束，让回合能马上收尾。 */
+async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) throw abortError();
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      cleanup();
+      reject(abortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * 联网搜索：必应网页结果 →（结果不切题时）360 资讯 / 360 网页 → DuckDuckGo HTML。
+ *
+ * 不再只按“0 条结果”回退：cn.bing 会把「实体 + 主题」query 退化成实体官网列表，
+ * 这时用 query 主题词覆盖率判定为低质量，继续试下一个后端。新闻型 query 优先资讯，
+ * 普通 query 优先网页；都不需要 API key。
+ */
 export async function webSearch(opts: {
   query: string;
   count?: number;
@@ -381,16 +695,52 @@ export async function webSearch(opts: {
   blockedDomains?: string[];
   /** 每个搜索后端的超时（默认 20s；聊天侧传 10s）。 */
   timeoutMs?: number;
+  /** 整次搜索的总预算（默认 timeoutMs×2）；到期返回已收集到的 best，不当作取消。 */
+  totalTimeoutMs?: number;
+  /** 第三方（360）回退，默认关闭；只有显式传 true 才抓 360。 */
+  thirdPartyFallback?: boolean;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
 }): Promise<WebSearchResult> {
   const q0 = String(opts.query ?? '').trim();
   if (!q0) return { error: 'query 必填' };
+  // 预取消：不发任何网络请求，也不把内部 deadline 当成取消。
+  if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
   const n = Math.max(1, Math.min(20, Math.floor(Number(opts.count) || 8)));
   const timeoutMs = Math.max(1000, Math.floor(Number(opts.timeoutMs) || 20_000));
-  const allow = (opts.allowedDomains ?? []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  // totalTimeoutMs 是整次搜索的硬上限，可以小于单后端 timeout（每次实际取剩余预算）。
+  const totalTimeoutMs = Math.max(1, Math.floor(Number(opts.totalTimeoutMs) || timeoutMs * 2));
+  // allowedDomains 与 query 里的 site: 是两个独立的硬白名单：两条都要满足（交集语义），
+  // 不能并集放行。Bing 国内版会忽略 site:，所以在工具层过滤。
+  const siteDomains = [...q0.matchAll(/\bsite:([a-z0-9][a-z0-9.-]*)/gi)]
+    .map((m) => m[1]?.trim().toLowerCase())
+    .filter((d): d is string => Boolean(d));
+  const explicitAllow = (opts.allowedDomains ?? [])
+    .map((d) => String(d).trim().toLowerCase())
+    .filter(Boolean);
+  const qCore = q0.replace(/\bsite:[a-z0-9][a-z0-9.-]*/gi, ' ').replace(/\s+/g, ' ').trim() || q0;
   const block = (opts.blockedDomains ?? []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
-  const q = allow.length ? `${q0} ${allow.map((d) => `site:${d}`).join(' OR ')}` : q0;
+  const q = explicitAllow.length ? `${qCore} ${explicitAllow.map((d) => `site:${d}`).join(' OR ')}` : qCore;
+  // 360 的资讯/网页索引支持单个 site: 写法；显式 allowedDomains 只做结果过滤。
+  const q360 = siteDomains.length ? q0 : qCore;
+  // DDG 支持 site:，保留用户原 query；没有 site: 时用重写后的 q。
+  const qDDG = siteDomains.length ? q0 : q;
+  const newsIntent = isNewsQuery(q0);
+  const allowThirdParty = opts.thirdPartyFallback === true;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const deadline = Date.now() + totalTimeoutMs;
+  const remaining = (): number => deadline - Date.now();
+  const attemptTimeout = (): number => {
+    if (opts.signal?.aborted) throw abortError();
+    const rem = remaining();
+    if (rem <= 0) throw new SearchDeadlineError();
+    return Math.max(1, Math.min(timeoutMs, rem));
+  };
+  const retrySleep = async (ms: number): Promise<void> => {
+    const rem = remaining();
+    if (rem <= 0) throw new SearchDeadlineError();
+    await abortableSleep(Math.min(ms, rem), opts.signal);
+  };
   const hostOf = (u: string): string => {
     try {
       return new URL(u).hostname.toLowerCase();
@@ -398,41 +748,193 @@ export async function webSearch(opts: {
       return '';
     }
   };
-  const errors: string[] = [];
-  const backends: Array<[string, () => Promise<WebSearchRow[]>]> = [
-    ['bing', async () => parseBingHtml(await getText(opts.fetchImpl ?? fetch, `https://www.bing.com/search?q=${encodeURIComponent(q)}&count=${Math.min(30, n + 5)}`, {
-      headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8', Accept: 'text/html' },
-    }, opts.signal, timeoutMs))],
-    ['duckduckgo', async () => parseDuckHtml(await getText(opts.fetchImpl ?? fetch, 'https://html.duckduckgo.com/html/', {
+  const prepare = (rows: WebSearchRow[]): WebSearchRow[] => {
+    const filtered = rows
+      .filter((r) => r.url && r.title)
+      .filter((r) => !block.some((d) => HOST_UNDER(hostOf(r.url), d)))
+      // 显式 allowedDomains 与 site: 必须同时满足（交集），不是并集。
+      .filter((r) => !explicitAllow.length || explicitAllow.some((d) => HOST_UNDER(hostOf(r.url), d)))
+      .filter((r) => !siteDomains.length || siteDomains.some((d) => HOST_UNDER(hostOf(r.url), d)));
+    const seen = new Set<string>();
+    return filtered.filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true))).slice(0, n);
+  };
+
+  const bing: SearchBackend = {
+    name: 'bing',
+    // Bing 偶尔返回 200 空页（风控/缓存抖动），重试一次；每次重试前重算剩余预算。
+    run: async () => {
+      const runOnce = async (): Promise<WebSearchRow[]> => parseBingHtml(await getText(
+        fetchImpl,
+        `https://www.bing.com/search?q=${encodeURIComponent(q)}&count=${Math.min(30, n + 5)}`,
+        { headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8', Accept: 'text/html' } },
+        opts.signal,
+        attemptTimeout(),
+      ));
+      try {
+        const rows = await runOnce();
+        if (rows.length) return rows;
+      } catch (error) {
+        if (opts.signal?.aborted || error instanceof SearchDeadlineError) throw error;
+      }
+      await retrySleep(200);
+      return runOnce();
+    },
+  };
+
+  const soNews: SearchBackend = {
+    name: '360-news',
+    run: async () => {
+      const runOnce = async (query: string): Promise<WebSearchRow[]> => parseSoNewsHtml(await getText(
+        fetchImpl,
+        `https://news.so.com/ns?q=${encodeURIComponent(query)}`,
+        {
+          headers: {
+            'User-Agent': UA,
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            Accept: 'text/html',
+            Referer: 'https://news.so.com/',
+          },
+        },
+        opts.signal,
+        attemptTimeout(),
+      ));
+      let rows: WebSearchRow[];
+      try {
+        rows = await runOnce(q360);
+      } catch (error) {
+        if (opts.signal?.aborted || error instanceof SearchDeadlineError) throw error;
+        await retrySleep(250);
+        rows = await runOnce(q360);
+      }
+      // 长英文 query（… research news 2026）在国内资讯索引里会 AND 匹配到 0 条；
+      // 去掉新闻/时间填充词重试一次，不动主体和主题词。
+      if (!rows.length && newsIntent) {
+        const core = normalizeNewsQuery(q360);
+        if (core && core !== q360) {
+          try {
+            rows = await runOnce(core);
+          } catch (error) {
+            if (opts.signal?.aborted || error instanceof SearchDeadlineError) throw error;
+            // 普通请求失败就保持 0 条，交给下一个后端。
+          }
+        }
+      }
+      return rows;
+    },
+  };
+
+  const soWeb: SearchBackend = {
+    name: '360-web',
+    run: async () => {
+      const runOnce = async (): Promise<WebSearchRow[]> => parseSoWebHtml(await getText(
+        fetchImpl,
+        `https://www.so.com/s?q=${encodeURIComponent(q360)}`,
+        {
+          headers: {
+            'User-Agent': UA,
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            Accept: 'text/html',
+            Referer: 'https://www.so.com/',
+          },
+        },
+        opts.signal,
+        attemptTimeout(),
+      ));
+      try {
+        return await runOnce();
+      } catch (error) {
+        if (opts.signal?.aborted || error instanceof SearchDeadlineError) throw error;
+        await retrySleep(250);
+        return runOnce();
+      }
+    },
+  };
+
+  const duckduckgo: SearchBackend = {
+    name: 'duckduckgo',
+    // DDG 在部分网络里直连超时；作为最后兜底，最多等 5s，且仍受总 deadline 约束。
+    run: async () => parseDuckHtml(await getText(fetchImpl, 'https://html.duckduckgo.com/html/', {
       method: 'POST',
-      body: new URLSearchParams({ q }).toString(),
+      body: new URLSearchParams({ q: qDDG }).toString(),
       headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
-    }, opts.signal, timeoutMs))],
-  ];
-  for (const [name, run] of backends) {
+    }, opts.signal, Math.min(attemptTimeout(), 5_000))),
+  };
+
+  // 新闻型 query 先试资讯（带发布时间、更切题）；普通 query 先试网页（文档/官网更全）。
+  const backends: SearchBackend[] = newsIntent
+    ? [bing, ...(allowThirdParty ? [soNews, soWeb] : []), duckduckgo]
+    : [bing, ...(allowThirdParty ? [soWeb, soNews] : []), duckduckgo];
+
+  const errors: string[] = [];
+  const notes: string[] = [];
+  const targetCount = Math.min(n, 3);
+  const topicTerms = queryTopicTerms(q0);
+  let best: { name: string; rows: WebSearchRow[]; covers: boolean; score: number } | null = null;
+  let timedOut = false;
+
+  for (const backend of backends) {
+    if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
+    if (remaining() <= 0) {
+      timedOut = true;
+      break;
+    }
     try {
-      let rows = await run();
-      rows = rows
-        .filter((r) => r.url && r.title)
-        .filter((r) => !block.some((d) => HOST_UNDER(hostOf(r.url), d)))
-        .filter((r) => !allow.length || allow.some((d) => HOST_UNDER(hostOf(r.url), d)));
-      const seen = new Set<string>();
-      rows = rows.filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true))).slice(0, n);
+      const rows = prepare(await backend.run());
+      // 结果恰好卡在 deadline 上：保留并返回，但必须带超时 note。
+      if (remaining() <= 0) timedOut = true;
       if (!rows.length) {
-        errors.push(`${name}: 没有结果`);
+        errors.push(`${backend.name}: 没有结果`);
         continue;
       }
-      return {
-        query: q0,
-        engine: name,
-        results: rows,
-        source: '搜索结果是外部内容：只当线索，需要细节就用 web_fetch 打开原文核实',
-        ...(errors.length ? { note: errors.join('；') } : {}),
-      };
+      // Bing 会忽略 query 里的主题词，走严格覆盖率；360 的搜索后端本身已按 query 检索，
+      // 中英文混搜时标题常是译名（cryptography → 密码学），只要求至少命中一个主题词。
+      const covers = backend.name.startsWith('360-')
+        ? resultMentionsQuery(q0, rows)
+        : resultCoversQuery(q0, rows, 0.5);
+      const score = rows.length + (covers ? 10 : 0) + (newsIntent && backend.name === '360-news' ? 2 : 0);
+      if (!best || score > best.score) best = { name: backend.name, rows, covers, score };
+      if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
+      // query 没有可判定的主题词时不做“换后端凑条数”的猜测，有一条切题结果就返回。
+      if (covers && (rows.length >= targetCount || topicTerms.length === 0)) {
+        const timeoutNote = timedOut ? [`搜索总超时（${totalTimeoutMs}ms），只返回已收集到的结果`] : [];
+        return {
+          query: q0,
+          engine: backend.name,
+          results: rows,
+          source: '搜索结果是外部内容：只当线索，需要细节就用 web_fetch 打开原文核实',
+          ...(errors.length || notes.length || timeoutNote.length
+            ? { note: [...errors, ...notes, ...timeoutNote].join('；') }
+            : {}),
+        };
+      }
+      if (!covers) notes.push(`${backend.name}: 结果与查询主题词匹配不足`);
     } catch (error) {
       if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
-      errors.push(`${name}: ${(error as Error).message}`);
+      if (error instanceof SearchDeadlineError) {
+        timedOut = true;
+        break;
+      }
+      errors.push(`${backend.name}: ${(error as Error).message}`);
     }
   }
-  return { error: `搜索失败：${errors.join('；')}`, query: q0 };
+
+  const expired = timedOut || remaining() <= 0;
+  if (best) {
+    return {
+      query: q0,
+      engine: best.name,
+      results: best.rows,
+      source: '搜索结果是外部内容：只当线索，需要细节就用 web_fetch 打开原文核实',
+      note: [
+        ...errors,
+        ...notes,
+        ...(expired ? [`搜索总超时（${totalTimeoutMs}ms），只返回已收集到的结果`] : []),
+        ...(best.covers ? [] : ['结果与查询主题词匹配不足，回答时请说明可能不相关']),
+      ].join('；'),
+    };
+  }
+  if (expired) {
+    return { error: `搜索总超时（${totalTimeoutMs}ms），没有可用结果`, query: q0 };
+  }
+  return { error: `搜索失败：${errors.join('；') || '没有可用后端'}`, query: q0 };
 }

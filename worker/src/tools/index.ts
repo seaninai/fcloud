@@ -47,6 +47,11 @@ export interface ToolContext {
   ) => Promise<T>;
   /** worker 日志（issue #114：渲染的耗时 / CPU 要进日志）。可选，不传就静默。 */
   log?: (message: string) => void;
+  /**
+   * web_search 的后端策略。不传就用安全默认：360 兜底关闭、整次搜索 40s 硬上限。
+   * 由 lifecycle 从 WorkerConfig.webSearch 透传（WEB_SEARCH_360 / WEB_SEARCH_TOTAL_TIMEOUT_MS）。
+   */
+  webSearch?: { thirdPartyFallback?: boolean; totalTimeoutMs?: number };
 }
 
 export interface ToolResult {
@@ -810,6 +815,9 @@ export const webSearchTool: AgentTool = {
       count: typeof input.count === 'number' ? input.count : undefined,
       allowedDomains: listOf(input.allowed_domains),
       blockedDomains: listOf(input.blocked_domains),
+      // 显式传：默认不抓 360，整次搜索受硬 deadline 约束（避免新回退路径拖慢任务）。
+      thirdPartyFallback: ctx.webSearch?.thirdPartyFallback === true,
+      totalTimeoutMs: ctx.webSearch?.totalTimeoutMs ?? 40_000,
       signal: ctx.signal,
     });
     if ('error' in result) return fail(`web_search 失败：${result.error}`, result.error);

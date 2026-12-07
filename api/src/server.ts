@@ -46,7 +46,7 @@ export interface ServerDeps {
 export function buildServer(
   config: Pick<
     ApiConfig,
-    'amqpUrl' | 'cookieSecure' | 'llm' | 'dailyTokenBudget' | 'dailyTokenBudgetPerUser' | 'context' | 'trustProxy' | 'heavyTokens'
+    'amqpUrl' | 'cookieSecure' | 'llm' | 'dailyTokenBudget' | 'dailyTokenBudgetPerUser' | 'context' | 'trustProxy' | 'heavyTokens' | 'webSearch'
   >,
   deps: ServerDeps,
   logger: FastifyServerOptions['logger'] = false,
@@ -74,6 +74,7 @@ export function buildServer(
     dailyTokenBudgetPerUser: config.dailyTokenBudgetPerUser,
     ...(config.context ? { context: config.context } : {}),
     ...(deps.fakeLlm ? { fakeLlm: true } : {}),
+    webSearch: config.webSearch,
   });
   registerProgressRoutes(app, { mysql, redis });
   registerQueuePositionRoutes(app, { mysql, redis });

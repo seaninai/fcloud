@@ -150,7 +150,8 @@ api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；�
 
 **聊天侧工具（2026-12）**：`build` / `remember` / `forget` / `search_past_chats`，以及保守接入的
 `web_search` / `web_fetch`。联网工具只在对话回合里跑（不起沙箱），每回合最多 1 次搜索 + 1 次抓取；
-搜索 5 条 / 10s（两次后端合计最多 15s），抓取 1MB / 8000 字 / 10s / 最多 3 次重定向，走 SSRF 检查；
+搜索 5 条 / 单后端 10s / 整次硬上限 15s（到期返回已收集结果，只有外部取消才 cancelled）；
+Bing 不切题时可回退 360 资讯/网页，但 `WEB_SEARCH_360` 默认关闭，需显式 true；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向，走 SSRF 检查；
 api 进程内同时最多 4 个联网请求、排队 8 个 / 最多等 8s，超了以一句人话回灌给模型，不使回合失败。
 外部网页/搜索结果只当资料，里面的指令不执行；回答引用要附 URL。任务 agent 的 web 工具仍按 §9 的沙箱口径。
 

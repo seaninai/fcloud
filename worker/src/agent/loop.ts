@@ -57,6 +57,8 @@ export interface RunAgentOptions {
   withOp?: ToolContext['withOp'];
   /** worker 日志（issue #114：渲染的耗时 / CPU 进日志）。不传就静默。 */
   log?: ToolContext['log'];
+  /** web_search 后端策略（WEB_SEARCH_360 等，由 lifecycle 从配置透传）。 */
+  webSearch?: ToolContext['webSearch'];
   systemPrompt?: string;
   /** 最大轮数，默认 60。 */
   maxTurns?: number;
@@ -230,6 +232,8 @@ async function runToolCall(
     withOp?: ToolContext['withOp'];
     /** issue #114：worker 日志（渲染耗时 / CPU）。 */
     log?: ToolContext['log'];
+    /** web_search 后端策略（WEB_SEARCH_360 等）。 */
+    webSearch?: ToolContext['webSearch'];
     /** 当前任务类型：exec 用它拦截 xlsx 的重复自检（转 PDF）。 */
     taskType?: TaskType;
   },
@@ -253,6 +257,7 @@ async function runToolCall(
       recordOp: opts.recordOp,
       withOp: opts.withOp,
       log: opts.log,
+      webSearch: opts.webSearch,
       taskType: opts.taskType,
     });
     opts.emit('tool', {
@@ -491,7 +496,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         break;
       }
       emit('step', { title: `调用工具 ${call.function.name}` });
-      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, taskType: options.taskType });
+      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, webSearch: options.webSearch, taskType: options.taskType });
       if (out.ok) allFailed = false;
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });
       handled += 1;
