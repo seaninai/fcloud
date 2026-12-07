@@ -507,11 +507,13 @@ const SegmenterCtor = (Intl as unknown as { Segmenter?: new (locales?: string, o
 export function stripSearchOperators(query: string): string {
   let q = String(query ?? '');
   // site:/filetype: 连同域名/文件类型一起扔掉；intitle:/inurl: 只扔掉运算符，保留标题词。
-  q = q.replace(/\b(?:site|filetype|ext|related):(?:"[^"]*"|[^\s]+)/gi, ' ');
+  q = q.replace(/\b(?:site|filetype|ext|related):(?:"[^"]*"|'[^']*'|[^\s]+)/gi, ' ');
   q = q.replace(/\b(?:intitle|inurl|allintitle|allinurl):/gi, ' ');
-  q = q.replace(/\b(?:AND|OR|NOT)\b/gi, ' ');
+  // NOT 是否定运算符：连同后面的词一起丢掉，不能当成 AND 要求命中。
+  q = q.replace(/\bNOT\b\s+(?:"[^"]*"|'[^']*'|[^\s]+)/gi, ' ');
+  q = q.replace(/\b(?:AND|OR)\b/gi, ' ');
   // -term / -"phrase"：排除词不属于要匹配的主题。
-  q = q.replace(/(^|\s)-(?:"[^"]*"|[^\s]+)/g, ' ');
+  q = q.replace(/(^|\s)-(?:"[^"]*"|'[^']*'|[^\s]+)/g, ' ');
   q = q.replace(/["']/g, ' ');
   return q.replace(/\s+/g, ' ').trim();
 }
@@ -549,40 +551,72 @@ export function queryTopicTerms(query: string): string[] {
   return [...terms];
 }
 
-const LATIN_TERM_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+const LATIN_TERM_RE = /^[a-z0-9][a-z0-9_.-]*$/i;
 
-/** 英文按 token 匹配，避免 ai 命中 said、go 命中 google；中文仍用子串。 */
-function termInText(term: string, text: string, tokens: Set<string>): boolean {
-  return LATIN_TERM_RE.test(term) ? tokens.has(term.toLowerCase()) : text.includes(term);
+function compactLatin(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function resultTokens(text: string): Set<string> {
+/** 结果侧索引：token 按标点拆开（Post-quantum → post, quantum），同时保留紧凑形式。 */
+function resultIndex(text: string): { text: string; tokens: Set<string>; compact: string } {
+  const lower = text.toLowerCase();
   const tokens = new Set<string>();
-  for (const m of text.toLowerCase().matchAll(/[a-z0-9][a-z0-9_-]*/g)) tokens.add(m[0]);
-  return tokens;
+  for (const m of lower.matchAll(/[a-z0-9]+/g)) tokens.add(m[0]);
+  return { text: lower, tokens, compact: compactLatin(lower) };
+}
+
+/**
+ * 英文按 token 匹配，避免 ai 命中 said、go 命中 google；中文仍用子串。
+ * 复合词/缩写两侧都归一化：post-quantum 拆成 post + quantum；
+ * nextjs / nodejs 则用紧凑形式匹配 Next.js / Node.js。
+ */
+function termInText(term: string, index: { text: string; tokens: Set<string>; compact: string }): boolean {
+  if (!LATIN_TERM_RE.test(term)) return index.text.includes(term);
+  const lower = term.toLowerCase();
+  const parts = lower.split(/[^a-z0-9]+/).filter(Boolean);
+  if (parts.length > 1) {
+    if (parts.every((p) => index.tokens.has(p))) return true;
+  }
+  if (index.tokens.has(lower)) return true;
+  const compact = parts.join('');
+  // 短词不做紧凑子串匹配（ai/go 不能命中 said/google）；4+ 字符用于 nextjs/nodejs。
+  return compact.length >= 4 && index.compact.includes(compact);
 }
 
 /**
  * 结果是否覆盖了 query 的主题词。cn.bing 对「实体 + 主题」query 只给实体官网：
  * 实体名会在几乎每条结果里出现，先把它从分母里剔除，再看剩余主题词的覆盖率。
  * 阈值 >= minRatio（默认 0.5）；query 没有可判定主题词时视为正常。
+ *
+ * OR 按“任一分支满足”处理；discriminating 覆盖失败时回退到全体主题词覆盖率，
+ * 避免 post/quantum 这类被 df 误剔除的复合词直接判 0。
  */
 export function resultCoversQuery(query: string, rows: WebSearchRow[], minRatio = 0.5): boolean {
+  const alternatives = String(query ?? '')
+    .split(/\bOR\b/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (alternatives.length > 1) return alternatives.some((alt) => resultCoversQuery(alt, rows, minRatio));
+
   const terms = queryTopicTerms(query);
   if (!terms.length) return true;
   if (!rows.length) return false;
-  const texts = rows.map((r) => `${r.title} ${r.snippet}`.toLowerCase());
-  const tokens = texts.map(resultTokens);
-  const stats = terms.map((term, i) => {
-    const hits = texts.filter((text, row) => termInText(term, text, tokens[row] ?? new Set())).length;
+  const indexes = rows.map((r) => resultIndex(`${r.title} ${r.snippet}`));
+  const stats = terms.map((term) => {
+    const hits = indexes.filter((index) => termInText(term, index)).length;
     return { term, hits, covered: hits > 0, df: rows.length ? hits / rows.length : 0 };
   });
   // 在 >=80% 结果里都出现的词是实体名/主题本身，不拿它区分相关性。
   const discriminating = stats.filter((s) => s.df < 0.8);
+  const coveredDiscriminating = discriminating.filter((s) => s.covered).length;
+  if (discriminating.length && coveredDiscriminating) {
+    return coveredDiscriminating / discriminating.length >= minRatio;
+  }
   if (!discriminating.length) return true;
-  const covered = discriminating.filter((s) => s.covered).length;
-  if (!covered) return false;
-  return covered / discriminating.length >= minRatio;
+  // 所有区分词都没命中时，回退到全体主题词覆盖率；用 > 而不是 >=，
+  // 避免「实体词命中、主题词全缺失」的 1/2 被当成相关。
+  const coveredAll = stats.filter((s) => s.covered).length;
+  return coveredAll / stats.length > minRatio;
 }
 
 /**
@@ -592,9 +626,8 @@ export function resultCoversQuery(query: string, rows: WebSearchRow[], minRatio 
 export function resultMentionsQuery(query: string, rows: WebSearchRow[]): boolean {
   const terms = queryTopicTerms(query);
   if (!terms.length) return true;
-  const texts = rows.map((r) => `${r.title} ${r.snippet}`.toLowerCase());
-  const tokens = texts.map(resultTokens);
-  return terms.some((term) => texts.some((text, row) => termInText(term, text, tokens[row] ?? new Set())));
+  const indexes = rows.map((r) => resultIndex(`${r.title} ${r.snippet}`));
+  return terms.some((term) => indexes.some((index) => termInText(term, index)));
 }
 
 async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = 20_000): Promise<string> {
@@ -641,6 +674,32 @@ async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, sig
 }
 
 const HOST_UNDER = (host: string, domain: string): boolean => host === domain || host.endsWith('.' + domain);
+
+/** site: 运算符（正/负、可选引号）；`-site:` 排除，不能反转成白名单。 */
+const SITE_OP_RE = /(^|\s)(-?)site:("[^"]*"|'[^']*'|[^\s]+)/gi;
+
+function parseSiteOperators(query: string): { allow: string[]; deny: string[] } {
+  const allow: string[] = [];
+  const deny: string[] = [];
+  for (const m of String(query ?? '').matchAll(SITE_OP_RE)) {
+    const negative = m[2] === '-';
+    const raw = (m[3] ?? '').replace(/^["']|["']$/g, '').trim().toLowerCase();
+    // 只支持 ASCII 域名；site:例子.com 之类的 IDN 明确忽略（移除运算符但不加白名单）。
+    if (!/^[a-z0-9][a-z0-9.-]*$/i.test(raw)) continue;
+    (negative ? deny : allow).push(raw);
+  }
+  return { allow: [...new Set(allow)], deny: [...new Set(deny)] };
+}
+
+/** 移除 site: 运算符，清掉残留的 OR / AND / 悬空 `-`。 */
+function stripSiteOperators(query: string): string {
+  return String(query ?? '')
+    .replace(SITE_OP_RE, ' ')
+    .replace(/\b(?:OR|AND)\b/gi, ' ')
+    .replace(/(^|\s)-(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 type SearchBackend = {
   name: string;
@@ -712,19 +771,21 @@ export async function webSearch(opts: {
   const totalTimeoutMs = Math.max(1, Math.floor(Number(opts.totalTimeoutMs) || timeoutMs * 2));
   // allowedDomains 与 query 里的 site: 是两个独立的硬白名单：两条都要满足（交集语义），
   // 不能并集放行。Bing 国内版会忽略 site:，所以在工具层过滤。
-  const siteDomains = [...q0.matchAll(/\bsite:([a-z0-9][a-z0-9.-]*)/gi)]
-    .map((m) => m[1]?.trim().toLowerCase())
-    .filter((d): d is string => Boolean(d));
+  // `-site:evil.com` 是排除项，进 blockedDomains，绝不能当成正向 siteDomains。
+  const siteOps = parseSiteOperators(q0);
+  const siteDomains = siteOps.allow;
   const explicitAllow = (opts.allowedDomains ?? [])
     .map((d) => String(d).trim().toLowerCase())
     .filter(Boolean);
-  const qCore = q0.replace(/\bsite:[a-z0-9][a-z0-9.-]*/gi, ' ').replace(/\s+/g, ' ').trim() || q0;
-  const block = (opts.blockedDomains ?? []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
+  const qCore = stripSiteOperators(q0) || q0;
+  const block = [...(opts.blockedDomains ?? []).map((d) => String(d).trim().toLowerCase()), ...siteOps.deny]
+    .filter(Boolean);
   const q = explicitAllow.length ? `${qCore} ${explicitAllow.map((d) => `site:${d}`).join(' OR ')}` : qCore;
+  const hasSiteFilter = siteDomains.length > 0 || siteOps.deny.length > 0;
   // 360 的资讯/网页索引支持单个 site: 写法；显式 allowedDomains 只做结果过滤。
-  const q360 = siteDomains.length ? q0 : qCore;
+  const q360 = hasSiteFilter ? q0 : qCore;
   // DDG 支持 site:，保留用户原 query；没有 site: 时用重写后的 q。
-  const qDDG = siteDomains.length ? q0 : q;
+  const qDDG = hasSiteFilter ? q0 : q;
   const newsIntent = isNewsQuery(q0);
   const allowThirdParty = opts.thirdPartyFallback === true;
   const fetchImpl = opts.fetchImpl ?? fetch;

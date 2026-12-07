@@ -243,6 +243,21 @@ describe('web_search', () => {
     expect(resultMentionsQuery('ai', [{ title: 'said', url: 'https://x', snippet: 'said' }])).toBe(false);
     // 中文仍按子串命中（密码 命中 密码学）
     expect(resultMentionsQuery('Anthropic 密码', [{ title: 'Anthropic 密码学突破', url: 'https://x', snippet: '' }])).toBe(true);
+
+    // 复合词/缩写：post quantum 对 Post-quantum；nextjs 对 Next.js；nodejs 对 Node.js
+    const webRows = parseSoWebHtml(fixture('so-web-real.html'));
+    expect(resultCoversQuery('post quantum', webRows)).toBe(true);
+    expect(resultCoversQuery('post-quantum', webRows)).toBe(true);
+    expect(resultCoversQuery('nextjs', [{ title: 'Next.js Guide', url: 'https://x', snippet: '' }])).toBe(true);
+    expect(resultCoversQuery('nodejs', [{ title: 'Node.js Docs', url: 'https://x', snippet: '' }])).toBe(true);
+
+    // OR / NOT 语义
+    const anthropic = [{ title: 'Anthropic 发布新模型', url: 'https://x', snippet: '' }];
+    expect(resultCoversQuery('Anthropic OR OpenAI', anthropic)).toBe(true);
+    expect(resultCoversQuery('Anthropic NOT OpenAI', anthropic)).toBe(true);
+    expect(queryTopicTerms('Anthropic NOT OpenAI')).toEqual(['anthropic']);
+    expect(resultCoversQuery('Anthropic OR OpenAI', [{ title: '无关内容', url: 'https://x', snippet: '' }])).toBe(false);
+
     // 纯年份 / 单字 query 没有主题词，不触发换后端
     expect(queryTopicTerms('2026')).toEqual([]);
     expect(resultCoversQuery('2026', entityOnly)).toBe(true);
@@ -362,6 +377,35 @@ describe('web_search', () => {
     const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
     const result = await webSearch({ query: 'site:anthropic.com cryptography', fetchImpl, thirdPartyFallback: false });
     expect('error' in result && result.error).toContain('搜索失败');
+  });
+
+  it('-site: 是排除项，不会被反转成白名单', async () => {
+    const bingHtml = `
+      <li class="b_algo"><h2><a href="https://evil.com/anthropic">Anthropic evil</a></h2><p>Anthropic</p></li>
+      <li class="b_algo"><h2><a href="https://good.com/anthropic">Anthropic good</a></h2><p>Anthropic</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(bingHtml));
+    const result = await webSearch({ query: 'Anthropic -site:evil.com', fetchImpl, thirdPartyFallback: false });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.results.map((r) => r.url)).toEqual(['https://good.com/anthropic']);
+  });
+
+  it('site:"a.com" 支持引号；多个 site OR 取并集；IDN site 明确忽略', async () => {
+    const quotedBing = `
+      <li class="b_algo"><h2><a href="https://a.com/docs">docs a</a></h2><p>docs</p></li>
+      <li class="b_algo"><h2><a href="https://b.com/docs">docs b</a></h2><p>docs</p></li>`;
+    const fetchImpl: FetchLike = vi.fn(async () => htmlResponse(quotedBing));
+    const quoted = await webSearch({ query: 'site:"a.com" docs', fetchImpl, thirdPartyFallback: false });
+    if ('error' in quoted) throw new Error(quoted.error);
+    expect(quoted.results.map((r) => r.url)).toEqual(['https://a.com/docs']);
+
+    const multi = await webSearch({ query: 'site:a.com OR site:b.com docs', fetchImpl, thirdPartyFallback: false });
+    if ('error' in multi) throw new Error(multi.error);
+    expect(multi.results.map((r) => r.url).sort()).toEqual(['https://a.com/docs', 'https://b.com/docs']);
+
+    // IDN site 不支持：移除运算符但不当白名单，普通结果仍然返回。
+    const idn = await webSearch({ query: 'site:例子.com docs', fetchImpl, thirdPartyFallback: false });
+    if ('error' in idn) throw new Error(idn.error);
+    expect(idn.results.map((r) => r.url)).toContain('https://a.com/docs');
   });
 
   it('全部后端都没有结果时返回错误', async () => {

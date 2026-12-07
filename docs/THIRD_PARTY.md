@@ -132,9 +132,10 @@ WEB_SEARCH_TOTAL_TIMEOUT_MS=40000
 - `news.so.com/robots.txt`：`Disallow: /ns?`。
 - 这里的实现是**用户主动触发、低频、单条**的查询转发，不爬取、不批量抓取，与仓库现有的 Bing/DDG HTML 抓取属于同一类风险；但严格来说仍不是 robots 合规的抓取方式。
 - 如果部署/客户要求严格执行 robots 或第三方条款，保持 `WEB_SEARCH_360=false`，并改用有合同的搜索 API（Bing Search API、SerpAPI 等付费服务）。
-- 360 页面可能触发风控/返回空页；当前对资讯和网页各做一次 250ms 重试，失败就交给下一个后端。生产开启时需要监控失败率与延迟。
+- 360 页面可能触发风控/返回空页；资讯最多 3 次请求（原始 + 异常重试 + 去“最近/news/年份”填充词重试），网页最多 2 次（原始 + 异常重试）；每次重试前重算剩余预算，失败就交给下一个后端。生产开启时需要监控失败率与延迟。
 
 ### 解析约束
 
-- 只接受标题链接上的绝对 http(s) URL（`data-url` / `data-mdurl`），拒绝空值、相对地址、协议非 http(s)、带账号密码、以及所有 `so.com` / `*.so.com` 站内页。
+- 只接受 http(s) 链接（`data-url` / `data-mdurl`）：协议相对 `//host/path` 会补成 `https://host/path`；纯相对路径、空值、非 http(s)、带账号密码、以及所有 `so.com` / `*.so.com` 站内页拒绝。
+- `site:` / `allowedDomains` 支持 ASCII 域名与引号写法；`-site:` 进排除名单；IDN（如 `site:例子.com`）明确忽略（移除运算符但不加白名单）。
 - 解析失败返回 0 条，不伪造结果；`site:` 与 `allowedDomains` 是两个独立硬白名单，必须同时满足。
