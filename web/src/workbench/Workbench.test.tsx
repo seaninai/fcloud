@@ -86,6 +86,27 @@ afterEach(async () => {
 
 describe('工作台', () => {
 
+  it('会话重命名：铅笔 → 输入 → 保存，侧栏与标题同步更新', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const renamed = { ...first, title: '新的会话名', updatedAt: '2026-01-02T00:00:00Z' };
+    const rename = vi.spyOn(api, 'renameConversation').mockResolvedValue({ conversation: renamed });
+
+    await render('/app?conversation=one');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '新的会话名');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('保存会话名称');
+
+    expect(rename).toHaveBeenCalledWith('one', '新的会话名');
+    expect(host.querySelector('h1')?.textContent).toBe('新的会话名');
+    expect(host.textContent).toContain('新的会话名');
+    expect(host.querySelector('input[aria-label="会话名称"]')).toBeNull();
+  });
+
   it('对话优先：新建会话说「你好」只流式回复、不建任务（#43）', async () => {
     const fresh = { ...first, id: 'chat', title: '你好' };
     const userMessage: Message = { id: 7, conversationId: 'chat', role: 'user', taskId: null, createdAt, content: { type: 'text', text: '你好' } };

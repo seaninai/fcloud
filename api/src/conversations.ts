@@ -397,6 +397,25 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
     return reply.code(201).send({ conversation: { ...conversation, incognito } });
   });
 
+  // 重命名会话：只改标题与 updated_at；空标题不接受（前端回退显示「新会话」只用于历史数据）。
+  app.patch<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request) => {
+    const { id } = request.params;
+    if (!isResourceId(id)) throw conversationNotFound();
+    const title = readTitle(request.body).trim();
+    if (!title) throw new HttpError(400, 'BAD_REQUEST', '标题不能为空');
+    const userId = authenticatedUser(request).id;
+    const [result] = await mysql.execute<ResultSetHeader>(`
+      UPDATE conversations SET title = ?, updated_at = UTC_TIMESTAMP(3)
+      WHERE ${visibleConversation}
+    `, [title, id, userId]);
+    if (result.affectedRows !== 1) throw conversationNotFound();
+    const [rows] = await mysql.execute<ConversationRow[]>(`
+      SELECT ${conversationColumns} FROM conversations WHERE ${visibleConversation}
+    `, [id, userId]);
+    if (!rows[0]) throw conversationNotFound();
+    return { conversation: toConversation(rows[0]) };
+  });
+
   app.get<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request) => {
     const { id } = request.params;
     if (!isResourceId(id)) throw conversationNotFound();

@@ -332,6 +332,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
         key={`t-${taskId}`} task={view.task} status={view.status} url={view.url} events={events[taskId] ?? EMPTY}
         summary={summaries.get(taskId)} verification={verifications.get(taskId)} title={view.task.prompt.slice(0, 40) || title} connection={connections[taskId]}
         stopping={stopping.includes(taskId)} cancelError={cancelErrors[taskId]} onPreview={onPreview} onReplay={onReplay}
+        onStop={() => void cancel(taskId)}
       />
     );
   }

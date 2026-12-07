@@ -95,7 +95,7 @@ queued ──▶ running ──▶ verifying ──▶ done
 | `progress-log:<taskId>` | list | worker | 同样的事件 `RPUSH` 一份，`LTRIM -500 -1`，TTL 1 天。SSE 连接时先回放它，再订阅频道 |
 | `running:<userId>` | int | api `INCR` / worker `DECR` | 进行中的任务数。上限 = `users.max_running`，NULL 时用 2（`LIMITS.maxRunningPerUser`）。worker 在任务进入终态时 `DECR`；api 取消排队中的任务时 `DECR` |
 | `rl:submit:<userId>:<YYYYMMDDHHmm>` | int | api | 每分钟提交次数。上限 = `users.submits_per_minute`，NULL 时用 6（`LIMITS.submitsPerMinute`）；TTL 120s |
-| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每轮 agent 循环检查 |
+| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每秒检查，命中后 abort 模型请求并销毁沙箱 |
 | `tokens:<YYYYMMDD>` | int | api / worker | 当日 token 总用量（`INCRBY`），超过 `DAILY_TOKEN_BUDGET`（全站总闸）后 worker 暂停领新任务 |
 | `tokens:<YYYYMMDD>:u:<userId>` | int | api / worker | **单个用户**当日用量（issue #77），超过该用户的 `daily_token_budget`（NULL 时用 `DAILY_TOKEN_BUDGET_PER_USER`）只拦这个用户。TTL = 次日 UTC 零点 + 1 小时，跨天自动过期 |
 
@@ -210,6 +210,7 @@ type MessageContent =
 | GET | `/api/me` | — | `{ user }` |
 | GET | `/api/conversations` | — | `{ conversations: Conversation[] }`（按 updated_at 倒序） |
 | POST | `/api/conversations` | `{ title? }` | 201 `{ conversation }` |
+| PATCH | `/api/conversations/:id` | `{ title }` | 200 `{ conversation }`（重命名；空标题 400，非本人 404） |
 | GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks }` |
 | DELETE | `/api/conversations/:id` | — | 204（软删除） |
 | POST | `/api/conversations/:id/messages` | `{ text, taskType?: TaskType, uploadIds?: string[] }` | 不带 `taskType`：202 `{ message, turn }`（**对话回合，不起沙箱**）；带 `taskType`：202 `{ message, task }`（直接建任务并入队） |
@@ -217,7 +218,7 @@ type MessageContent =
 | GET | `/api/tasks/:id` | — | `{ task }` |
 | GET | `/api/tasks/:id/events` | — | SSE（§5） |
 | GET | `/api/tasks/:id/queue` | — | 200 `{ position, etaMinutes }`（#84）。position = 同一队列（video 走 render，其余走 tasks）里比本任务早创建、仍 queued 的任务数；etaMinutes = position × 最近 20 个 done 任务平均运行时长，无样本为 null；本任务不在 queued 时两者都为 null。只给数字，不含别人任务内容 |
-| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每轮检查 |
+| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每秒检查，命中后 abort 当前模型请求并销毁沙箱（完全停止） |
 | POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn }`（预签名 PUT，上限 50MB） |
 | GET | `/api/admin/stats` | — | 用户数、今日任务数、各状态数量、今日 token、存储占用 |
 | GET | `/api/admin/users` | — | `{ users }`。每行是公开字段 + `limits: { maxRunning, submitsPerMinute, dailyTokenBudget }`（**原始覆盖值，null = 用全站默认**） |

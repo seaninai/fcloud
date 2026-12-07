@@ -113,6 +113,16 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     }
   }
 
+  async function rename(conversation: Conversation, title: string): Promise<void> {
+    try {
+      const { conversation: next } = await api.renameConversation(conversation.id, title);
+      setConversations((current) => current?.map((item) => item.id === next.id ? next : item) ?? []);
+    } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.status === 401) onUnauthorized();
+      throw cause;
+    }
+  }
+
   const load = useCallback(async (id: string, signal: AbortSignal) => {
     // 新建任务时会话刚建好、消息还在提交中：等它落库再加载，避免看到空会话。
     await submissions.current.get(id)?.catch(() => undefined);
@@ -212,7 +222,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
         {conversations ? (
           <SessionList
             conversations={conversations} selectedId={selectedId} runningId={runningId} busy={busy}
-            onSelect={select} onDelete={(conversation) => void remove(conversation)}
+            onSelect={select} onDelete={(conversation) => void remove(conversation)} onRename={rename}
           />
         ) : loadError ? (
           <div style={{ padding: '4px 10px' }}>
