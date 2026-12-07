@@ -13,7 +13,26 @@ worker 的 agent 循环、文件工具、提示词（`worker/src/agent/`、`work
 
 ## 模板机制
 
-「挑模板 → 提示词进输入框 → 替换 [变量]」的机制参考了 vibefather.ai。其模板提示词为 CC BY-NC 4.0，且服务条款禁止批量复制模板库，因此**没有使用其任何文案或设计**。
+「挑模板 → 提示词进输入框 → 替换 [变量]」的机制参考了 vibefather.ai。
+
+## VibeFather 免费模板（web/src/workbench/templates.ts 置顶 8 个）
+
+网页模板库置顶的 8 个模板（香水单品页、寿司 Omakase、3D 摄影走廊、Techno 酸性之夜、哥特教堂光之旅、雪景球玩具、黎明热气球、Y2K 铬色发售）参考了 VibeFather 的免费模板，许可证为 **CC BY-NC 4.0**：
+
+- 来源：https://vibefather.ai/templates
+- 各模板来源页：
+  - 香水单品页 — https://vibefather.ai/templates/perfume-product-page
+  - 寿司 Omakase — https://vibefather.ai/templates/sushi-omakase-restaurant-website
+  - 3D 摄影走廊 — https://vibefather.ai/templates/3d-photo-gallery
+  - Techno 酸性之夜 — https://vibefather.ai/templates/techno-club-night-event-page
+  - 哥特教堂光之旅 — https://vibefather.ai/templates/3d-cathedral-light-tour
+  - 雪景球玩具 — https://vibefather.ai/templates/snow-globe-toy
+  - 黎明热气球 — https://vibefather.ai/templates/hot-air-balloon-rides-website
+  - Y2K 铬色发售 — https://vibefather.ai/templates/y2k-chrome-fashion-drop-page
+- 许可证：https://creativecommons.org/licenses/by-nc/4.0/
+- 改动说明：提示词全部重写为中文；照片 / 3D 素材改为纯 CSS、SVG、Canvas 代码绘制（交付纯静态，不依赖构建链或外部 CDN）。
+- 演示站：由本仓库自行实现的单文件静态页（`web/public/templates/<id>/index.html`），上传到对象存储 `sites` bucket 的 `tpl-<id>/`，卡片「看演示」指向 `https://fcloud-files.cncloud.uk/p/tpl-<id>/`；预览图也是这些演示站的真实截图。
+- 商用限制：当前仓库未记录 VibeFather Pro 授权，按 CC BY-NC 4.0 仅可用于非商业展示；若 fcloud 作为商业产品分发这些模板，必须先取得 VibeFather Pro 授权（https://vibefather.ai/pricing）。演示源码属于 VibeFather Pro，本仓库没有复制。
 
 ## 沙箱运行时依赖
 

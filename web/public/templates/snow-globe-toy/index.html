@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>霜屋 — 摇出一点小奇迹</title>
+<style>
+:root{--night:#0b1917;--spruce:#132b26;--pine:#1b3932;--line:#315047;--ivory:#f3efe3;--mist:#b8c8be;--brass:#d2a85f;--walnut:#5c3828;--ice:#c4e7e9;--ember:#f2c477;--cran:#9a4a44}
+*{box-sizing:border-box;margin:0}
+html{scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{background:var(--night);color:var(--ivory);font:400 15px/1.65 "DM Sans","PingFang SC","Microsoft YaHei",sans-serif;min-height:100vh;overflow-x:hidden}
+.serif,h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:500}
+header{height:68px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 32px;gap:18px}
+.logo{width:30px;height:30px;border:1px solid var(--brass);border-radius:50%;position:relative;flex:none}
+.logo:before{content:"";position:absolute;inset:5px;border:1px solid var(--ice);border-radius:50%;opacity:.7}
+.logo:after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;background:var(--brass);border-radius:50%;transform:translate(-50%,-50%)}
+.brand{font-family:"Songti SC",Georgia,serif;font-size:22px;font-weight:600;letter-spacing:.06em}
+header .spacer{flex:1}
+header small{color:var(--mist);font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+.help{border:1px solid var(--line);background:none;color:var(--ivory);padding:7px 12px;border-radius:10px;font:inherit;font-size:12px;cursor:pointer;display:flex;align-items:center;gap:7px}
+.help:hover{background:var(--pine)}
+main{display:grid;grid-template-columns:280px minmax(420px,1fr) 300px;gap:24px;padding:28px 32px 32px;max-width:1440px;margin:0 auto;min-height:calc(100vh - 68px)}
+.intro{display:flex;flex-direction:column;justify-content:center}
+.eyebrow{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--brass);margin-bottom:14px}
+h1{font-size:clamp(44px,4.1vw,64px);line-height:1.04;letter-spacing:-.01em;margin-bottom:20px}
+.intro p{color:var(--mist);font-size:14px;max-width:260px;margin-bottom:24px}
+.cues{display:flex;flex-direction:column;gap:12px;font-size:12px;color:var(--mist)}
+.cue{display:flex;gap:10px;align-items:baseline}
+.cue b{color:var(--brass);font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px}
+.stage{background:radial-gradient(circle at 50% 44%,#1e3a33 0%,#132b26 42%,#0b1917 78%);border:1px solid var(--line);border-radius:18px;position:relative;display:grid;place-items:center;min-height:560px;overflow:hidden}
+.stage:before{content:"";position:absolute;inset:auto 18% 10% 18%;height:30px;background:radial-gradient(ellipse,rgba(0,0,0,.55),transparent 70%);filter:blur(4px)}
+.globe-wrap{position:relative;width:min(86%,470px);aspect-ratio:1;perspective:900px;cursor:grab;touch-action:none}
+.globe-wrap:active{cursor:grabbing}
+.globe{position:absolute;inset:0;border-radius:50%;transform-style:preserve-3d;transition:transform .25s ease-out;will-change:transform}
+.glass{position:absolute;inset:0;border-radius:50%;border:2px solid rgba(196,231,233,.5);background:radial-gradient(circle at 36% 28%,rgba(255,255,255,.28) 0%,rgba(196,231,233,.08) 22%,transparent 46%),radial-gradient(circle at 70% 78%,rgba(196,231,233,.12),transparent 45%);box-shadow:inset 0 0 70px rgba(196,231,233,.18),0 18px 60px rgba(0,0,0,.5);z-index:5}
+.world{position:absolute;inset:0;border-radius:50%;overflow:hidden;background:linear-gradient(180deg,#0d2420 0%,#132b26 60%,#0a1513 100%)}
+.shine{position:absolute;left:16%;top:10%;width:18%;height:40%;border-radius:50%;background:linear-gradient(180deg,rgba(255,255,255,.5),transparent);transform:rotate(22deg);filter:blur(3px);z-index:6}
+.scene{position:absolute;inset:0;transition:opacity .24s,transform .24s;opacity:0;transform:scale(.97)}
+.scene.on{opacity:1;transform:none}
+.snow{position:absolute;inset:0;border-radius:50%;z-index:4;pointer-events:none}
+.base{position:absolute;left:19%;bottom:-6%;width:62%;height:64px;border-radius:50%/38%;background:linear-gradient(180deg,#7a4e33,#3e2418 55%,#24150e);box-shadow:0 16px 26px rgba(0,0,0,.45),inset 0 2px 2px rgba(255,255,255,.2);z-index:7}
+.base:before{content:"";position:absolute;left:-5%;right:-5%;top:-6px;height:20px;border-radius:50%;background:linear-gradient(180deg,#e0b56d,#8d642d 55%,#4d3317);box-shadow:0 1px 0 rgba(255,255,255,.35)}
+.plaque{position:absolute;left:50%;top:22px;transform:translateX(-50%);min-width:42%;max-width:86%;padding:8px 14px;border-radius:3px;background:linear-gradient(180deg,#e7c07c,#b88a45);color:#3e2710;font-family:"Songti SC",Georgia,serif;font-size:12px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 2px 4px rgba(0,0,0,.35);z-index:8}
+.hint{position:absolute;bottom:14px;left:0;right:0;text-align:center;font-size:11px;letter-spacing:.08em;color:var(--mist);opacity:.8;z-index:9}
+.scene-label{position:absolute;left:18px;bottom:18px;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.14em;color:var(--ice);opacity:.75;z-index:9}
+/* scenes */
+.cabin .ground{position:absolute;left:-10%;right:-10%;bottom:0;height:38%;border-radius:50% 50% 0 0/20% 20% 0 0;background:linear-gradient(180deg,#264d3b,#142b22)}
+.cabin .house{position:absolute;left:50%;bottom:26%;width:38%;height:30%;transform:translateX(-50%);background:linear-gradient(180deg,#9a6a45,#5c3828);border-radius:2px;box-shadow:0 8px 18px rgba(0,0,0,.3)}
+.cabin .roof{position:absolute;left:-12%;right:-12%;top:-42%;height:52%;background:#7a4a30;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.cabin .door{position:absolute;left:44%;bottom:0;width:14%;height:42%;background:var(--cran);border-radius:2px 2px 0 0}
+.cabin .win{position:absolute;left:16%;bottom:34%;width:14%;height:18%;background:var(--ember);box-shadow:0 0 14px rgba(242,196,119,.65);border-radius:2px}
+.cabin .win.two{left:auto;right:14%}
+.cabin .tree{position:absolute;bottom:24%;width:0;height:0;border-left:18px solid transparent;border-right:18px solid transparent;border-bottom:60px solid #1c3a2b}
+.cabin .tree:after{content:"";position:absolute;left:-14px;top:26px;border-left:14px solid transparent;border-right:14px solid transparent;border-bottom:44px solid #1c3a2b}
+.t1{left:12%}.t2{right:10%;bottom:28%;transform:scale(.8)}
+.cabin .moon{position:absolute;right:22%;top:14%;width:36px;height:36px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff8dc,#e8d59a);box-shadow:0 0 30px rgba(255,245,200,.45)}
+.lighthouse .sea{position:absolute;left:0;right:0;bottom:0;height:26%;background:linear-gradient(180deg,#1a4a52,#0c2428)}
+.lighthouse .rock{position:absolute;left:50%;bottom:20%;width:52%;height:24%;transform:translateX(-50%);background:linear-gradient(180deg,#33443f,#182421);clip-path:polygon(5% 100%,18% 42%,38% 20%,60% 30%,82% 12%,100% 100%)}
+.lighthouse .tower{position:absolute;left:50%;bottom:38%;width:18%;height:42%;transform:translateX(-50%);background:linear-gradient(90deg,#e9dfc9,#f3efe3 40%,#c9bba5);clip-path:polygon(16% 0,84% 0,100% 100%,0 100%)}
+.lighthouse .band{position:absolute;left:0;right:0;height:11%;background:var(--cran)}
+.lighthouse .band.one{top:22%}.lighthouse .band.two{top:56%}
+.lighthouse .lamp{position:absolute;left:50%;bottom:79%;width:16%;height:10%;transform:translateX(-50%);background:linear-gradient(180deg,#f2c477,#d2a85f);border-radius:4px;box-shadow:0 0 22px rgba(242,196,119,.7)}
+.lighthouse .beam{position:absolute;left:50%;bottom:82%;width:120%;height:16%;transform-origin:0 50%;background:linear-gradient(90deg,rgba(242,196,119,.35),transparent);transform:rotate(-12deg)}
+.city .ground{position:absolute;left:0;right:0;bottom:0;height:26%;background:linear-gradient(180deg,#1c322d,#0d1a17)}
+.city .b{position:absolute;bottom:24%;background:linear-gradient(180deg,#263f39,#14241f);box-shadow:inset 0 0 0 1px rgba(196,231,233,.08)}
+.b1{left:12%;width:16%;height:52%}.b2{left:30%;width:20%;height:36%}.b3{right:24%;width:18%;height:46%}.b4{right:8%;width:12%;height:30%}
+.city .lit{position:absolute;width:7px;height:7px;background:var(--ember);box-shadow:0 0 8px rgba(242,196,119,.6);border-radius:1px}
+.city .lamp{position:absolute;bottom:24%;width:2px;height:18%;background:#0a1513}
+.city .lamp:after{content:"";position:absolute;left:-4px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--ember);box-shadow:0 0 12px rgba(242,196,119,.8)}
+.l1{left:26%}.l2{right:20%}
+
+.workbench{background:var(--spruce);border-radius:18px;border:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:16px;align-self:start}
+.workbench h2{font-size:18px;margin-bottom:2px}
+.scenes{display:flex;flex-direction:column;gap:8px}
+.scene-btn{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--pine);color:var(--ivory);text-align:left;cursor:pointer;transition:all .15s}
+.scene-btn:hover{background:#22463d}
+.scene-btn.on{border:2px solid var(--brass);background:#22463d}
+.scene-btn .thumb{width:40px;height:40px;border-radius:6px;background:linear-gradient(180deg,#1e3a33,#0b1917);position:relative;overflow:hidden;flex:none}
+.scene-btn .thumb i{position:absolute;left:50%;bottom:5px;transform:translateX(-50%)}
+.scene-btn .thumb .t-cabin{width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:16px solid #9a6a45}
+.scene-btn .thumb .t-light{width:8px;height:22px;background:#e9dfc9;clip-path:polygon(16% 0,84% 0,100% 100%,0 100%)}
+.scene-btn .thumb .t-city{width:22px;height:16px;background:#263f39;box-shadow:8px 4px 0 0 #263f39,-6px 2px 0 0 #263f39}
+.scene-btn b{display:block;font-size:13px;font-weight:500}
+.scene-btn small{font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.1em;color:var(--mist);text-transform:uppercase}
+.scene-btn .check{margin-left:auto;color:var(--brass);opacity:0}
+.scene-btn.on .check{opacity:1}
+.field label{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--mist);margin-bottom:7px}
+.field input{width:100%;background:var(--night);border:1px solid var(--line);border-radius:10px;color:var(--ivory);padding:11px 12px;font:inherit;font-size:13px;outline:none}
+.field input:focus{border-color:var(--brass)}
+.field .count{text-align:right;font-size:10px;color:var(--mist);margin-top:4px}
+.actions{display:flex;flex-direction:column;gap:8px}
+.btn{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--pine);color:var(--ivory);font:inherit;font-size:13px;cursor:pointer}
+.btn.primary{background:var(--brass);border-color:var(--brass);color:var(--night);font-weight:600}
+.btn:hover{filter:brightness(1.08)}
+.btn.secondary{background:transparent}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);background:var(--ivory);color:var(--night);padding:10px 18px;border-radius:999px;font-size:12px;opacity:0;pointer-events:none;transition:all .2s;z-index:30}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+dialog{border:0;border-radius:12px;background:var(--spruce);color:var(--ivory);max-width:460px;padding:24px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+dialog::backdrop{background:rgba(11,25,23,.72);backdrop-filter:blur(3px)}
+dialog h2{font-size:26px;margin-bottom:14px}
+dialog ol{padding-left:18px;color:var(--mist);font-size:13px;line-height:2}
+dialog .close{position:absolute;right:14px;top:12px;background:none;border:0;color:var(--ivory);font-size:18px;cursor:pointer}
+@media(max-width:1100px){
+  main{grid-template-columns:1fr;padding:18px 16px 32px;min-height:auto}
+  .intro{order:1;display:block}
+  .intro p{max-width:none}
+  .cues{flex-direction:row;flex-wrap:wrap;gap:14px}
+  .stage{order:2;min-height:420px}
+  .globe-wrap{width:min(88%,380px)}
+  .workbench{order:3}
+  .scenes{display:grid;grid-template-columns:repeat(3,1fr)}
+  .scene-btn{flex-direction:column;align-items:flex-start;gap:6px;min-height:100px}
+  .scene-btn .check{position:absolute;right:10px;top:8px}
+  header small{display:none}
+}
+@media(prefers-reduced-motion:reduce){.globe,.scene,.snow{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"></div><div class="brand">霜屋</div>
+  <div class="spacer"></div><small>小小的互动摆件</small>
+  <button class="help" id="help">? 怎么玩</button>
+</header>
+<main>
+  <div class="intro">
+    <div class="eyebrow">冬日系列 · 三个小世界</div>
+    <h1>摇出一点<br>小奇迹。</h1>
+    <p>三座小世界待在玻璃里。拖动球体扬起一场雪，等每一片雪花自己落定。</p>
+    <div class="cues"><div class="cue"><b>01</b>拖动或点击「摇一摇」</div><div class="cue"><b>02</b>从左下角换一个世界</div><div class="cue"><b>03</b>在底座上留一句话</div></div>
+  </div>
+
+  <div class="stage">
+    <div class="globe-wrap" id="wrap">
+      <div class="globe" id="globe">
+        <div class="world">
+          <div class="scene cabin on" data-scene="cabin">
+            <div class="moon"></div><div class="ground"></div>
+            <div class="tree t1"></div><div class="tree t2"></div>
+            <div class="house"><div class="roof"></div><div class="door"></div><div class="win"></div><div class="win two"></div></div>
+          </div>
+          <div class="scene lighthouse" data-scene="lighthouse">
+            <div class="sea"></div><div class="rock"></div><div class="tower"><div class="band one"></div><div class="band two"></div></div><div class="lamp"></div><div class="beam"></div>
+          </div>
+          <div class="scene city" data-scene="city">
+            <div class="ground"></div>
+            <div class="b b1"></div><div class="b b2"></div><div class="b b3"></div><div class="b b4"></div>
+            <span class="lit" style="left:16%;bottom:48%"></span><span class="lit" style="left:20%;bottom:56%"></span><span class="lit" style="left:34%;bottom:38%"></span><span class="lit" style="right:28%;bottom:52%"></span><span class="lit" style="right:12%;bottom:34%"></span>
+            <div class="lamp l1"></div><div class="lamp l2"></div>
+          </div>
+        </div>
+        <canvas class="snow" id="snow"></canvas>
+        <div class="glass"></div><div class="shine"></div>
+      </div>
+      <div class="base"><div class="plaque" id="plaque">愿你今晚好梦</div></div>
+    </div>
+    <div class="hint" id="hint">拖动球体 · 或按「摇一摇」</div>
+    <div class="scene-label" id="sceneLabel">CABIN</div>
+  </div>
+
+  <div class="workbench">
+    <h2 class="serif">选择世界</h2>
+    <div class="scenes">
+      <button class="scene-btn on" data-scene="cabin"><span class="thumb"><i class="t-cabin"></i></span><span><b>木屋</b><small>CABIN</small></span><span class="check">✓</span></button>
+      <button class="scene-btn" data-scene="lighthouse"><span class="thumb"><i class="t-light"></i></span><span><b>灯塔</b><small>LIGHTHOUSE</small></span><span class="check">✓</span></button>
+      <button class="scene-btn" data-scene="city"><span class="thumb"><i class="t-city"></i></span><span><b>小城</b><small>CITY</small></span><span class="check">✓</span></button>
+    </div>
+    <div class="field"><label for="msg">底座留言</label><input id="msg" maxlength="28" value="愿你今晚好梦"><div class="count"><span id="count">7</span> / 28</div></div>
+    <div class="actions"><button class="btn primary" id="shake">摇一摇</button><button class="btn secondary" id="settle">让雪落下</button></div>
+  </div>
+</main>
+<div class="toast" id="toast">已摇起一场雪</div>
+<dialog id="dlg"><button class="close" id="closeDlg">×</button><h2 class="serif">怎么玩</h2><ol><li>拖住球体快速画弧，或者按「摇一摇」。</li><li>在右边换一个世界：木屋、灯塔、小城。</li><li>在底座上写一句话，最多 28 个字。</li></ol></dialog>
+
+<script>
+const wrap=document.getElementById('wrap'), globe=document.getElementById('globe'), snow=document.getElementById('snow'), sctx=snow.getContext('2d');
+let SW=0,SH=0,DPR=Math.min(devicePixelRatio||1,2);
+function resizeSnow(){const r=wrap.getBoundingClientRect();const size=Math.min(r.width,r.height*.9);SW=size;SH=size;snow.width=SW*DPR;snow.height=SH*DPR;snow.style.width=SW+'px';snow.style.height=SH+'px';sctx.setTransform(DPR,0,0,DPR,0,0);globe.style.width=size+'px';globe.style.height=size+'px'}
+addEventListener('resize',resizeSnow);
+
+const flakes=Array.from({length:220},()=>({x:Math.random(),y:Math.random(),r:.6+Math.random()*2.1,vx:0,vy:0.002+Math.random()*.006,sw:Math.random()*6.28}));
+let tiltX=0,tiltY=0, dragging=false,lx=0,ly=0,vx=0,shakeImpulses=0;
+function render(){
+  sctx.clearRect(0,0,SW,SH);
+  const cx=SW/2, cy=SH/2, R=SW/2-2;
+  for(const f of flakes){
+    f.y += f.vy + (f.vy>0?0:.001);
+    f.x += Math.sin(performance.now()*.001+f.sw)*.0006 + f.vx;
+    f.vx*=.985;
+    // circle collision
+    const px=(f.x-.5)*SW, py=(f.y-.5)*SH;
+    const d=Math.hypot(px,py);
+    if(d>R-3){const nx=px/d,ny=py/d;const back=(d-(R-3));f.x-=nx*back/SW;f.y-=ny*back/SH;f.vx*=-.35;f.vy*=.4}
+    if(f.y>1.02){f.y=-.02;f.x=Math.random()}
+    sctx.beginPath();sctx.arc(f.x*SW,f.y*SH,f.r,0,7);sctx.fillStyle='rgba(243,239,227,'+(.55+Math.random()*.35)+')';sctx.fill();
+  }
+  requestAnimationFrame(render);
+}
+addEventListener('pointerdown',e=>{if(!wrap.contains(e.target))return;dragging=true;lx=e.clientX;ly=e.clientY});
+addEventListener('pointermove',e=>{
+  if(!dragging)return;
+  const dx=e.clientX-lx, dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;
+  tiltY=Math.max(-18,Math.min(18,tiltY+dx*.28));
+  tiltX=Math.max(-18,Math.min(18,tiltX-dy*.24));
+  globe.style.transform='rotateX('+tiltX+'deg) rotateY('+tiltY+'deg)';
+  vx=dx*.00035;
+  for(const f of flakes) f.vx += dx*.00012 + (Math.random()-.5)*.0004;
+});
+addEventListener('pointerup',()=>{dragging=false;globe.style.transition='transform .7s cubic-bezier(.2,.8,.2,1)';globe.style.transform='rotateX(0deg) rotateY(0deg)';tiltX=tiltY=0;setTimeout(()=>globe.style.transition='',720)});
+function impulse(n){for(const f of flakes){f.vx+=(Math.random()-.5)*.006*n;f.vy+=Math.random()*.003*n}}
+document.getElementById('shake').onclick=()=>{
+  const b=document.getElementById('shake');b.textContent='正在摇…';b.disabled=true;
+  let i=0;const t=setInterval(()=>{impulse(3-i*.7);if(++i>=3){clearInterval(t);b.textContent='摇一摇';b.disabled=false}},360);
+  showToast('已摇起一场雪');
+};
+document.getElementById('settle').onclick=()=>{for(const f of flakes){f.vx*=.2;f.vy=Math.max(f.vy,.012)};showToast('雪正在落定')};
+function showToast(t){const el=document.getElementById('toast');el.textContent=t;el.classList.add('on');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('on'),2400)}
+const scenes={cabin:'CABIN',lighthouse:'LIGHTHOUSE',city:'CITY'};
+document.querySelectorAll('.scene-btn').forEach(btn=>btn.onclick=()=>{
+  const key=btn.dataset.scene;
+  document.querySelectorAll('.scene-btn').forEach(b=>b.classList.remove('on'));btn.classList.add('on');
+  document.querySelectorAll('.scene').forEach(s=>s.classList.toggle('on',s.dataset.scene===key));
+  document.getElementById('sceneLabel').textContent=scenes[key];
+  impulse(1.4);
+});
+const msg=document.getElementById('msg'), plaque=document.getElementById('plaque');
+msg.oninput=()=>{const v=msg.value.slice(0,28);msg.value=v;plaque.textContent=v||' ';document.getElementById('count').textContent=v.length};
+const dlg=document.getElementById('dlg');
+document.getElementById('help').onclick=()=>dlg.showModal();
+document.getElementById('closeDlg').onclick=()=>dlg.close();
+dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
+resizeSnow();render();msg.oninput();
+</script>
+</body>
+</html>
