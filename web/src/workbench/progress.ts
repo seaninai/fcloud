@@ -1,6 +1,7 @@
 import { ARTIFACT_KINDS, LIMITS, TASK_STATUSES, isTerminal } from '@fcloud/shared';
 import type { ProgressEvent, Task } from '@fcloud/shared';
 import { api, ApiRequestError } from '../api.js';
+import { translate, type Lang } from '../i18n.js';
 
 export type ProgressConnection = 'live' | 'reconnecting' | 'unavailable';
 
@@ -51,15 +52,15 @@ export function artifactUrl(value: string | null | undefined): string | null {
   }
 }
 
-export function submissionError(error: unknown): string {
+export function submissionError(error: unknown, lang: Lang = 'zh'): string {
   if (error instanceof ApiRequestError) {
     if (error.status === 429 && error.code === 'TOO_MANY_RUNNING') {
-      return `同时最多 ${LIMITS.maxRunningPerUser} 个任务，请等其中一个结束后再提交。`;
+      return translate(lang, 'conv.tooManyRunning', { n: LIMITS.maxRunningPerUser });
     }
-    if (error.status === 429) return '提交太频繁，请稍后再试。';
+    if (error.status === 429) return translate(lang, 'conv.tooFrequent');
     return error.message;
   }
-  return '无法发送消息，请重试。';
+  return translate(lang, 'conv.sendFailed');
 }
 
 export function taskView(task: Task, events: ProgressEvent[], fetchedAt?: number): { status: Task['status']; url: string | null } {

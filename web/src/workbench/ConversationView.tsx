@@ -3,6 +3,7 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Message, ProgressEvent, Task, TaskResultFile, TaskType } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
+import { useI18n, type MessageKey } from '../i18n.js';
 import type { TemplateKind } from './templates.js';
 import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
 import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
@@ -65,13 +66,18 @@ function mergeDetail(current: ConversationDetail | null, incoming: ConversationD
   };
 }
 
-const textOf = (message: Message): string => message.content.type === 'text' ? message.content.text
-  : message.content.type === 'task_result' ? message.content.summary : `附件 · ${message.content.uploadIds.length} 个文件`;
+const textOf = (message: Message, t: (key: MessageKey, vars?: Record<string, string | number>) => string): string => message.content.type === 'text' ? message.content.text
+  : message.content.type === 'task_result' ? message.content.summary
+  : t('conv.attachments', { n: message.content.uploadIds.length });
 
 const EMPTY: ProgressEvent[] = [];
 
 export function ConversationView(props: ConversationProps): React.JSX.Element {
   const { id, title, onMenu, previewOpen, setPreviewOpen, onActive, load, submit, claimTurn, onDeleteMemory, onUnauthorized } = props;
+  const { lang, t } = useI18n();
+  // SSE / load 的回调要保持稳定：语言切换时用 ref 取最新文案，而不是重建订阅
+  const tRef = useRef(t);
+  tRef.current = t;
   const [detail, setDetail] = useState<ConversationDetail | null>(null);
   const [loadError, setLoadError] = useState<string>();
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -94,9 +100,9 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const viewport = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
 
-  const handleError = useCallback((error: unknown, fallback: string): string => {
+  const handleError = useCallback((error: unknown, fallbackKey: MessageKey): string => {
     if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
-    return error instanceof ApiRequestError ? error.message : fallback;
+    return error instanceof ApiRequestError ? error.message : tRef.current(fallbackKey);
   }, [onUnauthorized]);
 
   const refresh = useCallback(async (signal: AbortSignal) => {
@@ -113,7 +119,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       const first = controller.signal.aborted ? undefined : claimTurn?.(id);
       if (first) setTurn({ id: first.id, text: '' });
     }, (error: unknown) => {
-      if (!controller.signal.aborted) setLoadError(handleError(error, '无法加载会话，请重试。'));
+      if (!controller.signal.aborted) setLoadError(handleError(error, 'conv.loadFailed'));
     });
     return () => controller.abort();
   }, [claimTurn, handleError, id, loadAttempt, refresh]);
@@ -146,7 +152,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     if (task) updateTask(task);
     const signal = lifetime.current?.signal;
     if (signal && !signal.aborted) void refresh(signal).catch((error: unknown) => {
-      if (!signal.aborted) handleError(error, '无法同步任务结果。');
+      if (!signal.aborted) handleError(error, 'conv.syncTask');
     });
   }, [handleError, refresh, updateTask]);
 
@@ -167,8 +173,8 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       return true;
     } catch (error) {
       if (!signal.aborted) {
-        handleError(error, '无法发送消息，请重试。');
-        setSendError(submissionError(error));
+        handleError(error, 'conv.sendFailed');
+        setSendError(submissionError(error, lang));
         if (error instanceof ApiRequestError && error.code === 'TASK_ENQUEUE_FAILED') {
           void refresh(signal).catch(() => undefined);
         }
@@ -193,12 +199,12 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
         return { ...current, thought: { ms, text, live, since: current.thought?.since ?? Date.parse(ts) - ms } };
       }),
       done: (result) => {
-        if (result.status === 'failed') setSendError(result.error ?? '回复失败，请重试。');
+        if (result.status === 'failed') setSendError(result.error ?? tRef.current('conv.replyFailed'));
         const signal = lifetime.current?.signal;
         const clear = (): void => setTurn((current) => current?.id === turnId ? null : current);
         if (!signal || signal.aborted) return clear();
         void refresh(signal).catch((error: unknown) => {
-          if (!signal.aborted) handleError(error, '无法同步回复。');
+          if (!signal.aborted) handleError(error, 'conv.syncReply');
         }).finally(clear);
       },
     });
@@ -224,7 +230,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       else updateTask(task);
     } catch (error) {
       if (!signal.aborted) {
-        const message = handleError(error, '无法停止任务，请重试。');
+        const message = handleError(error, 'conv.cancelFailed');
         setCancelErrors((current) => ({ ...current, [taskId]: message }));
         setStopping((current) => current.filter((value) => value !== taskId));
       }
@@ -349,14 +355,14 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       ))}
       <main className="wb-main">
         <header className="wb-hdr">
-          <button type="button" className="icon-btn only-m" aria-label="打开会话列表" onClick={onMenu}><Menu size={18} aria-hidden /></button>
+          <button type="button" className="icon-btn only-m" aria-label={t('wb.openSessions')} onClick={onMenu}><Menu size={18} aria-hidden /></button>
           <h1>{title}</h1>
           {/* 预审第 4 条 (a)：无痕会话在标题栏标出来（会话数据里的 incognito） */}
-          {detail?.conversation.incognito && <span className="wb-incog">无痕</span>}
-          {activeView && <span className="busy">{activeView.status === 'verifying' ? 'FinalCheck 验收中…' : '运行中…'}</span>}
+          {detail?.conversation.incognito && <span className="wb-incog">{t('wb.incognito')}</span>}
+          {activeView && <span className="busy">{activeView.status === 'verifying' ? t('conv.busyVerifying') : t('conv.busyRunning')}</span>}
           <span className="sp" />
           <button
-            type="button" className="icon-btn" aria-label={previewOpen ? '收起产物预览' : '展开产物预览'}
+            type="button" className="icon-btn" aria-label={previewOpen ? t('preview.close') : t('preview.open')}
             aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}
           >
             <PanelRight size={16} aria-hidden />
@@ -376,10 +382,10 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
               loadError ? (
                 <div className="wb-center">
                   <p className="wb-alert">{loadError}</p>
-                  <button type="button" className="btn-ghost" style={{ height: 30, padding: '0 12px', marginTop: 12 }} onClick={() => setLoadAttempt((v) => v + 1)}>重新加载</button>
+                  <button type="button" className="btn-ghost" style={{ height: 30, padding: '0 12px', marginTop: 12 }} onClick={() => setLoadAttempt((v) => v + 1)}>{t('common.reload')}</button>
                 </div>
               ) : (
-                <div role="status" aria-label="正在加载会话" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div role="status" aria-label={t('conv.loading')} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className="wb-sk" style={{ width: '42%', alignSelf: 'flex-end', height: 34, borderRadius: 14 }} />
                   <div className="wb-sk" style={{ width: '28%' }} />
                   <div className="wb-sk" style={{ width: '86%' }} />
@@ -402,7 +408,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                   for (const message of detail.messages) {
                     if (message.role === 'user') {
                       flush();
-                      nodes.push(<UserBubble key={message.id} text={textOf(message)} />);
+                      nodes.push(<UserBubble key={message.id} text={textOf(message, t)} />);
                       deferred = taskOfMessage.get(message.id);
                       continue;
                     }
@@ -416,7 +422,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                       }
                       continue;
                     }
-                    const text = textOf(message);
+                    const text = textOf(message, t);
                     // 对话回合存下的思考快照：刷新后照样显示 Thought 行（和桌面端一样）
                     const saved = message.content.type === 'text' ? message.content.thought : undefined;
                     if (text && saved && saved.text.trim()) {
@@ -442,7 +448,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
         </div>
         <div className="wb-dock">
           <button
-            type="button" className={`wb-jump ${showJump ? 'show' : ''}`} aria-label="跳到最新" tabIndex={showJump ? 0 : -1}
+            type="button" className={`wb-jump ${showJump ? 'show' : ''}`} aria-label={t('conv.jump')} tabIndex={showJump ? 0 : -1}
             onClick={() => { viewport.current?.scrollTo({ top: viewport.current.scrollHeight, behavior: 'smooth' }); setShowJump(false); }}
           >
             <ArrowDown size={14} aria-hidden />
@@ -454,7 +460,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
           />
         </div>
       </main>
-      <aside className="wb-preview" aria-label="产物预览" aria-hidden={!previewOpen}>
+      <aside className="wb-preview" aria-label={t('preview.aria')} aria-hidden={!previewOpen}>
         {previewOpen && (
           <PreviewPanel items={previewItems} selected={selectedPreview} onSelect={setPreviewId} onClose={() => setPreviewOpen(false)} />
         )}
