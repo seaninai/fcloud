@@ -10,6 +10,7 @@ import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, hasDemoMedia, videoDemoSrc } from './template-demos.js';
 import type { ProgressConnection } from './progress.js';
+import { planTimelineWindow } from './timeline-window.js';
 import { queueLabel, useQueuePosition } from './queue-position.js';
 import { ApiRequestError } from '../api.js';
 
@@ -78,35 +79,106 @@ function Elapsed({ since }: { since: number }): React.JSX.Element {
 }
 
 // ---------- 侧栏会话列表 ----------
-export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete }: {
+export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete, onRename }: {
   conversations: Conversation[];
   selectedId: string | null;
   runningId: string | null;
   busy: boolean;
   onSelect: (id: string) => void;
   onDelete: (conversation: Conversation) => void;
+  onRename: (conversation: Conversation, title: string) => Promise<void>;
 }): React.JSX.Element {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [renameError, setRenameError] = useState<string>();
+  const input = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (!editing) return;
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, [editing]);
   if (conversations.length === 0) return <p className="wb-empty-list">还没有对话</p>;
+  const begin = (conversation: Conversation): void => {
+    setEditing(conversation.id);
+    setDraft(conversationName(conversation));
+    setRenameError(undefined);
+  };
+  const cancel = (): void => {
+    setEditing(null);
+    setDraft('');
+    setRenameError(undefined);
+  };
+  const save = async (conversation: Conversation): Promise<void> => {
+    const title = draft.trim();
+    if (!title) {
+      setRenameError('标题不能为空');
+      input.current?.focus();
+      return;
+    }
+    if (!saving && title !== conversationName(conversation)) {
+      setSaving(true);
+      try {
+        await onRename(conversation, title);
+      } catch (cause) {
+        setRenameError(cause instanceof ApiRequestError ? cause.message : '重命名失败，请重试。');
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    cancel();
+  };
   return (
     <nav aria-label="会话列表" style={{ display: 'contents' }}>
       <ul className="wb-list">
         {conversations.map((conversation) => {
           const on = conversation.id === selectedId;
+          const isEditing = editing === conversation.id;
           return (
-            <li key={conversation.id} className={`wb-row ${on ? 'on' : ''}`}>
-              <button type="button" aria-current={on ? 'page' : undefined} onClick={() => onSelect(conversation.id)}>
-                <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
-                  {runningId === conversation.id && <span className="wb-dots sm" aria-label="运行中"><i /><i /><i /></span>}
-                </span>
-                <span className="tt">{conversationName(conversation)}</span>
-                <span className="tm">{relTime(conversation.updatedAt)}</span>
-              </button>
-              <button
-                type="button" className="icon-btn del" disabled={busy}
-                aria-label={`删除会话「${conversationName(conversation)}」`} onClick={() => onDelete(conversation)}
-              >
-                <Trash2 size={13} aria-hidden />
-              </button>
+            <li key={conversation.id} className={`wb-row ${on ? 'on' : ''} ${isEditing ? 'editing' : ''}`}>
+              {isEditing ? (
+                <form
+                  className="wb-rename" onSubmit={(event) => { event.preventDefault(); void save(conversation); }}
+                  onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } }}
+                >
+                  <input
+                    ref={input} value={draft} maxLength={200} disabled={saving}
+                    aria-label="会话名称" onChange={(event) => setDraft(event.target.value)}
+                  />
+                  <button type="submit" className="icon-btn ok" disabled={saving} aria-label="保存会话名称"><Check size={15} aria-hidden /></button>
+                </form>
+              ) : (
+                <>
+                  <button
+                    type="button" aria-current={on ? 'page' : undefined}
+                    onClick={() => onSelect(conversation.id)}
+                    onDoubleClick={() => begin(conversation)}
+                  >
+                    <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
+                      {runningId === conversation.id && <span className="wb-dots sm" aria-label="运行中"><i /><i /><i /></span>}
+                    </span>
+                    <span className="tt">{conversationName(conversation)}</span>
+                    <span className="tm">{relTime(conversation.updatedAt)}</span>
+                  </button>
+                  <button
+                    type="button" className="icon-btn ren" disabled={busy}
+                    aria-label={`重命名会话「${conversationName(conversation)}」`} title="重命名"
+                    onClick={() => begin(conversation)}
+                  >
+                    <PencilLine size={14} aria-hidden />
+                  </button>
+                  <button
+                    type="button" className="icon-btn del" disabled={busy}
+                    aria-label={`删除会话「${conversationName(conversation)}」`} onClick={() => onDelete(conversation)}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                  </button>
+                </>
+              )}
+              {isEditing && renameError && <p className="wb-row-err" role="alert">{renameError}</p>}
             </li>
           );
         })}
@@ -440,13 +512,17 @@ export interface TurnProps {
   cancelError?: string;
   onPreview: (taskId: string) => void;
   onReplay: (taskId: string) => void;
+  onStop: () => void;
 }
 
 export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): React.JSX.Element {
-  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay } = props;
+  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay, onStop } = props;
   const active = !isTerminal(status);
   const entries = useMemo(() => buildEntries(events), [events]);
   const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<number | null>(null);
+  const window = useMemo(() => planTimelineWindow(entries.length, page), [entries.length, page]);
+  const visibleEntries = entries.slice(window.start, window.end);
   // 首次渲染时已有的行不播放入场动画（只有新来的行才淡入）
   const initialCount = useRef(entries.length);
   const html = useMemo(() => (summary ? renderMarkdown(summary) : ''), [summary]);
@@ -483,11 +559,26 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
       <div className={`wb-fold ${active || open ? '' : 'closed'}`}>
         <div>
           {entries.length > 0 ? (
-            <ol className="wb-entries">
-              {entries.map((entry, index) => (
-                <EntryRow key={entry.key} entry={entry} live={active && index === entries.length - 1} old={index < initialCount.current} />
-              ))}
-            </ol>
+            <>
+              {window.pages > 1 && (
+                <nav className="wb-pager" aria-label="过程记录分页">
+                  <span className="pgs">过程 {window.start + 1}–{window.end} / 共 {window.total} 条</span>
+                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(0)}>最早</button>
+                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(window.page - 1)}>更早</button>
+                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(window.page + 1 === window.lastPage ? null : window.page + 1)}>更后</button>
+                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(null)}>最新</button>
+                </nav>
+              )}
+              <ol className="wb-entries">
+                {visibleEntries.map((entry, index) => (
+                  <EntryRow
+                    key={entry.key} entry={entry}
+                    live={active && window.start + index === entries.length - 1}
+                    old={window.start + index < initialCount.current}
+                  />
+                ))}
+              </ol>
+            </>
           ) : !active && open ? <p className="wb-note" style={{ margin: '8px 0 10px' }}>没有可显示的过程记录</p> : null}
         </div>
       </div>
@@ -496,6 +587,9 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
           <span className="wb-dots" aria-hidden><i /><i /><i /></span>
           <span className="wt">{stopping ? '正在停止…' : activity}</span>
           <Elapsed since={started} />
+          <button type="button" className="wb-stop" disabled={stopping} onClick={onStop} aria-label={stopping ? '正在停止任务' : '停止任务'}>
+            <Square size={9} fill="currentColor" aria-hidden /> {stopping ? '停止中' : '停止'}
+          </button>
         </div>
       )}
       {active && connection && connection !== 'live' && (
@@ -895,7 +989,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     });
   }
 
-  const stopMode = running && !text.trim();
+  const stopMode = running;
   async function submit(): Promise<void> {
     if (stopMode) { onStop(); return; }
     const value = text.trim();

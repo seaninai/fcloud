@@ -29,7 +29,7 @@ afterEach(async () => {
 
 async function draw(events: ProgressEvent[], status: Task['status'] = 'running'): Promise<void> {
   await act(async () => root.render(
-    <AssistantTurn task={{ ...task, status }} status={status} url={null} events={events} title="t" stopping={false} onPreview={() => undefined} onReplay={() => undefined} />,
+    <AssistantTurn task={{ ...task, status }} status={status} url={null} events={events} title="t" stopping={false} onPreview={() => undefined} onReplay={() => undefined} onStop={() => undefined} />,
   ));
 }
 const rows = (): string[] => [...host.querySelectorAll('.wb-ent')].map((li) =>
@@ -64,6 +64,28 @@ describe('过程时间线（照桌面端）', () => {
     await draw([ev('status', { status: 'running' }), ev('step', { title: '第 3 轮：思考中' })]);
     expect(rows()[0]).toMatch(/^Thinking \d+(m \d+)?s$/);
     expect(host.querySelector('.wb-working')?.textContent).toContain('Thinking…');
+  });
+
+  it('工具记录超过 40 条时分页；做完自动折叠', async () => {
+    const many = Array.from({ length: 85 }, (_, i) => ev('tool', {
+      name: 'exec', summary: `exec echo ${i}`, ok: true, durationMs: 10, target: `echo ${i}`,
+    }));
+    await draw(many);
+    expect(host.querySelector('.wb-pager')?.textContent).toContain('过程 81–85 / 共 85 条');
+    expect(rows()).toHaveLength(5);
+
+    const earlier = [...host.querySelectorAll<HTMLButtonElement>('.wb-pager button')].find((b) => b.textContent === '更早')!;
+    await act(async () => earlier.click());
+    expect(host.querySelector('.wb-pager')?.textContent).toContain('过程 41–80 / 共 85 条');
+    expect(rows()).toHaveLength(40);
+
+    const latest = [...host.querySelectorAll<HTMLButtonElement>('.wb-pager button')].find((b) => b.textContent === '最新')!;
+    await act(async () => latest.click());
+    expect(rows()).toHaveLength(5);
+
+    await draw(many, 'done');
+    expect(host.querySelector('.wb-fold')?.classList.contains('closed')).toBe(true);
+    expect(host.querySelector('.wb-worked')).not.toBeNull();
   });
   it('思考进行中：Thinking 行实时显示最新思考；开始写工具参数时状态行是 Writing X…', async () => {
     const events = [ev('status', { status: 'running' }), ev('step', { title: '第 1 轮：思考中' }), ev('thought', { ms: 4000, text: '先看看页面结构', live: true })];

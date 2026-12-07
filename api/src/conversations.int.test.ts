@@ -861,3 +861,25 @@ it('issue #74：裁剪后历史不会以孤立的 assistant 开头（system 之�
   expect(req.messages[0]!.role).toBe('system');
   expect(req.messages[1]!.role).toBe('user');
 });
+
+it('重命名会话：本人可改、空标题拒绝、别人的会话 404', async () => {
+  const owner = await seedUser();
+  const outsider = await seedUser();
+  const { id } = await createConversation(owner);
+
+  const renamed = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(owner), payload: { title: '新名字' },
+  });
+  expect(renamed.statusCode).toBe(200);
+  expect(renamed.json<{ conversation: Conversation }>().conversation.title).toBe('新名字');
+
+  const empty = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(owner), payload: { title: '   ' },
+  });
+  expect(empty.statusCode).toBe(400);
+
+  const other = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(outsider), payload: { title: '偷改' },
+  });
+  expect(other.statusCode).toBe(404);
+});

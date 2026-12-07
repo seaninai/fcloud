@@ -185,6 +185,11 @@ export const api = {
       method: 'POST',
       body: incognito ? { title, incognito: true } : { title },
     }),
+  renameConversation: (id: string, title: string) =>
+    request<{ conversation: Conversation }>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { title },
+    }),
   /** issue #82：记忆列表 + 两个开关。 */
   memory: () => request<MemoryResponse>('/api/memory'),
   updateMemorySettings: (patch: { memoryEnabled?: boolean; chatSearchEnabled?: boolean }) =>
