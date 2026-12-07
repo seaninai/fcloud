@@ -9,7 +9,7 @@ import type { ToolSchema } from '../llm/types.js';
 import type { SandboxSample } from '../sandbox/usage.js';
 import { isHeavyExec, type OpKind, type OpMetrics } from '../agent/ops.js';
 import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
-import { webFetch, webSearch } from './web-tools.js';
+import { webFetch, webSearch } from '@fcloud/web-tools';
 
 export interface ToolContext {
   sandbox: Sandbox;

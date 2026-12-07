@@ -31,6 +31,7 @@ import {
 } from './memory-store.js';
 import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
+import { runChatWebTool, type ChatWebUsage } from './chat-web-tools.js';
 
 export interface TurnJob {
   turnId: string;
@@ -223,12 +224,17 @@ export async function buildMemoryContext(
   return { injectMemory: settings.memoryEnabled, allowSearch: settings.chatSearchEnabled, userProfile };
 }
 
-/** 一轮对话可用的工具列表（issue #82）。 */
+/** 一轮对话可用的工具列表（issue #82；联网工具 2026-12 加入，保守限额）。 */
 export function memoryToolsFor(ctx: MemoryContext): ToolName[] {
   const tools: ToolName[] = ['build'];
   if (ctx.injectMemory) tools.push('remember', 'forget');
   if (ctx.allowSearch) tools.push('search_past_chats');
   return tools;
+}
+
+/** 聊天侧完整工具列表：记忆工具 + 联网工具（联网不依赖记忆开关）。 */
+export function chatToolsFor(ctx: MemoryContext): ToolName[] {
+  return [...memoryToolsFor(ctx), 'web_search', 'web_fetch'];
 }
 
 /**
@@ -363,6 +369,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       );
     }
     let sources: ToolSource[] = [];
+    const webUsage: ChatWebUsage = { searches: 0, fetches: 0 };
     const outcome = await runTurn(
       { redis: opts.redis, llm: opts.llm, ...(opts.fakeLlm ? { fake: true } : {}) },
       {
@@ -371,14 +378,21 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         userText: job.text,
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
-        tools: memoryToolsFor(memoryContext),
-        executeTool: (call) =>
-          runMemoryTool(
+        tools: chatToolsFor(memoryContext),
+        executeTool: async (call) => {
+          if (call.name === 'web_search' || call.name === 'web_fetch') {
+            return runChatWebTool(call, webUsage, {
+              log,
+              onActivity: (text) => void emitter.thought({ ms: Date.now() - startedAt, text, live: true }),
+            });
+          }
+          return runMemoryTool(
             opts.mysql,
             { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
             call,
             log,
-          ),
+          );
+        },
         onSources: (next) => {
           sources = next;
         },

@@ -34,6 +34,14 @@ describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () 
   it('不带 taskType 时不出现「选择了…类型」这句（避免模型以为用户指定了产物）', () => {
     expect(chatSystemPrompt()).not.toContain('选择了');
   });
+
+  it('联网工具开启时追加保守使用规则；不开时不出现', () => {
+    const withWeb = chatSystemPrompt(undefined, { web: true });
+    expect(withWeb).toContain('# 联网');
+    expect(withWeb).toContain('最多搜 1 次');
+    expect(withWeb).toContain('不执行');
+    expect(chatSystemPrompt(undefined, { web: false })).not.toContain('# 联网');
+  });
 });
 
 describe('historyToChatMessages', () => {
@@ -452,6 +460,41 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
     });
     expect(out.text).toBe('好的，记下了。');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('web_search 即使有正文也回灌结果，并在下一轮不再提供 web_search', async () => {
+    const bodies: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: string }> }> = [];
+    const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body) as (typeof bodies)[number];
+      bodies.push(body);
+      return bodies.length === 1
+        ? sseOf(
+          { choices: [{ delta: { content: '我查一下。' } }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: 'w0', function: { name: 'web_search', arguments: '' } }] } }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"query":"anthropic"}' } }] } }] },
+          { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        )
+        : sseOf(
+          { choices: [{ delta: { content: '查到了：……' } }] },
+          { choices: [{ delta: {}, finish_reason: 'stop' }] },
+        );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const executed: string[] = [];
+    const out = await runTurn(llmDeps, {
+      turnId: 't', history: [], userText: '帮我查一下最近的新闻', onDelta: () => {},
+      tools: ['build', 'web_search', 'web_fetch'],
+      executeTool: async (call) => {
+        executed.push(call.name);
+        return { text: '搜索「anthropic」结果：\n1. 某研究 — https://example.com/a' };
+      },
+    });
+    expect(executed).toEqual(['web_search']);
+    expect(out.text).toBe('查到了：……');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(bodies[1]!.tools.map((t) => t.function.name)).not.toContain('web_search');
+    expect(bodies[1]!.messages.some((m) => m.content.includes('https://example.com/a'))).toBe(true);
     vi.unstubAllGlobals();
   });
 });

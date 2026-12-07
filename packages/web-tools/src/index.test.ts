@@ -10,7 +10,7 @@ import {
   webFetch,
   webSearch,
   type FetchLike,
-} from './web-tools.js';
+} from './index.js';
 
 const PUBLIC_LOOKUP = async (): Promise<Array<{ address: string }>> => [{ address: '93.184.216.34' }];
 
@@ -106,6 +106,22 @@ describe('web_fetch', () => {
     if ('error' in result) throw new Error(result.error);
     expect(result.warning).toBe('HTTP 404');
     expect(result.content).toContain('gone');
+  });
+
+  it('maxBytes 覆盖默认的 3MB 上限，超出标记 truncated', async () => {
+    const fetchImpl: FetchLike = vi.fn(async () => new Response('y'.repeat(200_000), { headers: { 'content-type': 'text/plain' } }));
+    const result = await webFetch({ url: 'https://example.com/big', fetchImpl, lookup: PUBLIC_LOOKUP, maxBytes: 64 * 1024 });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('maxRedirects 可以收紧（聊天侧用 3 次）', async () => {
+    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+      const hop = Number(new URL(url).searchParams.get('hop') ?? 0);
+      return new Response('', { status: 302, headers: { location: `https://example.com/next?hop=${hop + 1}` } });
+    });
+    const result = await webFetch({ url: 'https://example.com/start', fetchImpl, lookup: PUBLIC_LOOKUP, maxRedirects: 2 });
+    expect('error' in result && result.error).toContain('重定向超过 2 次');
   });
 });
 

@@ -1,7 +1,7 @@
 // 对话回合 LLM 客户端的单测（issue #43）。用假 fetch 喂 SSE，不碰网络。
 import { describe, expect, it, vi } from 'vitest';
 import { BUILD_TYPES } from '@fcloud/shared';
-import { ChatLlmError, buildToolSchema, runChatTurn } from './chat-llm.js';
+import { ChatLlmError, buildToolSchema, runChatTurn, toolSchemaFor } from './chat-llm.js';
 
 /** 把一串 chunk 对象拼成 SSE 文本。 */
 function sse(chunks: Array<Record<string, unknown>>, opts: { done?: boolean } = {}): string {
@@ -298,5 +298,49 @@ describe('runChatTurn：线上网关的分片格式（id 只在首个分片）',
       { name: 'remember', call: { topic: '工作', content: '做跨境电商' } },
       { name: 'remember', call: { topic: '风格', content: '喜欢深色简洁' } },
     ]);
+  });
+});
+
+describe('聊天侧联网工具（保守）', () => {
+  it('web_search schema 最多 5 条，web_fetch 必填 url', () => {
+    const search = toolSchemaFor('web_search') as {
+      function: { name: string; description: string; parameters: { properties: { count: { maximum: number } } } };
+    };
+    expect(search.function.name).toBe('web_search');
+    expect(search.function.description).toContain('最多 5 条');
+    expect(search.function.parameters.properties.count.maximum).toBe(5);
+
+    const fetch = toolSchemaFor('web_fetch') as {
+      function: { name: string; parameters: { required: string[]; properties: { url: unknown } } };
+    };
+    expect(fetch.function.name).toBe('web_fetch');
+    expect(fetch.function.parameters.required).toEqual(['url']);
+  });
+
+  it('解析 web_search 参数，count 超过 5 会被夹到 5', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_search', arguments: '{"query":"anthropic research","count":9}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '查一下' }], tools: ['web_search'] });
+    expect(out.toolCalls).toEqual([{ name: 'web_search', call: { query: 'anthropic research', count: 5 } }]);
+  });
+
+  it('解析 web_fetch 的 url', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_fetch', arguments: '{"url":"https://example.com/a"}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '读一下' }], tools: ['web_fetch'] });
+    expect(out.toolCalls).toEqual([{ name: 'web_fetch', call: { url: 'https://example.com/a' } }]);
+  });
+
+  it('工具不在 allowed 列表时忽略，不会偷偷联网', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_search', arguments: '{"query":"x"}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['build'] });
+    expect(out.toolCalls).toEqual([]);
   });
 });

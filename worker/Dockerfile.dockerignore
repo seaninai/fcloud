@@ -9,6 +9,10 @@
 !packages/shared/package.json
 !packages/shared/src
 !packages/shared/src/**/*.ts
+!packages/web-tools
+!packages/web-tools/package.json
+!packages/web-tools/src
+!packages/web-tools/src/**/*.ts
 !worker
 !worker/Dockerfile
 !worker/package.json

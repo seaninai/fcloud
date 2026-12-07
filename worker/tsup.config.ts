@@ -20,5 +20,5 @@ export default defineConfig({
   clean: true,
   splitting: false,
   sourcemap: false, // 生产镜像不需要 source map（少带整份源码进镜像）
-  noExternal: ['@fcloud/shared'],
+  noExternal: ['@fcloud/shared', '@fcloud/web-tools'],
 });

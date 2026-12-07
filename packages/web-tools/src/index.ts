@@ -216,6 +216,12 @@ export async function webFetch(opts: {
   url: string;
   offset?: number;
   maxChars?: number;
+  /** 覆盖默认的响应字节上限（默认 3MB；聊天侧传 1MB）。 */
+  maxBytes?: number;
+  /** 覆盖默认的 30s 超时。 */
+  timeoutMs?: number;
+  /** 覆盖默认的 5 次重定向上限。 */
+  maxRedirects?: number;
   fetchImpl?: FetchLike;
   allowHost?: (host: string) => boolean;
   lookup?: LookupLike;
@@ -224,8 +230,11 @@ export async function webFetch(opts: {
   let current = String(opts.url ?? '').trim();
   if (!current) return { error: 'url 必填' };
   if (!/^[a-z]+:\/\//i.test(current)) current = 'https://' + current;
+  const maxBytes = Math.max(64 * 1024, Math.floor(Number(opts.maxBytes) || FETCH_MAX_BYTES));
+  const timeoutMs = Math.max(1000, Math.floor(Number(opts.timeoutMs) || FETCH_TIMEOUT_MS));
+  const maxRedirects = Math.max(0, Math.min(10, Math.floor(Number(opts.maxRedirects) || MAX_REDIRECTS)));
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   const onAbort = (): void => ctl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   try {
@@ -243,7 +252,7 @@ export async function webFetch(opts: {
         },
       });
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-        if (hop >= MAX_REDIRECTS) return { error: `重定向超过 ${MAX_REDIRECTS} 次`, url: opts.url };
+        if (hop >= maxRedirects) return { error: `重定向超过 ${maxRedirects} 次`, url: opts.url };
         current = new URL(res.headers.get('location') ?? '', current).href;
         continue;
       }
@@ -256,7 +265,7 @@ export async function webFetch(opts: {
         url: opts.url,
       };
     }
-    const { buf, truncated: bytesCut } = await readCapped(res, FETCH_MAX_BYTES);
+    const { buf, truncated: bytesCut } = await readCapped(res, maxBytes);
     const raw = decodeBody(buf, contentType);
     let title = '';
     let text = raw;
@@ -283,7 +292,7 @@ export async function webFetch(opts: {
     };
   } catch (error) {
     if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
-    if (ctl.signal.aborted) return { error: `抓取超时（${FETCH_TIMEOUT_MS / 1000}s）：${current}` };
+    if (ctl.signal.aborted) return { error: `抓取超时（${timeoutMs / 1000}s）：${current}` };
     const cause = (error as { cause?: { code?: string } }).cause?.code;
     return { error: `抓取失败：${cause ?? (error as Error).message}`, url: current };
   } finally {
@@ -346,9 +355,9 @@ export function parseDuckHtml(html: string): WebSearchRow[] {
   return out;
 }
 
-async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal): Promise<string> {
+async function getText(fetchImpl: FetchLike, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = 20_000): Promise<string> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 20_000);
+  const timer = setTimeout(() => ctl.abort(), Math.max(1000, Math.floor(timeoutMs)));
   const onAbort = (): void => ctl.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
@@ -370,12 +379,15 @@ export async function webSearch(opts: {
   count?: number;
   allowedDomains?: string[];
   blockedDomains?: string[];
+  /** 每个搜索后端的超时（默认 20s；聊天侧传 10s）。 */
+  timeoutMs?: number;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
 }): Promise<WebSearchResult> {
   const q0 = String(opts.query ?? '').trim();
   if (!q0) return { error: 'query 必填' };
   const n = Math.max(1, Math.min(20, Math.floor(Number(opts.count) || 8)));
+  const timeoutMs = Math.max(1000, Math.floor(Number(opts.timeoutMs) || 20_000));
   const allow = (opts.allowedDomains ?? []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
   const block = (opts.blockedDomains ?? []).map((d) => String(d).trim().toLowerCase()).filter(Boolean);
   const q = allow.length ? `${q0} ${allow.map((d) => `site:${d}`).join(' OR ')}` : q0;
@@ -390,12 +402,12 @@ export async function webSearch(opts: {
   const backends: Array<[string, () => Promise<WebSearchRow[]>]> = [
     ['bing', async () => parseBingHtml(await getText(opts.fetchImpl ?? fetch, `https://www.bing.com/search?q=${encodeURIComponent(q)}&count=${Math.min(30, n + 5)}`, {
       headers: { 'User-Agent': UA, 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8', Accept: 'text/html' },
-    }, opts.signal))],
+    }, opts.signal, timeoutMs))],
     ['duckduckgo', async () => parseDuckHtml(await getText(opts.fetchImpl ?? fetch, 'https://html.duckduckgo.com/html/', {
       method: 'POST',
       body: new URLSearchParams({ q }).toString(),
       headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
-    }, opts.signal))],
+    }, opts.signal, timeoutMs))],
   ];
   for (const [name, run] of backends) {
     try {
