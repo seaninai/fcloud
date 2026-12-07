@@ -207,7 +207,7 @@ const THOUGHT_LIVE_CHARS = 240;
 /** 工具的关键参数：前端显示成「Write index.html」「Terminal npm run build」。 */
 export function toolTarget(args: unknown): { target?: string } {
   const a = (args ?? {}) as Record<string, unknown>;
-  const pick = [a.path, a.file, a.command, a.cmd, a.url].find((v) => typeof v === 'string' && v.trim() !== '');
+  const pick = [a.path, a.file, a.command, a.cmd, a.url, a.query].find((v) => typeof v === 'string' && v.trim() !== '');
   return typeof pick === 'string' ? { target: pick.replace(/\s+/g, ' ').trim().slice(0, 300) } : {};
 }
 

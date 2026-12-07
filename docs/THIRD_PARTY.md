@@ -1,5 +1,9 @@
 # 第三方内容与授权
 
+## 从 FinalCheck 移植的代码
+
+worker 的 agent 循环、文件工具、提示词（`worker/src/agent/`、`worker/src/tools/index.ts`）从 FinalCheck 移植，FinalCheck 使用 **Apache License 2.0**（https://github.com/seaninai/finalcheck）。`worker/src/tools/web-tools.ts` 的 web_fetch / web_search 也移植自其 `desktop/src/main/web-tools.mjs`，并按云端 worker 改成纯 Node fetch + SSRF 防护；原始版权归 FinalCheck 作者所有，许可证全文见其仓库 LICENSE。
+
 ## 模板设计规范（web/src/workbench/styles.ts）
 
 风格描述改编自以下 MIT 授权仓库。原文由真实品牌官网反推而来；我们只保留抽象风格（色板、字体层级、组件与布局规则），去掉了品牌名与品牌专有元素，模板不以任何品牌名义呈现。

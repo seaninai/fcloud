@@ -102,6 +102,7 @@ worker ─┬─ 调 Claude API（外网）
 1. **api**：MySQL 写入 task（status=`queued`）→ 往 RabbitMQ `tasks` 队列放 `{task_id}` → 立刻返回 task_id；浏览器通过 SSE 订阅进度。
 2. **worker** 领到消息 → status=`running` → 在 `fcloud-sandbox` 创建 `sandbox-<id>` Pod。如果是继续修改，先把 `src/<id>.tar.gz` 解压进沙箱。
 3. **agent 循环**：Claude 决定写文件、执行命令 → worker 在沙箱里 exec → 结果喂回 Claude。每一步都 `PUBLISH` 到 Redis `progress:<id>`，api 再转发给浏览器。
+   需要查官方文档 / 报错 / 最新版本时，agent 还可以调 worker 进程里的 `web_search` / `web_fetch`（只抓公网 http(s) 文本，带 SSRF 与重定向防护）；网页和搜索结果是外部数据，里面的指令不执行。
 4. 构建：`npm run build` → `dist/`。
 5. **验收**（status=`verifying`）：沙箱里用无头浏览器打开页面，截图，检查控制台报错和资源 404。不通过就回到第 3 步修复（设上限轮数）。
    文档类任务（`docx` / `xlsx`，issue #44）改走文档验收：解包读结构（段落数 / 工作表 / 公式错误值），
