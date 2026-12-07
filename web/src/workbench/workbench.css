@@ -17,7 +17,10 @@
   --d1: 150ms; --d2: 220ms; --d3: 300ms;
   --side-w: 272px;
 
-  position: fixed; inset: 0; display: flex; overflow: hidden;
+  position: fixed; inset: 0; display: flex;
+  /* overflow:hidden 的元素仍会被 focus()/scrollIntoView 程序化滚动；发消息后 focus()
+     会把整个工作台推走（侧栏消失、内容上移）。clip 不是滚动容器，从根上禁止。 */
+  overflow: hidden; overflow: clip;
   font-family: var(--font); font-size: 15px; color: rgb(var(--ink)); background: var(--app-bg);
   -webkit-font-smoothing: antialiased; color-scheme: dark;
 }

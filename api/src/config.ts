@@ -123,9 +123,20 @@ export function parseS3Config(env: Environment): S3Config | null {
   if (!endpoint || !accessKey || !secretKey) {
     throw new ConfigurationError('S3_ENDPOINT, S3_ACCESS_KEY and S3_SECRET_KEY must be configured together.');
   }
+  // 生产环境不能把集群内地址签进浏览器 URL（s3:9000 既解析不到，HTTPS 页面还会被 mixed content 拦）。
+  // 本地 / e2e 两者相同，允许回落；生产缺 public endpoint 直接启动失败，部署时立刻发现。
+  if (!publicEndpoint && (env.NODE_ENV ?? '').trim() === 'production') {
+    throw new ConfigurationError('S3_PUBLIC_ENDPOINT is required in production (must be reachable by the browser).');
+  }
+  const parsedEndpoint = httpEndpoint(endpoint, 'S3_ENDPOINT');
+  const parsedPublic = publicEndpoint ? httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT') : parsedEndpoint;
+  // 预签名 URL 的 path 会变成 /uploads/...；public endpoint 只能是 origin，不能带前缀。
+  if (publicEndpoint && new URL(parsedPublic).pathname !== '/') {
+    throw new ConfigurationError('S3_PUBLIC_ENDPOINT must be an origin without a path.');
+  }
   return {
-    endpoint: httpEndpoint(endpoint, 'S3_ENDPOINT'),
-    publicEndpoint: publicEndpoint ? httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT') : httpEndpoint(endpoint, 'S3_ENDPOINT'),
+    endpoint: parsedEndpoint,
+    publicEndpoint: parsedPublic,
     accessKey,
     secretKey,
     region,

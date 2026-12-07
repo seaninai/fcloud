@@ -13,6 +13,7 @@ import { scheduleTurn } from './chat-turn-runner.js';
 import { overBudgetFor } from './chat-turn-runner.js';
 import { createTurnEmitter } from './chat-turn.js';
 import { recordTurnOwner } from './turn-events.js';
+import { assertUploadsOwned } from './uploads.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import type { EffectiveUserLimits } from './user-limits.js';
 import { safeId } from './users.js';
@@ -272,6 +273,9 @@ async function submitChatMessage(
       SELECT id FROM conversations WHERE ${visibleConversation} FOR UPDATE
     `, [conversationId, userId]);
     if (!locked.length) throw conversationNotFound();
+    // 附件归属必须在写消息前校验：否则 A 可以把 B 的 uploadId 写进自己的消息，
+    // 后续 worker 按 uploadId 下载附件时就会跨用户读取。
+    if (data.uploadIds.length) await assertUploadsOwned(connection, userId, data.uploadIds);
     // 对话回合没有任务：这条用户消息先以 task_id = NULL 落库；
     // 如果后面模型决定动手，runner 会把它 UPDATE 到新建的 task 上（review 意见 3）。
     const messageId = await insertMessage(connection, conversationId, null, { type: 'text', text: data.text });

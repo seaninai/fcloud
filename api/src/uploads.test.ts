@@ -24,6 +24,7 @@ import {
   readUploadInput,
   registerUploadRoutes,
   uploadObjectKey,
+  assertUploadsOwned,
 } from './uploads.js';
 import type { UploadRecord, UploadSigner, UploadStore } from './uploads.js';
 
@@ -186,12 +187,14 @@ describe('预签名（离线计算，不访问对象存储）', () => {
       secretKey: 'test-secret',
       region: 'us-east-1',
     });
-    const url = new URL(await signer.putUrl('abc/截图.png', 'image/png'));
+    const url = new URL(await signer.putUrl('abc/截图.png', 'image/png', 123));
     expect(url.origin).toBe('https://files.example.invalid');
     expect(url.pathname).toBe('/uploads/abc/%E6%88%AA%E5%9B%BE.png');
     expect(url.searchParams.get('X-Amz-Signature')).toBeTruthy();
     expect(url.searchParams.get('X-Amz-Expires')).toBe(String(UPLOAD_PUT_EXPIRES_SECONDS));
     expect(url.searchParams.has('X-Amz-Credential')).toBe(true);
+    // 大小必须签进去，否则「声明 1B、实际传 1GB」挡不住
+    expect(url.searchParams.get('X-Amz-SignedHeaders')).toContain('content-length');
   });
 
   it('GET URL 带下载头（attachment 时），有效期 1 小时', async () => {
@@ -202,12 +205,29 @@ describe('预签名（离线计算，不访问对象存储）', () => {
       secretKey: 'test-secret',
       region: 'us-east-1',
     });
-    const url = new URL(await signer.getUrl('abc/a.txt', 'attachment', 'a.txt'));
+    const url = new URL(await signer.getUrl('abc/a.txt', 'attachment', 'a.txt', 'text/plain'));
     expect(url.pathname).toBe('/uploads/abc/a.txt');
     expect(url.searchParams.get('X-Amz-Expires')).toBe(String(UPLOAD_GET_EXPIRES_SECONDS));
     expect(url.searchParams.get('response-content-disposition')).toContain('attachment');
+    // 非图片强制 octet-stream，避免浏览器按上传者写入的 text/html 渲染
+    expect(url.searchParams.get('response-content-type')).toBe('application/octet-stream');
     // 签名参数里有密钥参与，但 URL 本身不能出现 secret
-    expect(await signer.getUrl('abc/a.txt', 'inline', 'a.txt')).not.toContain('test-secret');
+    expect(await signer.getUrl('abc/a.txt', 'inline', 'a.txt', 'text/plain')).not.toContain('test-secret');
+  });
+});
+
+describe('发消息前的附件归属校验', () => {
+  it('不存在的 / 别人的 id 少一个就拒绝，SQL 带 user_id', async () => {
+    const execute = vi.fn(async () => [[]]);
+    await expect(assertUploadsOwned({ execute } as unknown as Pool, 7, ['a', 'b']))
+      .rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('user_id = ?'), [7, 'a', 'b']);
+  });
+
+  it('全部属于当前用户时通过', async () => {
+    const execute = vi.fn(async () => [[{ id: 'a' }, { id: 'b' }]]);
+    await assertUploadsOwned({ execute } as unknown as Pool, 7, ['a', 'b', 'a']);
+    expect(execute).toHaveBeenCalledWith(expect.anything(), [7, 'a', 'b']);
   });
 });
 

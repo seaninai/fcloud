@@ -1226,7 +1226,8 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
       autosize();
       const el = ref.current;
       if (!el) return;
-      el.focus();
+      // preventScroll：.wb 根节点曾经被 focus 滚走（侧栏消失、内容上移）
+      el.focus({ preventScroll: true });
       // 选中第一个 [变量]，用户直接打字替换
       const start = el.value.indexOf('[');
       const end = start >= 0 ? el.value.indexOf(']', start) : -1;
@@ -1264,7 +1265,8 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     } else {
       clearAttachments();
     }
-    ref.current?.focus();
+    // 同上：发送后把焦点还给输入框，但不能让浏览器为了“可见”去滚动 .wb
+    ref.current?.focus({ preventScroll: true });
   }
 
   return (

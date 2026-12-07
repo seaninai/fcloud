@@ -132,6 +132,22 @@ describe('uploadDetails：批量取 metadata', () => {
     expect(fetchStub).toHaveBeenCalledTimes(1);
   });
 
+  it('超过 50 个自动分批，避免长会话附件一次 400', async () => {
+    const calls: string[][] = [];
+    const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://local.invalid');
+      const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean);
+      calls.push(ids);
+      return jsonResponse(200, { uploads: ids.map((id) => ({ uploadId: id, name: `${id}.png`, size: 1, contentType: 'image/png', url: `https://s3.invalid/${id}` })) });
+    });
+    vi.stubGlobal('fetch', fetchStub);
+    const ids = Array.from({ length: 51 }, (_, index) => `u${index + 1}`);
+    const list = await uploadDetails([...ids, 'u1']);
+    expect(calls.map((call) => call.length)).toEqual([50, 1]);
+    expect(list).toHaveLength(51);
+    expect(fetchStub).toHaveBeenCalledTimes(2);
+  });
+
   it('没有 id 时不发请求', async () => {
     const fetchStub = vi.fn();
     vi.stubGlobal('fetch', fetchStub);

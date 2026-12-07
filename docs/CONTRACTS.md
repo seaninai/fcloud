@@ -277,11 +277,15 @@ type MemorySource = { kind: 'memory'; id: number; topic: string }
 - 上传到 `sites` 时**必须设置正确的 `Content-Type`**（html / css / js / mp4 / png ...），否则浏览器无法正确显示。
 - 一律使用 `@aws-sdk/client-s3`，`forcePathStyle: true`。
 - `uploads`（2026-12）：`POST /api/uploads` 先落一行 `uploads` 表再签 PUT URL，浏览器直传；
-  预签名用 `S3_PUBLIC_ENDPOINT`（浏览器可达的地址，未配置时回落 `S3_ENDPOINT`）。api 只签名、不搬文件。
-  浏览器直传要求 `uploads` 桶允许 CORS（`PUT` / `GET` / `HEAD`；本地见 `dev/s3-init.sh`），
-  否则跨域 `fetch` 会被拦下；线上由部署方配置 CORS 或把该地址放到与 web 同源的反向代理下。
-  任务 / worker 要读附件时：按消息内容里的 `uploadIds` 查 `uploads` 表拿 `object_key`，
-  再 `get({ bucket: BUCKETS.uploads, objectKey })`（桶私有，必须带凭证）。
+  预签名用 `S3_PUBLIC_ENDPOINT`（浏览器可达的地址）。本地 / e2e 未配置时回落 `S3_ENDPOINT`，
+  **生产环境缺 `S3_PUBLIC_ENDPOINT` 直接启动失败**，不能把集群内地址签给浏览器。api 只签名、不搬文件。
+  PUT URL 把声明的 `size` 签进 `Content-Length`，对象存储按真实字节数校验；GET 的
+  `response-content-type` 也由服务端指定（非图片强制 `application/octet-stream`）。
+  浏览器直传要求 `uploads` 桶允许 CORS（`PUT` / `GET` / `HEAD`；本地见 `dev/s3-init.sh`，
+  生产见 `k8s/25-objstore-init.yaml`），否则跨域 `fetch` 会被拦下。
+  **归属**：发消息时 api 必须校验每个 `uploadId` 属于当前用户；任务 / worker 要读附件时：
+  `SELECT object_key FROM uploads WHERE id IN (...) AND user_id = ?`（`?` 必须是任务的 user_id），
+  再 `get({ bucket: BUCKETS.uploads, objectKey })`（桶私有，必须带凭证）。不能只按 id 查。
 
 ### 8.1 任务记忆（issue #81）
 

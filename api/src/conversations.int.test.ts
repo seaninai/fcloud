@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { Redis } from 'ioredis';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ulid } from 'ulid';
 import { buildApp } from './app.js';
 import { registerAuthRoutes } from './auth.js';
 import { loadLocalEnvironment, parseMysqlConfig, parseRedisConfig } from './config.js';
@@ -119,6 +120,16 @@ async function createConversation(user: FixtureUser): Promise<Conversation> {
   return response.json<{ conversation: Conversation }>().conversation;
 }
 
+/** 发消息带附件前要有 uploads 行；这里直接落一条，模拟浏览器已经 POST /api/uploads。 */
+async function seedUpload(user: FixtureUser, name = 'a.txt'): Promise<string> {
+  const id = ulid().toLowerCase();
+  await mysql.execute(
+    'INSERT INTO uploads (id, user_id, name, size, content_type, object_key) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, user.id, name, 7, 'text/plain', `${id}/${name}`],
+  );
+  return id;
+}
+
 function cookies(user: FixtureUser) {
   return { fc_sess: user.token };
 }
@@ -155,7 +166,8 @@ it('persists linked messages and a queued task before sending a persistent TaskM
   const owner = await seedUser();
   const { id } = await createConversation(owner);
   expect(id).toMatch(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/);
-  const sent = await submit(owner, id, { text: 'Build an example', taskType: 'site', uploadIds: ['upload-1'] });
+  const uploadId = await seedUpload(owner);
+  const sent = await submit(owner, id, { text: 'Build an example', taskType: 'site', uploadIds: [uploadId] });
   expect(sent.statusCode).toBe(202);
   const { message, task } = sent.json<{ message: Message; task: Task }>();
   expect(task.id).toMatch(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/);
@@ -174,8 +186,18 @@ it('persists linked messages and a queued task before sending a persistent TaskM
   const detail = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
   expect(detail.statusCode).toBe(200);
   expect(detail.json()).toMatchObject({ tasks: [task], messages: [message, {
-    taskId: task.id, role: 'user', content: { type: 'uploads', uploadIds: ['upload-1'] },
+    taskId: task.id, role: 'user', content: { type: 'uploads', uploadIds: [uploadId] },
   }] });
+});
+
+it('拒绝引用别的用户的 uploadId（避免 worker 按 id 下载时跨用户读取）', async () => {
+  const owner = await seedUser();
+  const other = await seedUser();
+  const { id } = await createConversation(owner);
+  const otherUpload = await seedUpload(other);
+  const rejected = await submit(owner, id, { text: 'Steal this', uploadIds: [otherUpload] });
+  expect(rejected.statusCode).toBe(400);
+  expect(rejected.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
 });
 
 it('rejects a third active task and releases exactly one slot across concurrent queued cancellations', async () => {

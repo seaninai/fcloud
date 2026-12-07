@@ -14,6 +14,9 @@ data:
   # 宿主机 nginx 访问 Pod 时的来源地址（cni0）；只信任它写的 X-Forwarded-For
   TRUST_PROXY: "10.42.0.1"
   S3_ENDPOINT: http://s3:9000
+  # 浏览器拿到的预签名 URL 用这个域名（宿主机 nginx 的 /uploads 反代到对象存储）；
+  # 生产缺它会直接启动失败，不能回落到集群内的 s3:9000。
+  S3_PUBLIC_ENDPOINT: https://fcloud-files.cncloud.uk
   S3_REGION: us-east-1
   FILES_BASE_URL: https://fcloud-files.cncloud.uk/p
   LLM_BASE_URL: ""            # 部署时填写网关地址

@@ -131,10 +131,19 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Uplo
   };
 }
 
-/** 批量取附件元数据 + 预签名 URL（一次请求，最多 50 个）。 */
+/** GET /api/uploads 单次最多 50 个 id（与 api/src/uploads.ts 的 UPLOAD_LOOKUP_MAX 一致）。 */
+const UPLOAD_LOOKUP_MAX = 50;
+
+/** 批量取附件元数据 + 预签名 URL；超过 50 个自动分批，避免长会话整页附件一起 400。 */
 export async function uploadDetails(ids: string[], signal?: AbortSignal): Promise<UploadInfo[]> {
-  if (!ids.length) return [];
-  const query = [...ids].map((id) => encodeURIComponent(id)).join(',');
-  const body = await request<{ uploads: UploadInfo[] }>(`/api/uploads?ids=${query}`, signal ? { signal } : {});
-  return body.uploads;
+  const unique = [...new Set(ids)];
+  if (!unique.length) return [];
+  const uploads: UploadInfo[] = [];
+  for (let start = 0; start < unique.length; start += UPLOAD_LOOKUP_MAX) {
+    const chunk = unique.slice(start, start + UPLOAD_LOOKUP_MAX);
+    const query = chunk.map((id) => encodeURIComponent(id)).join(',');
+    const body = await request<{ uploads: UploadInfo[] }>(`/api/uploads?ids=${query}`, signal ? { signal } : {});
+    uploads.push(...body.uploads);
+  }
+  return uploads;
 }

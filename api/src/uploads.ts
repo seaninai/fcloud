@@ -153,8 +153,9 @@ export const uploadObjectKey = (uploadId: string, name: string): string => `${up
 
 /** 预签名上传目标。抽成接口是为了路由单测可以注入假的、不连对象存储。 */
 export interface UploadSigner {
-  putUrl(objectKey: string, contentType: string): Promise<string>;
-  getUrl(objectKey: string, disposition: 'inline' | 'attachment', name: string): Promise<string>;
+  /** size 会签进 Content-Length，对象存储按真实字节数校验（不能只信客户端声明）。 */
+  putUrl(objectKey: string, contentType: string, size: number): Promise<string>;
+  getUrl(objectKey: string, disposition: 'inline' | 'attachment', name: string, contentType: string): Promise<string>;
 }
 
 export interface UploadS3Config {
@@ -191,17 +192,22 @@ export function createUploadSigner(config: UploadS3Config): UploadSigner {
     responseChecksumValidation: 'WHEN_REQUIRED',
   });
   return {
-    putUrl: (objectKey, contentType) => getSignedUrl(
+    putUrl: (objectKey, contentType, size) => getSignedUrl(
       client,
-      new PutObjectCommand({ Bucket: BUCKETS.uploads, Key: objectKey, ContentType: contentType }),
+      // ContentLength 会进入 X-Amz-SignedHeaders，S3/RustFS 会按真实字节数校验；
+      // 只校验请求体里声明的 size 挡不住「声明 1B、实际传 50GB」。
+      new PutObjectCommand({ Bucket: BUCKETS.uploads, Key: objectKey, ContentType: contentType, ContentLength: size }),
       { expiresIn: UPLOAD_PUT_EXPIRES_SECONDS },
     ),
-    getUrl: (objectKey, disposition, name) => getSignedUrl(
+    getUrl: (objectKey, disposition, name, contentType) => getSignedUrl(
       client,
       new GetObjectCommand({
         Bucket: BUCKETS.uploads,
         Key: objectKey,
         ResponseContentDisposition: contentDisposition(disposition, name),
+        // 强制覆盖响应类型：浏览器 PUT 可以带任意 Content-Type，不能让它用 text/html / svg
+        // 在 files 域名下渲染。图片内联时用登记的白名单类型，其余一律 octet-stream。
+        ResponseContentType: disposition === 'inline' ? contentType : 'application/octet-stream',
       }),
       { expiresIn: UPLOAD_GET_EXPIRES_SECONDS },
     ),
@@ -231,6 +237,27 @@ interface UploadRow extends RowDataPacket {
   size: number | string;
   content_type: string;
   object_key: string;
+}
+
+/**
+ * 发消息时校验 uploadIds 确实属于当前用户。
+ * 只在查询 metadata 时按 user_id 过滤不够：消息会先落库，worker 以后按 uploadId 下载，
+ * 别人 id 一旦能写进消息就会变成跨用户读取。这里在同一个事务里挡住。
+ */
+export async function assertUploadsOwned(
+  mysql: Pick<Pool, 'execute'>,
+  userId: number,
+  ids: string[],
+): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+  const placeholders = unique.map(() => '?').join(', ');
+  const [rows] = await mysql.execute<RowDataPacket[]>(`
+    SELECT id FROM uploads WHERE user_id = ? AND id IN (${placeholders})
+  `, [userId, ...unique]);
+  if (rows.length !== unique.length) {
+    throw new HttpError(400, 'BAD_REQUEST', '附件不存在或不属于当前用户');
+  }
 }
 
 export function createMysqlUploadStore(mysql: Pool): UploadStore {
@@ -334,7 +361,7 @@ export function registerUploadRoutes(app: FastifyInstance, options: UploadRoutes
       id: uploadId, userId: user.id, name: input.name, size: input.size,
       contentType: input.contentType, objectKey,
     });
-    const putUrl = await signerReady.putUrl(objectKey, input.contentType);
+    const putUrl = await signerReady.putUrl(objectKey, input.contentType, input.size);
     return reply.code(201).send({
       uploadId,
       putUrl,
@@ -357,8 +384,8 @@ export function registerUploadRoutes(app: FastifyInstance, options: UploadRoutes
       size: record.size,
       contentType: record.contentType,
       // url 用于图片缩略图 / 大图；downloadUrl 带 attachment，点文件直接下载
-      url: await signerReady.getUrl(record.objectKey, 'inline', record.name),
-      downloadUrl: await signerReady.getUrl(record.objectKey, 'attachment', record.name),
+      url: await signerReady.getUrl(record.objectKey, 'inline', record.name, record.contentType),
+      downloadUrl: await signerReady.getUrl(record.objectKey, 'attachment', record.name, record.contentType),
     })));
     return { uploads };
   });

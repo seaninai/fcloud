@@ -163,6 +163,16 @@ describe('S3 配置（上传预签名用，2026-12）', () => {
       .toBe('https://files.example.invalid');
   });
 
+  it('生产环境缺 S3_PUBLIC_ENDPOINT → 启动失败，不静默回落集群内地址', () => {
+    expect(() => parseS3Config({ ...s3, NODE_ENV: 'production' })).toThrow(/S3_PUBLIC_ENDPOINT/);
+    expect(parseS3Config({ ...s3, NODE_ENV: 'development' })?.publicEndpoint).toBe('http://127.0.0.1:9000');
+  });
+
+  it('S3_PUBLIC_ENDPOINT 不能带 path（预签名路径会变成 /uploads/...）', () => {
+    expect(() => parseS3Config({ ...s3, S3_PUBLIC_ENDPOINT: 'https://files.example.invalid/p' }))
+      .toThrow(/without a path/);
+  });
+
   it('只配一部分 → 报错（缺 key 时不启动，而不是默默关掉上传）', () => {
     expect(() => parseS3Config({ ...s3, S3_SECRET_KEY: '' })).toThrow(/S3_ENDPOINT/);
     expect(() => parseS3Config({ S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 'b' })).toThrow(/S3_ENDPOINT/);
