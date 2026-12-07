@@ -1,7 +1,7 @@
 // 模板库。点一个模板 → 提示词填进输入框，[方括号] 是让用户替换的变量。
 // 机制参考了 vibefather.ai 的「简介 + 设计规范 + 变量」写法。
 // 置顶的 8 个网页模板参考 VibeFather 的免费模板（CC BY-NC 4.0）：版式与设计规范作参考，
-// 提示词全部重写为中文，素材改为纯 CSS/SVG/Canvas 绘制（沙箱不联网、不能装 npm 包）；
+// 提示词全部重写为中文，素材改为纯 CSS/SVG/Canvas 绘制（交付纯静态，不依赖构建链或外部 CDN）；
 // 演示站与预览图都是我们自己实现的静态页，放在 sites bucket 的 tpl-<id>/ 下经 fcloud-files 展示。
 // 商用需另行取得 VibeFather Pro 授权。
 // 设计规范见 styles.ts（改编自 MIT 开源的 awesome-claude-design / awesome-design-md，已去品牌化）。
