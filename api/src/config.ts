@@ -84,6 +84,55 @@ export function parseRedisConfig(env: Environment): { redisUrl: string } {
 }
 
 /**
+ * 对象存储配置（api 只用来签预签名 URL，不搬文件）。
+ *
+ * `publicEndpoint` 是**浏览器**访问用的地址（S3_PUBLIC_ENDPOINT）；没配时回落 S3_ENDPOINT
+ * （本地开发 / e2e 两者相同）。线上 S3_ENDPOINT 是集群内地址，必须单独配一个浏览器可达的入口。
+ */
+export interface S3Config {
+  endpoint: string;
+  publicEndpoint: string;
+  accessKey: string;
+  secretKey: string;
+  region: string;
+}
+
+/** 校验 http(s) 端点；返回去掉尾部斜杠的地址。 */
+function httpEndpoint(value: string, name: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Invalid protocol');
+    if (!url.hostname || url.hash || url.search) throw new Error('Invalid endpoint');
+    return url.href.replace(/\/+$/, '');
+  } catch {
+    throw new ConfigurationError(`${name} must be a valid http or https URL.`);
+  }
+}
+
+/**
+ * 解析 S3 配置。四项都没配 → null（上传功能关闭，端点返回 503，不会伪造成功）；
+ * 只配了一部分 / 地址非法 → 直接报错（与 worker 的口径一致，部署时缺配置应当立刻发现）。
+ */
+export function parseS3Config(env: Environment): S3Config | null {
+  const endpoint = (env.S3_ENDPOINT ?? '').trim();
+  const publicEndpoint = (env.S3_PUBLIC_ENDPOINT ?? '').trim();
+  const accessKey = (env.S3_ACCESS_KEY ?? '').trim();
+  const secretKey = (env.S3_SECRET_KEY ?? '').trim();
+  const region = (env.S3_REGION ?? '').trim() || 'us-east-1';
+  if (!endpoint && !publicEndpoint && !accessKey && !secretKey) return null;
+  if (!endpoint || !accessKey || !secretKey) {
+    throw new ConfigurationError('S3_ENDPOINT, S3_ACCESS_KEY and S3_SECRET_KEY must be configured together.');
+  }
+  return {
+    endpoint: httpEndpoint(endpoint, 'S3_ENDPOINT'),
+    publicEndpoint: publicEndpoint ? httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT') : httpEndpoint(endpoint, 'S3_ENDPOINT'),
+    accessKey,
+    secretKey,
+    region,
+  };
+}
+
+/**
  * 解析后的 api 配置（parseApiConfig 的返回类型）。
  *
  * 显式导出类型（而不是靠 ReturnType 推断）是为了让 `buildServer(config)` 有一个
@@ -96,6 +145,8 @@ export interface ApiConfig {
   port: number;
   cookieSecure: boolean;
   trustProxy: string[];
+  /** 对象存储（上传用）。null = 没配，上传端点 503。 */
+  s3: S3Config | null;
   llm: {
     baseUrl: string;
     apiKey: string;
@@ -187,6 +238,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
     port: Number(port),
     cookieSecure: cookieSecure === 'true',
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
+    s3: parseS3Config(env),
     llm: {
       baseUrl: llmBaseUrl,
       apiKey: llmApiKey,

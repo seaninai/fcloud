@@ -1,4 +1,4 @@
-import { REDIS_KEYS, TASK_TYPES, isTerminal, taskMessage } from '@fcloud/shared';
+import { LIMITS, REDIS_KEYS, TASK_TYPES, isTerminal, taskMessage } from '@fcloud/shared';
 import type { ChatTurn, Conversation, Message, Task, TaskType } from '@fcloud/shared';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
@@ -145,7 +145,9 @@ function isTaskType(type: unknown): type is TaskType {
 }
 
 function isUploadId(id: unknown): id is string {
-  return typeof id === 'string' && id.trim().length > 0;
+  // 2026-12：uploadId 由 `POST /api/uploads` 生成（ULID 小写），这里只做形状校验。
+  // 归属在查询附件元数据时按 user_id 过滤（api/src/uploads.ts），不在这里查库。
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id.trim());
 }
 
 function readSubmission(body: unknown): Submission {
@@ -156,6 +158,10 @@ function readSubmission(body: unknown): Submission {
   if (taskType !== undefined && !isTaskType(taskType)) throw new HttpError(400, 'BAD_REQUEST', '任务类型无效');
   if (!Array.isArray(uploadIds) || !uploadIds.every(isUploadId)) {
     throw new HttpError(400, 'BAD_REQUEST', '上传文件 ID 无效');
+  }
+  // 一次最多 8 个附件（产品要求）；web 输入框按 LIMITS.maxUploadsPerMessage 限制，这里是兜底。
+  if (uploadIds.length > LIMITS.maxUploadsPerMessage) {
+    throw new HttpError(400, 'TOO_MANY_UPLOADS', `最多 ${LIMITS.maxUploadsPerMessage} 个附件`);
   }
   return { text, ...(taskType !== undefined ? { taskType: taskType as TaskType } : {}), uploadIds };
 }

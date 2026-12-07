@@ -124,6 +124,11 @@ export const LIMITS = {
   logTextMax: 2000,
   uploadMaxBytes: 50 * 1024 * 1024,
   /**
+   * 一条消息最多带几个附件（2026-12 上传功能）。api 提交时校验，web 输入框按同一个数限制。
+   * 放 shared 是为了两边不会各写一个 8 然后漂移。
+   */
+  maxUploadsPerMessage: 8,
+  /**
    * 按用户每日 token 计数的键在「次日 UTC 零点」之后还留多久（issue #77）。
    * 留 1 小时是为了让跨天边界附近的请求仍能读到当天的值，而不是零点一到就丢。
    */

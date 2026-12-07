@@ -3,12 +3,17 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Message, ProgressEvent, Task, TaskResultFile, TaskType } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
+import { uploadDetails, type UploadInfo } from '../upload.js';
 import { useI18n, type MessageKey } from '../i18n.js';
 import type { TemplateKind } from './templates.js';
 import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
+import type { AttachmentSummary, AttachmentView } from './attachments.js';
 import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
 
 type Submission = Awaited<ReturnType<typeof api.submitMessage>>;
+
+/** 乐观展示用的附件摘要（Composer 上传完成后带过来，消息落库后改用 metadata）。 */
+export type PendingAttachment = AttachmentSummary;
 
 interface ConversationProps {
   id: string;
@@ -18,7 +23,8 @@ interface ConversationProps {
   setPreviewOpen: (open: boolean) => void;
   onActive: (id: string, active: boolean) => void;
   load: (id: string, signal: AbortSignal) => Promise<ConversationDetail>;
-  submit: (id: string, text: string, taskType?: TaskType) => Promise<Submission>;
+  /** 2026-12：第四个参数是附件 uploadIds（先由 Composer 预签名直传，发消息时只带 id）。 */
+  submit: (id: string, text: string, taskType?: TaskType, uploadIds?: string[]) => Promise<Submission>;
   /** 取走新建会话时第一条消息产生的对话回合（#43），没有则 undefined。 */
   claimTurn?: (id: string) => ChatTurnRef | undefined;
   /** issue #82：从「已用记忆」小标里删掉一条记忆（reject 由 MemorySources 显示提示）。 */
@@ -87,7 +93,10 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const [stopping, setStopping] = useState<string[]>([]);
   const [canceledLocally, setCanceledLocally] = useState<string[]>([]);
   const [replay, setReplay] = useState<string[]>([]);
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ text: string; attachments: PendingAttachment[] } | null>(null);
+  // 附件元数据（2026-12）：消息内容里只有 uploadIds，文件名 / 大小 / 预签名 URL 按 id 批量取，
+  // 取到后缓存；'error' 表示这条 id 取不到（只在显示上降级，不影响发消息）。
+  const [uploadInfo, setUploadInfo] = useState<Record<string, UploadInfo | 'error'>>({});
   const [sendError, setSendError] = useState<string>();
   const [previewId, setPreviewId] = useState<string>();
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
@@ -124,6 +133,43 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     return () => controller.abort();
   }, [claimTurn, handleError, id, loadAttempt, refresh]);
 
+  // 附件 metadata：把 detail 里所有 uploads 消息的 id 汇总，一次性批量取（上限 8 个/消息，50 个/请求）。
+  // requested 去重：语言切换 / SSE 刷新导致的重渲染不会重复请求。
+  const requestedUploads = useRef(new Set<string>());
+  const uploadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of detail?.messages ?? []) {
+      if (message.content.type === 'uploads') for (const id of message.content.uploadIds) ids.add(id);
+    }
+    return [...ids].join(',');
+  }, [detail]);
+  useEffect(() => {
+    const ids = uploadIds ? uploadIds.split(',') : [];
+    const missing = ids.filter((uploadId) => !requestedUploads.current.has(uploadId));
+    if (!missing.length) return;
+    for (const uploadId of missing) requestedUploads.current.add(uploadId);
+    let alive = true;
+    uploadDetails(missing).then((list) => {
+      if (!alive) return;
+      setUploadInfo((current) => {
+        const next = { ...current };
+        for (const info of list) next[info.uploadId] = info;
+        // 请求成功但 id 不在返回里：别人的 / 已删除的 / 不存在的，统一降级
+        for (const uploadId of missing) if (!list.some((info) => info.uploadId === uploadId)) next[uploadId] = 'error';
+        return next;
+      });
+    }, (error: unknown) => {
+      if (!alive) return;
+      if (error instanceof ApiRequestError && error.status === 401) onUnauthorized();
+      setUploadInfo((current) => {
+        const next = { ...current };
+        for (const uploadId of missing) next[uploadId] = 'error';
+        return next;
+      });
+    });
+    return () => { alive = false; };
+  }, [onUnauthorized, uploadIds]);
+
   // 只有用户本来就在底部附近，新内容才把视图带到底；往上翻历史时显示「↓」按钮。
   useEffect(() => {
     const node = viewport.current;
@@ -156,20 +202,29 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     });
   }, [handleError, refresh, updateTask]);
 
-  const send = useCallback(async (text: string, taskType?: TaskType): Promise<boolean> => {
+  const send = useCallback(async (text: string, options?: { uploadIds?: string[]; files?: PendingAttachment[] }): Promise<boolean> => {
     const signal = lifetime.current?.signal;
     if (!detail || sendingRef.current || !signal || signal.aborted) return false;
     sendingRef.current = true;
     setSendError(undefined);
     pinnedToBottom.current = true;
-    setPending(text); // 乐观更新：消息立刻出现
+    // 乐观更新：消息立刻出现（附件先用本地摘要，落库后由 metadata 接管）
+    setPending({ text, attachments: options?.files ?? [] });
     try {
-      const { message, task, turn: started } = await submit(id, text, taskType);
+      const result = options?.uploadIds?.length
+        ? await submit(id, text, undefined, options.uploadIds)
+        : await submit(id, text);
+      const { message, task, turn: started } = result;
       claimTurn?.(id); // 这条回合由这里直接接管，别让重新挂载时再订阅一次
       if (signal.aborted) return true;
       setDetail((current) => current &&
         mergeDetail(current, { conversation: current.conversation, messages: [message], tasks: task ? [task] : [] }));
       if (started) setTurn({ id: started.id, text: '' });
+      // 附件消息（{type:'uploads'}）是服务端在同一个事务里**另起一条**消息，submit 的返回值里没有；
+      // 立刻拉一次会话，让气泡里的缩略图 / 文件名接上，而不是等回合结束才出现。
+      if (options?.uploadIds?.length) {
+        void refresh(signal).catch(() => undefined);
+      }
       return true;
     } catch (error) {
       if (!signal.aborted) {
@@ -184,7 +239,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       sendingRef.current = false;
       if (!signal.aborted) setPending(null);
     }
-  }, [claimTurn, detail, handleError, id, refresh, submit]);
+  }, [claimTurn, detail, handleError, id, lang, refresh, submit]);
 
   // 订阅对话回合的流式回复；结束后刷新会话（拿到落库的助手消息，以及模型建的任务）
   const turnId = turn?.id;
@@ -330,6 +385,40 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     }
   }
 
+  // 附件消息（{type:'uploads'}）是紧跟在用户文字消息后面的独立记录（api 口径，见 CONTRACTS §6）。
+  // 渲染时把它并回上一条用户气泡，不单独出现一条「附件 · N 个文件」的怪消息。
+  const uploadsOfMessage = new Map<number, string[]>();
+  const consumedUploadMessages = new Set<number>();
+  {
+    const messages = detail?.messages ?? [];
+    for (let i = 0; i < messages.length; i++) {
+      const message = messages[i]!;
+      if (message.role !== 'user' || message.content.type !== 'text') continue;
+      const ids: string[] = [];
+      let next = i + 1;
+      while (next < messages.length) {
+        const candidate = messages[next]!;
+        if (candidate.role !== 'user' || candidate.content.type !== 'uploads') break;
+        ids.push(...candidate.content.uploadIds);
+        consumedUploadMessages.add(candidate.id);
+        next++;
+      }
+      if (ids.length) uploadsOfMessage.set(message.id, ids);
+    }
+  }
+
+  /** 把 uploadIds 换成气泡用的附件视图（metadata 没到时只留 id，状态由调用处判断）。 */
+  function attachmentView(ids: string[]): { items: AttachmentView[]; status?: 'loading' | 'error' } {
+    const items = ids.map((uploadId): AttachmentView => {
+      const info = uploadInfo[uploadId];
+      return typeof info === 'object' ? info : { uploadId };
+    });
+    const status = ids.some((uploadId) => uploadInfo[uploadId] === undefined) ? 'loading'
+      : ids.some((uploadId) => uploadInfo[uploadId] === 'error') ? 'error'
+      : undefined;
+    return { items, ...(status ? { status } : {}) };
+  }
+
   function renderTurn(taskId: string): React.JSX.Element | null {
     const view = viewMap.get(taskId);
     if (!view) return null;
@@ -406,9 +495,21 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     deferred = undefined;
                   };
                   for (const message of detail.messages) {
+                    if (message.role === 'user' && message.content.type === 'uploads') {
+                      // 已经并进上一条文字消息了；没并进去的（老数据 / 顺序异常）单独一个气泡
+                      if (consumedUploadMessages.has(message.id)) continue;
+                      const view = attachmentView(message.content.uploadIds);
+                      nodes.push(<UserBubble key={message.id} text="" attachments={view.items} attachmentsStatus={view.status} />);
+                      continue;
+                    }
                     if (message.role === 'user') {
                       flush();
-                      nodes.push(<UserBubble key={message.id} text={textOf(message, t)} />);
+                      const ids = uploadsOfMessage.get(message.id);
+                      const view = ids ? attachmentView(ids) : undefined;
+                      nodes.push(<UserBubble
+                        key={message.id} text={textOf(message, t)}
+                        {...(view ? { attachments: view.items, ...(view.status ? { attachmentsStatus: view.status } : {}) } : {})}
+                      />);
                       deferred = taskOfMessage.get(message.id);
                       continue;
                     }
@@ -439,7 +540,12 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                   return nodes;
                 })()}
                 {views.filter(({ task }) => !seenTasks.has(task.id)).map(({ task }) => renderTurn(task.id))}
-                {pending && <UserBubble text={pending} pending />}
+                {pending && (
+                  <UserBubble
+                    text={pending.text} pending
+                    attachments={pending.attachments.map((file, i) => ({ uploadId: `pending-${i}`, name: file.name, size: file.size, contentType: file.contentType }))}
+                  />
+                )}
                 {turn?.thought && <TurnThought thought={turn.thought} />}
                 {turn && (turn.text !== '' || !turn.thought?.live) && <AssistantText text={turn.text} streaming />}
               </>
@@ -456,7 +562,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
           {sendError && <p className="wb-alert wb-send-err" role="alert">{sendError}</p>}
           <Composer
             disabled={!detail || Boolean(turn)} running={Boolean(activeView)} stopping={activeView ? stopping.includes(activeView.task.id) : false}
-            onSend={(text) => send(text)} onStop={() => activeView && void cancel(activeView.task.id)} pickerRequest={pickerRequest}
+            onSend={(text, options) => send(text, options)} onStop={() => activeView && void cancel(activeView.task.id)} pickerRequest={pickerRequest}
           />
         </div>
       </main>

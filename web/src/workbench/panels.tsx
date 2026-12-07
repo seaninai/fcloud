@@ -4,8 +4,11 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
-  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
+  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
+import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
+import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
+import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
@@ -368,16 +371,26 @@ export const AssistantText = memo(function AssistantText({ text, streaming }: { 
 });
 
 // ---------- 用户消息 ----------
-export const UserBubble = memo(function UserBubble({ text, pending }: { text: string; pending?: boolean }): React.JSX.Element {
+export const UserBubble = memo(function UserBubble({ text, pending, attachments, attachmentsStatus }: {
+  text: string;
+  pending?: boolean;
+  /** 2026-12：这条消息带的附件（图片缩略图 / 文件名 + 大小）。 */
+  attachments?: AttachmentView[];
+  /** 附件元数据还没到 / 加载失败。 */
+  attachmentsStatus?: 'loading' | 'error';
+}): React.JSX.Element {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
-    <div className={`wb-u ${pending ? 'pending' : ''}`} aria-label={t('user.aria')}>
-      <div className="b glass-bubble">{text}</div>
-      {!pending && (
+    <div className={`wb-u ${pending ? 'pending' : ''} ${attachments?.length ? 'has-atts' : ''}`} aria-label={t('user.aria')}>
+      {text && <div className="b glass-bubble">{text}</div>}
+      {attachments && attachments.length > 0 && (
+        <MessageAttachments items={attachments} status={attachmentsStatus} pending={pending} />
+      )}
+      {!pending && text && (
         <div className="acts">
           <button
-            type="button" title={copied ? t('user.copy') : t('user.copy')} aria-label={t('user.copyAria')}
+            type="button" title={t('user.copy')} aria-label={t('user.copyAria')}
             onClick={() => {
               void navigator.clipboard?.writeText(text);
               setCopied(true);
@@ -1051,23 +1064,39 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
 
 // ---------- 输入框 ----------
 /** 和桌面端一样不选模式：发什么由模型自己判断，要不要动手、做哪类产物（#43）。 */
-export function Composer({ disabled, running, stopping, onSend, onStop, pickerRequest, incognito }: {
+export function Composer({ disabled, running, stopping, onSend, onStop, pickerRequest, incognito, upload = uploadFile }: {
   disabled: boolean;
   running: boolean;
   stopping: boolean;
-  onSend: (text: string, incognito?: boolean) => Promise<boolean>;
+  /** 2026-12：第二个参数带上这次要发的附件 uploadIds（没有附件时不带）。 */
+  onSend: (text: string, options?: { incognito?: boolean; uploadIds?: string[]; files?: AttachmentSummary[] }) => Promise<boolean>;
   onStop: () => void;
   /** 外部（空态卡片）要求打开模板选择器 */
   pickerRequest?: { kind: TemplateKind; n: number };
   /** issue #82：当前是否「无痕」模式（只在新建会话时可用，见 Workbench）。 */
   incognito?: { value: boolean; onChange: (next: boolean) => void };
+  /** 注入口（单测用）：默认 uploadFile = 预签名 + PUT 直传对象存储。 */
+  upload?: (file: File) => Promise<UploadedAttachment>;
 }): React.JSX.Element {
   const { t } = useI18n();
   const [text, setText] = useState('');
   const [picker, setPicker] = useState<TemplateKind | null>(null);
   const [sending, setSending] = useState(false);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [notice, setNotice] = useState<{ key: MessageKey; vars?: Record<string, string | number> }>();
+  const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // 附件列表的最新值：粘贴 / 拖拽可能在一帧内连着触发，用 state 闭包会读到旧长度。
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  // 原始 File 与预览 object URL 不放进渲染数据：重试要 File，卸载要 revoke。
+  const originals = useRef(new Map<string, File>());
+  const previews = useRef(new Set<string>());
+  const nextId = useRef(0);
+  const alive = useRef(true);
+  const dragDepth = useRef(0);
 
   const autosize = (): void => {
     const el = ref.current;
@@ -1085,6 +1114,110 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     document.addEventListener('keydown', close);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
   }, [picker]);
+  // 卸载时把 object URL 全部释放（StrictMode 下会挂载两次，所以 alive 复位）。
+  useEffect(() => {
+    alive.current = true;
+    const live = previews.current;
+    const originalsRef = originals.current;
+    return () => {
+      alive.current = false;
+      for (const url of live) if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      live.clear();
+      originalsRef.clear();
+    };
+  }, []);
+
+  function releasePreview(url?: string): void {
+    if (!url) return;
+    previews.current.delete(url);
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  }
+
+  function clearAttachments(): void {
+    for (const url of previews.current) if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+    previews.current.clear();
+    originals.current.clear();
+    setAttachments([]);
+  }
+
+  async function startUpload(id: string, file: File): Promise<void> {
+    try {
+      const result = await upload(file);
+      if (!alive.current) return;
+      // 已经传成功，原件不需要再留着（只有失败重试才要 File）
+      originals.current.delete(id);
+      setAttachments((current) => current.map((item) => item.id === id ? {
+        ...item, status: 'ready', uploadId: result.uploadId,
+        name: result.name, size: result.size, contentType: result.contentType,
+      } : item));
+    } catch (error) {
+      if (!alive.current) return;
+      const errorKey = uploadErrorKey(error);
+      setAttachments((current) => current.map((item) => item.id === id ? {
+        ...item, status: 'error', errorKey,
+        // 类型 / 体积问题重试也没用，只提供移除
+        retryable: errorKey !== 'attach.unsupported' && errorKey !== 'attach.tooLarge',
+      } : item));
+    }
+  }
+
+  function addFiles(files: File[]): void {
+    if (disabled) return;
+    const list = files.filter((file) => file && typeof file.size === 'number');
+    if (!list.length) return;
+    setNotice(undefined);
+    const room = Math.max(0, MAX_ATTACHMENTS - attachmentsRef.current.length);
+    if (list.length > room) setNotice({ key: 'attach.tooMany', vars: { n: MAX_ATTACHMENTS } });
+    const accepted = room > 0 ? list.slice(0, room) : [];
+    const drafts: DraftAttachment[] = [];
+    const toUpload: Array<{ id: string; file: File }> = [];
+    for (const file of accepted) {
+      nextId.current += 1;
+      const id = `att-${nextId.current}`;
+      const contentType = contentTypeForFile(file);
+      const tooLarge = file.size > MAX_UPLOAD_BYTES;
+      let preview: string | undefined;
+      if (isImageType(contentType) && typeof URL.createObjectURL === 'function') {
+        preview = URL.createObjectURL(file);
+        previews.current.add(preview);
+      }
+      const draft: DraftAttachment = {
+        id,
+        name: file.name || 'screenshot.png',
+        size: file.size,
+        contentType,
+        status: tooLarge ? 'error' : 'uploading',
+        ...(preview ? { preview } : {}),
+        ...(tooLarge ? {
+          errorKey: 'attach.tooLarge' as const,
+          errorVars: { n: MAX_UPLOAD_BYTES / 1024 / 1024 },
+          retryable: false,
+        } : {}),
+      };
+      drafts.push(draft);
+      originals.current.set(id, file);
+      if (!tooLarge) toUpload.push({ id, file });
+    }
+    if (drafts.length) setAttachments((current) => [...current, ...drafts]);
+    for (const entry of toUpload) void startUpload(entry.id, entry.file);
+  }
+
+  function removeAttachment(id: string): void {
+    const target = attachmentsRef.current.find((item) => item.id === id);
+    releasePreview(target?.preview);
+    originals.current.delete(id);
+    setAttachments((current) => current.filter((item) => item.id !== id));
+    setNotice(undefined);
+  }
+
+  function retryAttachment(id: string): void {
+    const file = originals.current.get(id);
+    if (!file) return;
+    setAttachments((current) => current.map((item) => item.id === id ? {
+      ...item, status: 'uploading', errorKey: undefined, errorVars: undefined,
+    } : item));
+    void startUpload(id, file);
+  }
 
   function choose(template: Template): void {
     setPicker(null);
@@ -1103,26 +1236,87 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
   }
 
   const stopMode = running;
+  const uploading = attachments.some((item) => item.status === 'uploading');
+  const failed = attachments.some((item) => item.status === 'error');
+  const readyIds = attachments.flatMap((item) => item.status === 'ready' && item.uploadId ? [item.uploadId] : []);
   async function submit(): Promise<void> {
     if (stopMode) { onStop(); return; }
     const value = text.trim();
-    if (!value || sending || disabled) return;
+    // 上传中 / 失败时不能发：失败附件必须重试或移除，否则用户以为发出去了而实际没有。
+    if (!value || sending || disabled || uploading || failed) return;
     setSending(true);
     setText('');
+    setNotice(undefined);
     requestAnimationFrame(autosize);
-    const ok = await onSend(value, incognito?.value ?? false);
+    const ok = await onSend(value, {
+      incognito: incognito?.value ?? false,
+      ...(readyIds.length ? {
+        uploadIds: readyIds,
+        // 乐观气泡里的文件名 / 大小（消息落库前用；落库后换成人服务器返回的 metadata）
+        files: attachments.flatMap((item): AttachmentSummary[] => item.status === 'ready'
+          ? [{ name: item.name, size: item.size, contentType: item.contentType }] : []),
+      } : {}),
+    });
     setSending(false);
-    if (!ok) { setText(value); requestAnimationFrame(autosize); }
+    if (!ok) {
+      setText(value);
+      requestAnimationFrame(autosize);
+    } else {
+      clearAttachments();
+    }
     ref.current?.focus();
   }
 
   return (
-    <div className="wb-composer glass-composer" ref={wrap}>
+    <div
+      className={`wb-composer glass-composer ${dragging ? 'dragging' : ''}`} ref={wrap}
+      onDragEnter={(event) => {
+        if (!event.dataTransfer?.types?.includes('Files')) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer?.types?.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDragging(false);
+        addFiles(Array.from(event.dataTransfer.files ?? []));
+      }}
+    >
       {picker && <TemplatePicker kind={picker} onKind={setPicker} onChoose={choose} onClose={() => setPicker(null)} />}
+      {dragging && <div className="wb-drop" aria-hidden><Paperclip size={16} strokeWidth={1.7} />{t('attach.drop')}</div>}
+      <AttachmentStrip items={attachments} onRemove={removeAttachment} onRetry={retryAttachment} />
+      {notice && <p className="wb-atts-notice" role="alert">{t(notice.key, notice.vars)}</p>}
+      <input
+        ref={fileInput} type="file" multiple className="wb-file-input" tabIndex={-1} aria-hidden="true"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          // 清空 value：同一个文件再选一次也会触发 change
+          event.target.value = '';
+          addFiles(files);
+        }}
+      />
       <textarea
         ref={ref} rows={1} aria-label={t('composer.aria')} value={text} disabled={disabled} enterKeyHint="send"
         placeholder={t('composer.placeholder')}
         onChange={(event) => { setText(event.target.value); autosize(); }}
+        onPaste={(event) => {
+          // 粘贴截图（剪贴板里的文件）直接进附件条，不塞进正文
+          const files = Array.from(event.clipboardData?.files ?? []);
+          if (!files.length) return;
+          event.preventDefault();
+          addFiles(files);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
@@ -1131,6 +1325,13 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
         }}
       />
       <div className="wb-tools">
+        <button
+          type="button" className="wb-chip icon" aria-label={t('attach.add')} title={t('attach.addHint')}
+          disabled={disabled || attachments.length >= MAX_ATTACHMENTS}
+          onClick={() => fileInput.current?.click()}
+        >
+          <Paperclip size={16} strokeWidth={1.8} aria-hidden />
+        </button>
         <button
           type="button" className={`wb-chip ${picker ? 'on' : ''}`} aria-haspopup="dialog" aria-expanded={Boolean(picker)}
           onClick={() => setPicker((v) => v ? null : 'site')}
@@ -1148,10 +1349,10 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
           </button>
         )}
         <span className="sp" />
-        <span className="wb-hint">{t('composer.hint')}</span>
+        <span className="wb-hint">{uploading ? t('attach.uploading') : failed ? t('attach.someFailed') : t('composer.hint')}</span>
         <button
           type="button" className="wb-send btn-primary" aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
-          disabled={stopMode ? stopping : disabled || sending || !text.trim()} onClick={() => void submit()}
+          disabled={stopMode ? stopping : disabled || sending || !text.trim() || uploading || failed} onClick={() => void submit()}
         >
           {stopMode ? <Square size={11} fill="currentColor" aria-hidden /> : <ArrowUp size={15} strokeWidth={2.2} aria-hidden />}
         </button>

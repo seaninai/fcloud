@@ -29,6 +29,7 @@ task id 会出现在产物网址里：`<FILES_BASE_URL>/<taskId>/`。
 | `messages` | 对话消息。`content` 是 JSON，见 §6 |
 | `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1） |
 | `artifacts` | 任务产物索引（对象存储中的文件）。`kind` 含 `site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot` |
+| `uploads` | 用户上传附件的元数据（2026-12）：`id`（= uploadId，ULID 小写）、`user_id`、`name`、`size`、`content_type`、`object_key`、`created_at`。消息里的 uploadIds 靠它还原文件名 / 大小，worker 靠它拿到对象 key（见 §8） |
 
 **任务实测占用（issue #110）**：`tasks` 上有四列，worker 在写终态前从沙箱 cgroup 读一次，
 按环节记账，攒数据后再按类型调 requests / limits / 配额。
@@ -219,7 +220,8 @@ type MessageContent =
 | GET | `/api/tasks/:id/events` | — | SSE（§5） |
 | GET | `/api/tasks/:id/queue` | — | 200 `{ position, etaMinutes }`（#84）。position = 同一队列（video 走 render，其余走 tasks）里比本任务早创建、仍 queued 的任务数；etaMinutes = position × 最近 20 个 done 任务平均运行时长，无样本为 null；本任务不在 queued 时两者都为 null。只给数字，不含别人任务内容 |
 | POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每秒检查，命中后 abort 当前模型请求并销毁沙箱（完全停止） |
-| POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn }`（预签名 PUT，上限 50MB） |
+| POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn, name, size, contentType }`（预签名 PUT，单个 ≤ 50MB；`contentType` 只收图片与常见文件，未知 400；`expiresIn` 单位秒）。一条消息最多带 `LIMITS.maxUploadsPerMessage`（8）个 |
+| GET | `/api/uploads?ids=<id,id,...>` | — | `{ uploads: [{ uploadId, name, size, contentType, url, downloadUrl }] }`（只返回当前用户自己的；`url` 内联、`downloadUrl` 带 attachment，都是预签名 GET。一次最多 50 个） |
 | GET | `/api/admin/stats` | — | 用户数、今日任务数、各状态数量、今日 token、存储占用 |
 | GET | `/api/admin/users` | — | `{ users }`。每行是公开字段 + `limits: { maxRunning, submitsPerMinute, dailyTokenBudget }`（**原始覆盖值，null = 用全站默认**） |
 | PATCH | `/api/admin/users/:id/limits` | `{ maxRunning?, submitsPerMinute?, dailyTokenBudget? }`（正整数或 null；只带要改的项） | 200 `{ user }`（形状同上）。null = 恢复默认；非管理员 403；用户不存在 404；值非法 / 未知字段 / 空请求体 400。改动写日志（adminId / targetUserId / before → after） |
@@ -270,10 +272,16 @@ type MemorySource = { kind: 'memory'; id: number; topic: string }
 |---|---|---|---|
 | `sites` | `<taskId>/...` | worker | ✅ 通过 `FILES_BASE_URL/<taskId>/` 只读 |
 | `src` | `<conversationId>.tar.gz` | worker | ❌ 会话的最新源码，下一轮任务从这里恢复 |
-| `uploads` | `<uploadId>/<filename>` | 浏览器（预签名 PUT） | ❌ |
+| `uploads` | `<uploadId>/<filename>` | 浏览器（预签名 PUT） | ❌ 桶私有；读取走预签名 GET |
 
 - 上传到 `sites` 时**必须设置正确的 `Content-Type`**（html / css / js / mp4 / png ...），否则浏览器无法正确显示。
 - 一律使用 `@aws-sdk/client-s3`，`forcePathStyle: true`。
+- `uploads`（2026-12）：`POST /api/uploads` 先落一行 `uploads` 表再签 PUT URL，浏览器直传；
+  预签名用 `S3_PUBLIC_ENDPOINT`（浏览器可达的地址，未配置时回落 `S3_ENDPOINT`）。api 只签名、不搬文件。
+  浏览器直传要求 `uploads` 桶允许 CORS（`PUT` / `GET` / `HEAD`；本地见 `dev/s3-init.sh`），
+  否则跨域 `fetch` 会被拦下；线上由部署方配置 CORS 或把该地址放到与 web 同源的反向代理下。
+  任务 / worker 要读附件时：按消息内容里的 `uploadIds` 查 `uploads` 表拿 `object_key`，
+  再 `get({ bucket: BUCKETS.uploads, objectKey })`（桶私有，必须带凭证）。
 
 ### 8.1 任务记忆（issue #81）
 

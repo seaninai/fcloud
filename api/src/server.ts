@@ -22,6 +22,7 @@ import { registerMemoryRoutes } from './memory-routes.js';
 import { registerProgressRoutes } from './progress.js';
 import { registerQueuePositionRoutes } from './queue-position.js';
 import { registerTurnRoutes } from './turn-events.js';
+import { createMysqlUploadStore, createUploadSigner, registerUploadRoutes } from './uploads.js';
 
 /** 已经建好的外部依赖（测试里换成假的，生产里由 main() 建）。 */
 export interface ServerDeps {
@@ -46,7 +47,7 @@ export interface ServerDeps {
 export function buildServer(
   config: Pick<
     ApiConfig,
-    'amqpUrl' | 'cookieSecure' | 'llm' | 'dailyTokenBudget' | 'dailyTokenBudgetPerUser' | 'context' | 'trustProxy' | 'heavyTokens'
+    'amqpUrl' | 'cookieSecure' | 'llm' | 'dailyTokenBudget' | 'dailyTokenBudgetPerUser' | 'context' | 'trustProxy' | 'heavyTokens' | 's3'
   >,
   deps: ServerDeps,
   logger: FastifyServerOptions['logger'] = false,
@@ -78,6 +79,13 @@ export function buildServer(
   registerProgressRoutes(app, { mysql, redis });
   registerQueuePositionRoutes(app, { mysql, redis });
   registerTurnRoutes(app, { mysql, redis });
+  // 上传（2026-12）：浏览器预签名直传对象存储；没配 S3 时端点返回 503，不会伪造成功。
+  registerUploadRoutes(app, {
+    mysql,
+    redis,
+    store: createMysqlUploadStore(mysql),
+    signer: config.s3 ? createUploadSigner(config.s3) : null,
+  });
   registerMemoryRoutes(app, { mysql, redis });
   registerAdminTaskRoutes(app, { mysql, redis });
   // issue #115：任务的重活记录 + 近 7 天按 kind 汇总

@@ -160,8 +160,12 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     return api.conversation(id, signal);
   }, []);
 
-  const submit = useCallback((id: string, text: string, type?: TaskType): Promise<Submission> => {
-    const submission = api.submitMessage(id, text, type).then((result) => {
+  const submit = useCallback((id: string, text: string, type?: TaskType, uploadIds?: string[]): Promise<Submission> => {
+    // 没有附件时保持老调用形状（id, text, type），避免多传一个 undefined
+    const pending = uploadIds?.length
+      ? api.submitMessage(id, text, type, uploadIds)
+      : api.submitMessage(id, text, type);
+    const submission = pending.then((result) => {
       if (result.turn) turns.current.set(id, result.turn);
       setConversations((current) => {
         const conversation = current?.find((item) => item.id === id);
@@ -179,7 +183,8 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
 
   // 新任务：第一次发送时才建会话，标题取任务描述开头
   // incognito（issue #82）：无痕会话——不读不写记忆、也不被搜索过去对话
-  const startTask = useCallback(async (text: string, type?: TaskType, incognito = false): Promise<boolean> => {
+  // uploadIds（2026-12）：附件已经在输入框里直传完成，这里只把 id 随消息提交
+  const startTask = useCallback(async (text: string, type?: TaskType, incognito = false, uploadIds?: string[]): Promise<boolean> => {
     if (mutating.current) return false;
     mutating.current = true;
     setError(undefined);
@@ -192,7 +197,11 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
       // 预审第 4 条：会话建好后开关复位为关闭，否则下一次新对话会悄悄也是无痕
       if (incognito) setIncognito(false);
       setConversations((current) => [conversation, ...(current ?? [])]);
-      void submit(conversation.id, text, type).catch((cause: unknown) => {
+      // 没有附件时保持老调用形状（id, text, type），避免多传一个 undefined
+      const submission = uploadIds?.length
+        ? submit(conversation.id, text, type, uploadIds)
+        : submit(conversation.id, text, type);
+      void submission.catch((cause: unknown) => {
         setError(describeRequestError(cause, 'conv.sendFailed'));
       });
       select(conversation.id);
@@ -325,7 +334,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
             </div>
             <div className="wb-dock">
               {error && <p className="wb-alert wb-send-err" role="alert">{error}</p>}
-              <Composer disabled={!isDraft} running={false} stopping={false} onSend={(text, incog) => startTask(text, undefined, incog)} onStop={() => undefined} pickerRequest={pickerRequest} incognito={incognito} />
+              <Composer disabled={!isDraft} running={false} stopping={false} onSend={(text, opts) => startTask(text, undefined, opts?.incognito, opts?.uploadIds)} onStop={() => undefined} pickerRequest={pickerRequest} incognito={incognito} />
             </div>
           </main>
         )}

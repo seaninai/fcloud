@@ -557,3 +557,111 @@ html:not(.dark) .wb .wb-dialog-btn.primary { color: #fff; }
 @media (prefers-reduced-motion: reduce) {
   .wb-modal-layer, .wb .wb-dialog, .wb-row-menu { animation: none; }
 }
+
+/* ---------- 附件（2026-12）：输入框、消息气泡、图片大图 ---------- */
+/* 全部只用上面的 token；动效只改 transform / opacity；时长走 --d1 / --d2。 */
+.wb-file-input { display: none; }
+.wb .wb-chip.icon { width: 34px; min-width: 34px; padding: 0; justify-content: center; color: rgb(var(--mute) / .8); }
+.wb .wb-chip.icon:hover:not(:disabled) { color: rgb(var(--gold-soft)); background: rgb(var(--lift) / .06); }
+.wb .wb-chip.icon:disabled { opacity: .42; }
+
+/* 输入框上方的附件条：图片缩略图 / 文件 chip / 上传中 / 失败重试 */
+.wb-atts { list-style: none; margin: 0; padding: 9px 12px 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-atts.draft { max-height: 136px; overflow-y: auto; overscroll-behavior: contain; }
+.wb-att {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0;
+  padding: 3px 4px 3px 3px; border-radius: 10px; font-size: 12px; color: rgb(var(--ink) / .88);
+  background: rgb(var(--lift) / .05); box-shadow: inset 0 0 0 1px rgb(var(--lift) / .07);
+  transition: box-shadow var(--d1), background-color var(--d1);
+}
+.wb-att:hover { background: rgb(var(--lift) / .08); }
+.wb-att.error { background: rgb(var(--red) / .08); box-shadow: inset 0 0 0 1px rgb(var(--red) / .42); }
+.wb-att-thumb { width: 30px; height: 30px; flex-shrink: 0; border-radius: 7px; object-fit: cover; background: rgb(var(--sunken)); }
+.wb-att-ico { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: 7px; color: rgb(var(--gold-soft)); background: rgb(var(--lift) / .05); }
+.wb-att-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.wb-att-name { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-att-sub { display: flex; align-items: center; gap: 4px; font-size: 11px; color: rgb(var(--mute) / .85); }
+.wb-att.error .wb-att-sub { color: rgb(var(--red)); }
+.wb-att-spin { width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid rgb(var(--mute) / .35); border-top-color: rgb(var(--gold)); animation: wb-spin .8s linear infinite; }
+@keyframes wb-spin { to { transform: rotate(360deg); } }
+.wb-att .wb-att-btn {
+  flex-shrink: 0; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px;
+  color: rgb(var(--mute) / .7); transition: color var(--d1), background-color var(--d1);
+}
+.wb-att.error .wb-att-btn { color: rgb(var(--gold-soft)); }
+.wb-att .wb-att-btn:hover { color: rgb(var(--ink)); background: rgb(var(--lift) / .09); }
+.wb-att .wb-att-btn.del:hover { color: rgb(var(--red)); background: rgb(var(--red) / .13); }
+.wb-atts-notice { margin: 7px 12px 0; font-size: 11.5px; line-height: 1.5; color: rgb(var(--red)); }
+
+/* 拖拽文件到输入框：整块毛玻璃蒙层（pointer-events: none，不挡 drop） */
+.wb-drop {
+  position: absolute; inset: 0; z-index: 24; border-radius: 20px; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 13px; color: rgb(var(--gold-soft)); background: rgb(var(--well) / .86);
+  box-shadow: inset 0 0 0 1.5px rgb(var(--gold) / .5); backdrop-filter: blur(4px);
+  animation: wb-drop-in .16s var(--ease);
+}
+@keyframes wb-drop-in { from { opacity: 0; transform: scale(.985); } }
+
+/* 消息气泡里的附件（右对齐，缩略图网格 + 文件行） */
+.wb-atts.msg { padding: 0; margin-top: 6px; max-width: 75%; width: 100%; justify-content: flex-end; }
+.wb-atts-grid { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; width: 100%; }
+.wb .wb-att-img {
+  width: 112px; height: 84px; padding: 0; overflow: hidden; border-radius: 10px;
+  background: rgb(var(--sunken)); box-shadow: inset 0 0 0 1px rgb(var(--gold) / .28);
+  cursor: zoom-in; transition: transform var(--d1) var(--ease), box-shadow var(--d1);
+}
+.wb .wb-att-img:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1px rgb(var(--gold) / .65); }
+.wb .wb-att-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wb-atts-files { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.wb .wb-file {
+  display: flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0;
+  padding: 6px 10px; border-radius: 9px; text-decoration: none; font-size: 12.5px; color: rgb(var(--ink) / .86);
+  background: rgb(var(--lift) / .06); box-shadow: inset 0 0 0 1px rgb(var(--lift) / .07);
+  transition: background-color var(--d1);
+}
+html:not(.dark) .wb .wb-file { background: rgb(255 255 255 / .62); }
+.wb .wb-file:hover { background: rgb(var(--lift) / .1); }
+.wb .wb-file svg { flex-shrink: 0; color: rgb(var(--gold-soft)); }
+.wb-file-name { max-width: 250px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-file-size { flex-shrink: 0; font-size: 11px; color: rgb(var(--mute) / .85); font-variant-numeric: tabular-nums; }
+.wb .wb-file.pending { color: rgb(var(--mute) / .9); }
+.wb .wb-file.pending svg { color: rgb(var(--mute) / .7); }
+.wb-atts.msg .wb-atts-note { margin: 4px 0 0; width: 100%; text-align: right; color: rgb(var(--red)); }
+
+/* 图片大图：遮罩固定深色（与主题无关，照片在深底上更好看），Esc / 点背景关闭 */
+.wb-lightbox {
+  position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center;
+  padding: 60px 64px; background: rgb(0 0 0 / .84); backdrop-filter: blur(2px);
+  animation: wb-fade-in .16s var(--ease);
+}
+.wb-lb-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; box-shadow: 0 18px 60px rgb(0 0 0 / .55); }
+.wb-lb-bar {
+  position: absolute; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 10px;
+  padding: 0 12px 0 16px; color: rgb(255 255 255 / .88); font-size: 12.5px;
+}
+.wb-lb-name { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-lb-count { flex-shrink: 0; color: rgb(255 255 255 / .6); font-variant-numeric: tabular-nums; }
+.wb .wb-lb-btn, .wb .wb-lb-nav {
+  flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; color: rgb(255 255 255 / .85);
+  background: rgb(255 255 255 / .08); transition: background-color var(--d1), transform var(--d1);
+}
+.wb .wb-lb-btn { width: 34px; height: 34px; }
+.wb .wb-lb-btn:hover, .wb .wb-lb-nav:hover { background: rgb(255 255 255 / .18); }
+.wb .wb-lb-nav { position: absolute; top: 50%; width: 40px; height: 40px; transform: translateY(-50%); }
+.wb .wb-lb-nav.prev { left: 10px; }
+.wb .wb-lb-nav.next { right: 10px; }
+
+@media (max-width: 820px) {
+  .wb .wb-chip.icon { width: 44px; min-width: 44px; height: 44px; }
+  .wb-att-name { max-width: 116px; }
+  .wb-atts.draft { max-height: 116px; }
+  .wb-atts.msg { max-width: 86%; }
+  .wb .wb-att-img { width: 92px; height: 72px; }
+  .wb-file-name { max-width: 170px; }
+  .wb-att .wb-att-btn { width: 28px; height: 28px; }
+  .wb-lightbox { padding: 52px 10px 24px; }
+  .wb .wb-lb-nav { width: 34px; height: 34px; }
+  .wb .wb-lb-nav.prev { left: 4px; }
+  .wb .wb-lb-nav.next { right: 4px; }
+}
