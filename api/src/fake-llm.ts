@@ -2,6 +2,7 @@
 // 不碰真网关、不烧 token，让 api 的对话回合走完整的 HTTP + 流式路径。
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { ChatContentPart } from './chat-llm.js';
 
 export interface FakeReply {
   /** 流式文本增量。 */
@@ -18,13 +19,17 @@ export interface FakeReply {
   usage?: { promptTokens: number; completionTokens: number };
   /** 返回非 2xx（测错误路径）。 */
   status?: number;
+  /** 延迟多少毫秒才开始回包（测「回合仍在跑」的中间状态；默认立即）。 */
+  delayMs?: number;
 }
 
 export interface FakeLlm {
   baseUrl: string;
   /** 记录每次收到的请求体（测「历史有没有带上」「注入了什么」「给了哪些工具」）。 */
   requests: Array<{
-    messages: Array<{ role: string; content: string }>;
+    // 2026-12 视觉输入：带图消息的 content 是 [{type:'text'},{type:'image_url'}]，
+    // 没有图仍是字符串；测试断言文字时用 chatMessageText() 归一化。
+    messages: Array<{ role: string; content: string | ChatContentPart[] }>;
     tools?: Array<{ type?: string; function?: { name?: string } }>;
   }>;
   close(): Promise<void>;
@@ -44,7 +49,7 @@ export async function startFakeLlm(replyFor: (n: number) => FakeReply): Promise<
     req.on('data', (c: Buffer) => {
       body += c.toString();
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         requests.push(JSON.parse(body) as FakeLlm['requests'][number]);
       } catch {
@@ -52,6 +57,11 @@ export async function startFakeLlm(replyFor: (n: number) => FakeReply): Promise<
       }
       const reply = replyFor(calls);
       calls += 1;
+
+      // delayMs：测试可以制造「回合还在跑」的确定窗口（刷新续接的 activeTurnId）
+      if (reply.delayMs && reply.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
+      }
 
       if (reply.status && reply.status !== 200) {
         res.statusCode = reply.status;

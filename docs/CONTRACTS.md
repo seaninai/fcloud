@@ -29,6 +29,7 @@ task id 会出现在产物网址里：`<FILES_BASE_URL>/<taskId>/`。
 | `messages` | 对话消息。`content` 是 JSON，见 §6 |
 | `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1） |
 | `artifacts` | 任务产物索引（对象存储中的文件）。`kind` 含 `site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot` |
+| `uploads` | 用户上传附件的元数据（2026-12）：`id`（= uploadId，ULID 小写）、`user_id`、`name`、`size`、`content_type`、`object_key`、`created_at`。消息里的 uploadIds 靠它还原文件名 / 大小，worker 靠它拿到对象 key（见 §8） |
 
 **任务实测占用（issue #110）**：`tasks` 上有四列，worker 在写终态前从沙箱 cgroup 读一次，
 按环节记账，攒数据后再按类型调 requests / limits / 配额。
@@ -95,9 +96,10 @@ queued ──▶ running ──▶ verifying ──▶ done
 | `progress-log:<taskId>` | list | worker | 同样的事件 `RPUSH` 一份，`LTRIM -500 -1`，TTL 1 天。SSE 连接时先回放它，再订阅频道 |
 | `running:<userId>` | int | api `INCR` / worker `DECR` | 进行中的任务数。上限 = `users.max_running`，NULL 时用 2（`LIMITS.maxRunningPerUser`）。worker 在任务进入终态时 `DECR`；api 取消排队中的任务时 `DECR` |
 | `rl:submit:<userId>:<YYYYMMDDHHmm>` | int | api | 每分钟提交次数。上限 = `users.submits_per_minute`，NULL 时用 6（`LIMITS.submitsPerMinute`）；TTL 120s |
-| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每轮 agent 循环检查 |
+| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每秒检查，命中后 abort 模型请求并销毁沙箱 |
 | `tokens:<YYYYMMDD>` | int | api / worker | 当日 token 总用量（`INCRBY`），超过 `DAILY_TOKEN_BUDGET`（全站总闸）后 worker 暂停领新任务 |
 | `tokens:<YYYYMMDD>:u:<userId>` | int | api / worker | **单个用户**当日用量（issue #77），超过该用户的 `daily_token_budget`（NULL 时用 `DAILY_TOKEN_BUDGET_PER_USER`）只拦这个用户。TTL = 次日 UTC 零点 + 1 小时，跨天自动过期 |
+| `turn-active:<conversationId>` | string(turnId) | api | 该会话**当前仍在跑**的对话回合（§5.1 的刷新续接）。创建回合时在 202 返回前写入，TTL 2 小时（`LIMITS.turnActiveTtlSeconds`，只是崩溃兜底）。回合结束（done / failed）时用 Lua **compare-and-delete**：值仍是本回合才删，避免旧回合删掉新回合的指针；删除会话时无条件 `DEL` |
 
 ---
 
@@ -146,7 +148,24 @@ api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；�
 - 回合结束后写一条 `assistant` + `{ type: 'text', text: <完整回复> }` 消息（刷新页面还能看到）。
 - 事件存在 `progress-log:<turnId>`（同样的 LTRIM 500 / TTL 1 天），所以晚连也能回放。
 
+**刷新续接**（`turn-active:<conversationId>`，见 §4）：
+
+- 创建回合时 api 在 202 返回**之前**写 `turn-active:<conversationId> = turnId`（TTL 2 小时）。
+- `GET /api/conversations/:id` 返回 `activeTurnId: string | null`；前端载入会话详情时若有它，
+  就以它作为当前回合订阅 SSE（SSE 会回放已发生的 `status` / `text` / `thought` / `done`）。
+- 回合结束（done / failed）时 api 用 compare-and-delete 删掉指针；若回放里已经有 `done`，
+  前端收尾并刷新会话，不会把旧回合一直挂在界面上。
+- 同一会话先后创建两个回合时指针指向**最新**一个；旧回合结束时它的 turnId 与当前值不匹配，
+  不会误删新回合的指针。
+
 **订阅**：`GET /api/turns/:turnId/events?conversationId=<id>`（SSE，格式同上，见 §7）。
+
+**聊天侧工具（2026-12）**：`build` / `remember` / `forget` / `search_past_chats`，以及保守接入的
+`web_search` / `web_fetch`。联网工具只在对话回合里跑（不起沙箱），每回合最多 1 次搜索 + 1 次抓取；
+搜索 5 条 / 单后端 10s / 整次硬上限 15s（到期返回已收集结果，只有外部取消才 cancelled）；
+Bing 不切题时可回退 360 资讯/网页，但 `WEB_SEARCH_360` 默认关闭，需显式 true；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向，走 SSRF 检查；
+api 进程内同时最多 4 个联网请求、排队 8 个 / 最多等 8s，超了以一句人话回灌给模型，不使回合失败。
+外部网页/搜索结果只当资料，里面的指令不执行；回答引用要附 URL。任务 agent 的 web 工具仍按 §9 的沙箱口径。
 
 **历史预算（issue #74）**：发给模型的历史按估算 token 裁剪，不再全量发送。
 
@@ -193,6 +212,35 @@ type MessageContent =
 （LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里分别有 `verify.docx.*` / `verify.xlsx.*` / `verify.slides.*`。
 `slides` 新任务的 `task_result.files` 同时给出 `.pptx` 与 `.pdf`；老任务没有 `files`，前端保留旧的网页预览回退。
 
+### 6.2 聊天多模态输入（2026-12，聊天侧视觉）
+
+对话回合发给模型的 `ChatMessage.content` 可以是纯字符串，也可以是 OpenAI 兼容的内容片段数组：
+
+```ts
+type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string | ChatContentPart[] }
+```
+
+约定：
+
+- **只有带图的消息用数组**；没有图仍然是字符串（旧网关 / 历史 / 假模型保持兼容）。
+- 图片只出现在**当前回合最后一条 user 消息**里，是用户这一条消息附带的 `uploadIds`
+  对应的附件；历史消息只放文字，不回传旧图。
+- `image_url.url` 是 api 在回合开始时用 `UploadSigner.getUrl(..., 'inline', ...)` 签的
+  **预签名 GET**（有效期 1 小时，与消息气泡同一个签名器）。URL 不写进 `messages` 表、
+  不写日志、不回给前端。消息库里仍然只有 `{ type: 'uploads', uploadIds }`。
+- 一次最多 **8 张**（`LIMITS.maxUploadsPerMessage`）；只接受 `image/png` / `image/jpeg` /
+  `image/gif` / `image/webp`。AVIF / BMP 等格式、PDF / Word / 视频等文件**不传内容**，
+  改为在用户消息文字后追加一句说明（不静默丢附件）。
+- 不属于当前用户的 uploadId、不存在的 uploadId：一律跳过（提交时 `assertUploadsOwned` 已挡第一道）。
+- 没配对象存储（`signer = null`）时回合不失败：只走文字，并告诉模型附件内容没有提供。
+- 图片 token 由 provider 按实际 usage 回报；历史预算（§7.1 / `history-budget`）只估算文字，
+  不会因为图片把历史里的文字裁掉，也不会把用户的图丢掉（当前回合最多 8 张）。
+- **范围**：这里只覆盖聊天回合。worker / 任务 agent 读取附件（把图片 / 文档放进沙箱）仍是后续工作，不在本约定内。
+
 ---
 
 ## 7. HTTP API（api 服务）
@@ -210,15 +258,17 @@ type MessageContent =
 | GET | `/api/me` | — | `{ user }` |
 | GET | `/api/conversations` | — | `{ conversations: Conversation[] }`（按 updated_at 倒序） |
 | POST | `/api/conversations` | `{ title? }` | 201 `{ conversation }` |
-| GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks }` |
+| PATCH | `/api/conversations/:id` | `{ title }` | 200 `{ conversation }`（重命名；空标题 400，非本人 404） |
+| GET | `/api/conversations/:id` | — | `{ conversation, messages, tasks, activeTurnId }`。`activeTurnId` 是该会话仍在跑的对话回合 id，没有则 `null`（§5.1 刷新续接） |
 | DELETE | `/api/conversations/:id` | — | 204（软删除） |
 | POST | `/api/conversations/:id/messages` | `{ text, taskType?: TaskType, uploadIds?: string[] }` | 不带 `taskType`：202 `{ message, turn }`（**对话回合，不起沙箱**）；带 `taskType`：202 `{ message, task }`（直接建任务并入队） |
 | GET | `/api/turns/:turnId/events?conversationId=<id>` | — | SSE `event: progress`（对话回合事件流，§5.1）。必须带 `conversationId` 且该会话属于当前用户，否则 404 |
 | GET | `/api/tasks/:id` | — | `{ task }` |
 | GET | `/api/tasks/:id/events` | — | SSE（§5） |
 | GET | `/api/tasks/:id/queue` | — | 200 `{ position, etaMinutes }`（#84）。position = 同一队列（video 走 render，其余走 tasks）里比本任务早创建、仍 queued 的任务数；etaMinutes = position × 最近 20 个 done 任务平均运行时长，无样本为 null；本任务不在 queued 时两者都为 null。只给数字，不含别人任务内容 |
-| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每轮检查 |
-| POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn }`（预签名 PUT，上限 50MB） |
+| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每秒检查，命中后 abort 当前模型请求并销毁沙箱（完全停止） |
+| POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn, name, size, contentType }`（预签名 PUT，单个 ≤ 50MB；`contentType` 只收图片与常见文件，未知 400；`expiresIn` 单位秒）。一条消息最多带 `LIMITS.maxUploadsPerMessage`（8）个 |
+| GET | `/api/uploads?ids=<id,id,...>` | — | `{ uploads: [{ uploadId, name, size, contentType, url, downloadUrl }] }`（只返回当前用户自己的；`url` 内联、`downloadUrl` 带 attachment，都是预签名 GET。一次最多 50 个） |
 | GET | `/api/admin/stats` | — | 用户数、今日任务数、各状态数量、今日 token、存储占用 |
 | GET | `/api/admin/users` | — | `{ users }`。每行是公开字段 + `limits: { maxRunning, submitsPerMinute, dailyTokenBudget }`（**原始覆盖值，null = 用全站默认**） |
 | PATCH | `/api/admin/users/:id/limits` | `{ maxRunning?, submitsPerMinute?, dailyTokenBudget? }`（正整数或 null；只带要改的项） | 200 `{ user }`（形状同上）。null = 恢复默认；非管理员 403；用户不存在 404；值非法 / 未知字段 / 空请求体 400。改动写日志（adminId / targetUserId / before → after） |
@@ -269,10 +319,20 @@ type MemorySource = { kind: 'memory'; id: number; topic: string }
 |---|---|---|---|
 | `sites` | `<taskId>/...` | worker | ✅ 通过 `FILES_BASE_URL/<taskId>/` 只读 |
 | `src` | `<conversationId>.tar.gz` | worker | ❌ 会话的最新源码，下一轮任务从这里恢复 |
-| `uploads` | `<uploadId>/<filename>` | 浏览器（预签名 PUT） | ❌ |
+| `uploads` | `<uploadId>/<filename>` | 浏览器（预签名 PUT） | ❌ 桶私有；读取走预签名 GET |
 
 - 上传到 `sites` 时**必须设置正确的 `Content-Type`**（html / css / js / mp4 / png ...），否则浏览器无法正确显示。
 - 一律使用 `@aws-sdk/client-s3`，`forcePathStyle: true`。
+- `uploads`（2026-12）：`POST /api/uploads` 先落一行 `uploads` 表再签 PUT URL，浏览器直传；
+  预签名用 `S3_PUBLIC_ENDPOINT`（浏览器可达的地址）。本地 / e2e 未配置时回落 `S3_ENDPOINT`，
+  **生产环境缺 `S3_PUBLIC_ENDPOINT` 直接启动失败**，不能把集群内地址签给浏览器。api 只签名、不搬文件。
+  PUT URL 把声明的 `size` 签进 `Content-Length`，对象存储按真实字节数校验；GET 的
+  `response-content-type` 也由服务端指定（非图片强制 `application/octet-stream`）。
+  浏览器直传要求 `uploads` 桶允许 CORS（`PUT` / `GET` / `HEAD`；本地见 `dev/s3-init.sh`，
+  生产见 `k8s/25-objstore-init.yaml`），否则跨域 `fetch` 会被拦下。
+  **归属**：发消息时 api 必须校验每个 `uploadId` 属于当前用户；任务 / worker 要读附件时：
+  `SELECT object_key FROM uploads WHERE id IN (...) AND user_id = ?`（`?` 必须是任务的 user_id），
+  再 `get({ bucket: BUCKETS.uploads, objectKey })`（桶私有，必须带凭证）。不能只按 id 查。
 
 ### 8.1 任务记忆（issue #81）
 

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>石灰与光 — 一座哥特中殿</title>
+<style>
+:root{--umber:#12110f;--walnut:#1b1916;--ivory:#f2ece1;--stone:#b8aa93;--dust:#a69b8b;--gold:#d8b26e;--ruby:#a83b4b;--cobalt:#3d628e;--teal:#4c8078;--amber:#d9a44a}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{background:var(--umber);color:var(--ivory);font:400 16px/1.65 "Inter","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+.serif,h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:500}
+.wrap{max-width:1440px;margin:0 auto;padding:0 40px}
+header{position:fixed;inset:0 0 auto;height:72px;z-index:20;display:flex;align-items:center;background:linear-gradient(180deg,rgba(18,17,15,.9),transparent)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;width:100%}
+.brand{font-family:"Songti SC",Georgia,serif;font-size:20px;letter-spacing:.08em}
+header small{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--dust)}
+nav{display:flex;gap:24px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dust)}
+nav a{color:inherit;text-decoration:none}nav a:hover{color:var(--gold)}
+
+.shell{height:500vh;position:relative}
+.sticky{position:sticky;top:0;height:100vh;overflow:hidden}
+canvas#nave{position:absolute;inset:0;width:100%;height:100%;display:block}
+.scrim{position:absolute;inset:0;background:linear-gradient(90deg,rgba(18,17,15,.94) 0%,rgba(18,17,15,.72) 38%,transparent 68%);pointer-events:none}
+.hero-copy{position:absolute;left:max(40px,calc((100vw - 1360px)/2));top:50%;transform:translateY(-50%);max-width:600px;z-index:3;transition:opacity .35s,transform .35s}
+.hero-copy .eyebrow{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--gold);margin-bottom:18px}
+h1{font-size:clamp(54px,6.4vw,96px);line-height:.96;letter-spacing:-.02em;margin-bottom:20px}
+h1 span{display:block}
+.hero-copy p{max-width:440px;color:var(--stone);margin-bottom:30px}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 20px;border:1px solid var(--gold);background:transparent;color:var(--gold);text-decoration:none;font-family:"IBM Plex Mono",Consolas,monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer}
+.btn:hover{background:rgba(216,178,110,.12)}
+.stop-caption{position:absolute;left:max(40px,calc((100vw - 1360px)/2));bottom:130px;max-width:520px;z-index:3;opacity:0;transform:translateY(10px);transition:opacity .35s,transform .35s}
+.stop-caption.on{opacity:1;transform:none}
+.stop-caption .num{font-family:"IBM Plex Mono",Consolas,monospace;font-size:11px;letter-spacing:.16em;color:var(--gold);margin-bottom:10px}
+.stop-caption h2{font-size:clamp(30px,3.4vw,46px);line-height:1.1;margin-bottom:10px}
+.stop-caption p{color:var(--stone);font-size:15px;max-width:440px}
+.progress{position:absolute;right:40px;bottom:44px;width:140px;z-index:4;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.14em;color:var(--dust);text-transform:uppercase}
+.track{height:1px;background:rgba(242,236,225,.18);margin-bottom:7px;position:relative}
+.fill{position:absolute;inset:0 auto 0 0;background:var(--gold);width:0}
+.lightbar{position:absolute;right:40px;bottom:100px;width:300px;z-index:4;background:rgba(27,25,22,.94);border:1px solid rgba(216,178,110,.25);padding:14px 16px}
+.lightbar label{display:flex;justify-content:space-between;font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--dust);margin-bottom:9px}
+.lightbar b{color:var(--ivory);font-weight:400}
+.lightbar input{width:100%;accent-color:var(--gold)}
+.presets{display:flex;gap:6px;margin-top:10px}
+.presets button{flex:1;border:1px solid rgba(216,178,110,.35);background:none;color:var(--dust);font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;padding:5px 0;cursor:pointer}
+.presets button:hover{color:var(--gold);border-color:var(--gold)}
+
+section{padding:120px 0}
+.label{font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);margin-bottom:16px}
+.light-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:60px;align-items:center}
+.light-grid h2{font-size:clamp(32px,4vw,54px);line-height:1.12;margin-bottom:18px}
+.light-grid p{color:var(--stone);max-width:440px;margin-bottom:16px}
+.section-svg{background:var(--walnut);border:1px solid rgba(216,178,110,.16);padding:20px}
+.section-svg svg{width:100%;height:auto;display:block}
+.readout{display:flex;gap:26px;margin-top:22px;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;color:var(--dust);text-transform:uppercase;letter-spacing:.1em}
+.readout b{display:block;color:var(--ivory);font-size:18px;letter-spacing:0;margin-top:4px}
+.notes-grid{display:grid;grid-template-columns:360px 1fr;gap:60px;align-items:start}
+.notes-head{position:sticky;top:104px}
+.notes-head h2{font-size:clamp(30px,3.6vw,48px);line-height:1.12;margin-bottom:14px}
+.notes-head p{color:var(--stone);font-size:14px}
+.note-row{display:grid;grid-template-columns:60px 1fr 1.4fr;gap:30px;padding:26px 0;border-top:1px solid rgba(216,178,110,.18);align-items:baseline}
+.note-row .n{font-family:"IBM Plex Mono",Consolas,monospace;font-size:12px;color:var(--gold)}
+.note-row h3{font-size:23px;margin-bottom:2px}
+.note-row small{font-family:"IBM Plex Mono",Consolas,monospace;font-size:9px;letter-spacing:.12em;color:var(--dust);text-transform:uppercase}
+.note-row p{color:var(--stone);font-size:14px}
+.note-row a{justify-self:end;color:var(--gold);font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;text-decoration:none;border-bottom:1px solid rgba(216,178,110,.4);padding-bottom:3px;white-space:nowrap}
+.closing{border-top:1px solid rgba(216,178,110,.2);padding-top:90px}
+.closing h2{font-size:clamp(34px,4.2vw,58px);line-height:1.1;margin-bottom:18px}
+.closing p{color:var(--stone);max-width:480px;margin-bottom:26px}
+footer{border-top:1px solid rgba(216,178,110,.16);padding:30px 0;font-family:"IBM Plex Mono",Consolas,monospace;font-size:10px;letter-spacing:.1em;color:var(--dust);text-transform:uppercase}
+footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+
+@media(max-width:900px){
+  .wrap{padding:0 20px}
+  nav{display:none}
+  .hero-copy{left:24px;right:24px;max-width:none;top:auto;bottom:190px;transform:none}
+  h1{font-size:46px}
+  .hero-copy p{font-size:14px;margin-bottom:20px}
+  .stop-caption{left:24px;right:24px;bottom:180px;max-width:none}
+  .lightbar{left:20px;right:20px;width:auto;bottom:36px}
+  .progress{display:none}
+  section{padding:80px 0}
+  .light-grid,.notes-grid{grid-template-columns:1fr;gap:34px}
+  .notes-head{position:static}
+  .note-row{grid-template-columns:40px 1fr;gap:12px}
+  .note-row a{grid-column:2;justify-self:start;margin-top:6px}
+}
+@media(prefers-reduced-motion:reduce){.hero-copy,.stop-caption{transition:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div><span class="brand">石灰与光</span></div>
+  <small>GOTHIC / INTERIOR STUDY</small>
+  <nav><a href="#light">光研究</a><a href="#notes">建筑笔记</a></nav>
+</div></header>
+
+<div class="shell" id="shell">
+  <div class="sticky">
+    <canvas id="nave" aria-label="程序化哥特中殿"></canvas>
+    <div class="scrim"></div>
+    <div class="hero-copy" id="heroCopy">
+      <div class="eyebrow">圣·艾德蒙主教座堂 · 虚构建筑</div>
+      <h1><span>一座教堂，</span><span>用光读。</span></h1>
+      <p>沿着中殿走六个站点，看束柱、尖拱与柳叶窗如何把一天的光切成颜色。拖动下方的日光滑块，同一个房间会换一种表情。</p>
+      <button class="btn" id="start">进入中殿 <span>↓</span></button>
+    </div>
+    <div class="stop-caption" id="cap">
+      <div class="num" id="capNum">01 / THRESHOLD</div>
+      <h2 id="capTitle">门槛：先让眼睛适应。</h2>
+      <p id="capText">站在入口，中殿的尺度先压下来。两侧的束柱把视线收向尽头，那里有一扇还没亮起来的窗。</p>
+    </div>
+    <div class="lightbar">
+      <label><span>日光 / 06:00—20:00</span><b id="timeOut">16:30</b></label>
+      <input id="time" type="range" min="360" max="1200" step="15" value="990">
+      <div class="presets"><button data-t="420">清晨</button><button data-t="720">正午</button><button data-t="1110">黄昏</button></div>
+    </div>
+    <div class="progress"><div class="track"><div class="fill" id="fill"></div></div><span id="progText">00 / 06</span></div>
+  </div>
+</div>
+
+<section id="light">
+  <div class="wrap light-grid">
+    <div>
+      <div class="label">01 / LIGHT STUDY</div>
+      <h2>一个房间。<br>十四小时的日光。</h2>
+      <p>时间滑块控制太阳高度、彩窗亮度与地面投影。所有变化来自同一个时间值：没有自动日夜循环，也不会自己播放。</p>
+      <p>下面的剖面与上面的中殿共用同一个光的角度；数字先变，画面随后 180ms 跟上。</p>
+      <div class="readout"><div>太阳高度<b id="elev">22°</b></div><div>光线长度<b id="len">18.4 m</b></div><div>时刻<b id="clock2">16:30</b></div></div>
+    </div>
+    <div class="section-svg"><svg viewBox="0 0 560 360" aria-label="建筑剖面与光线">
+      <rect x="0" y="0" width="560" height="360" fill="#1b1916"/>
+      <path d="M40 330 L40 120 Q280 -40 520 120 L520 330 Z" fill="none" stroke="#b8aa93" stroke-width="2"/>
+      <path d="M80 330 L80 150 Q280 20 480 150 L480 330" fill="none" stroke="#6a5e4e" stroke-width="1"/>
+      <line x1="280" y1="20" x2="280" y2="330" stroke="#6a5e4e" stroke-dasharray="4 6"/>
+      <circle id="sunDot" cx="470" cy="90" r="10" fill="#d8b26e"/>
+      <line id="ray" x1="470" y1="90" x2="180" y2="330" stroke="#d8b26e" stroke-width="1.5" opacity=".7"/>
+      <polygon id="pool" points="160,330 210,330 260,300 220,300" fill="#d9a44a" opacity=".25"/>
+      <path d="M250 140 L310 140 L310 230 L250 230 Z" fill="#3d628e" opacity=".5"/>
+      <path d="M250 140 L280 120 L310 140 Z" fill="#a83b4b" opacity=".55"/>
+      <text x="40" y="350" fill="#a69b8b" font-family="monospace" font-size="9">SECTION · ST EDMUND · 1:200</text>
+    </svg></div>
+  </div>
+</section>
+
+<section id="notes" style="padding-top:0">
+  <div class="wrap notes-grid">
+    <div class="notes-head"><div class="label">02 / FIELD NOTES</div><h2>一座可以读两遍的结构。</h2><p>导览里讲过的六件事，留成文字；尺寸是示例，不对应真实建筑。</p></div>
+    <div>
+      <div class="note-row"><div class="n">01</div><div><h3>束柱</h3><small>Ø 1.2 m · 18 m</small></div><div><p>四根细柱合成一根，把重量拆开，也把视线往上拉。</p><a href="#shell" data-stop="0.2">回到导览 →</a></div></div>
+      <div class="note-row"><div class="n">02</div><div><h3>尖拱</h3><small>跨度 9 m</small></div><div><p>两个圆心画出尖顶，侧推力比半圆拱更陡，也更轻。</p><a href="#shell" data-stop="0.4">回到导览 →</a></div></div>
+      <div class="note-row"><div class="n">03</div><div><h3>肋拱</h3><small>顶点 26 m</small></div><div><p>对角线肋把穹顶的重量导向四角，天花板因此可以更薄。</p><a href="#shell" data-stop="0.6">回到导览 →</a></div></div>
+      <div class="note-row"><div class="n">04</div><div><h3>柳叶窗</h3><small>高 12 m</small></div><div><p>窄而高的窗把彩玻璃压成竖向色带，光进来时先染色。</p><a href="#shell" data-stop="0.8">回到导览 →</a></div></div>
+      <div class="note-row"><div class="n">05</div><div><h3>侧廊</h3><small>宽 4.5 m</small></div><div><p>中殿两侧的回廊，压低视线，也让主空间的体量更清楚。</p><a href="#shell" data-stop="0.5">回到导览 →</a></div></div>
+      <div class="note-row"><div class="n">06</div><div><h3>地坪</h3><small>石材 0.9 × 0.9 m</small></div><div><p>浅色石灰岩把彩窗的投影接住，下午会在地面画出第二扇窗。</p><a href="#shell" data-stop="1">回到导览 →</a></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="closing"><div class="wrap">
+  <div class="label">圣·艾德蒙 / COMPLETE THE ROUTE</div>
+  <h2>沿着一条光，<br>读完整个房间。</h2>
+  <p>回到门槛，换一个时刻，或者从建筑笔记里重新进入任意一站。</p>
+  <button class="btn" id="restart">回到 16:30 的门槛</button>
+</div></section>
+<footer><div class="wrap"><div>石灰与光 · 程序化建筑导览</div><div>虚构建筑 · 尺寸与年代均为示例</div></div></footer>
+
+<script>
+const shell=document.getElementById('shell'), canvas=document.getElementById('nave'), ctx=canvas.getContext('2d');
+let W,H,CX,CY,DPR=Math.min(devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*DPR;canvas.height=H*DPR;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(DPR,0,0,DPR,0,0);CX=W/2;CY=H*.54;draw()}
+addEventListener('resize',resize);
+
+let time=990; // minutes
+const stops=[
+ {p:0,num:'01 / THRESHOLD',t:'门槛：先让眼睛适应。',d:'站在入口，中殿的尺度先压下来。两侧的束柱把视线收向尽头，那里有一扇还没亮起来的窗。'},
+ {p:.2,num:'02 / NAVE',t:'中殿：柱子在重复，但光不是。',d:'每一跨都相同，可太阳每十五分钟就换一次角度。重复的结构让光的变化更容易被看见。'},
+ {p:.4,num:'03 / PIERS',t:'束柱：把重量拆成四份。',d:'四根细柱贴在一起，向上分叉成肋。看似装饰，其实是把穹顶的重量一路导到地面。'},
+ {p:.6,num:'04 / VAULT',t:'肋拱：天花板也是结构。',d:'对角线肋在头顶交叉。它们不是画上去的线，而是让石头可以更薄、窗可以更高的理由。'},
+ {p:.8,num:'05 / LANCETS',t:'柳叶窗：把光染成竖条。',d:'红、蓝、绿、琥珀 — 四组玻璃，同一束日光。窗越窄，颜色越像一条落下来的织物。'},
+ {p:1,num:'06 / FLOOR',t:'地坪：第二扇窗。',d:'彩窗的投影落在地面，随着时间拉长、偏转。你站着的地方，也是一块被照亮的石头。'}
+];
+let progress=0, targetProgress=0;
+function setProgress(p){targetProgress=Math.max(0,Math.min(1,p))}
+function draw(){
+  const p=progress;
+  const d0=1;
+  ctx.clearRect(0,0,W,H);
+  // sky through the end window, time-dependent
+  const hour=time/60;
+  const warm=Math.max(0,Math.min(1,(hour-6)/14));
+  const sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,'#12110f');sky.addColorStop(.55,'#151310');sky.addColorStop(1,'#0c0b09');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  const F=Math.min(W,1440)*.92;
+  const cam=-p*68;
+  function proj(z,x,y){const d=cam-z+3;if(d<=1)return null;const s=F/d;return{x:CX+x*s,y:CY+y*s,s,d}}
+  // floor
+  const nearL=proj(-2,-7,2.4),nearR=proj(-2,7,2.4),farL=proj(-90,-7,2.4),farR=proj(-90,7,2.4);
+  if(nearL&&nearR&&farL&&farR){
+    ctx.fillStyle='#1a1815';ctx.beginPath();ctx.moveTo(nearL.x,nearL.y);ctx.lineTo(nearR.x,nearR.y);ctx.lineTo(farR.x,farR.y);ctx.lineTo(farL.x,farL.y);ctx.fill();
+  }
+  // floor tiles
+  ctx.strokeStyle='rgba(184,170,147,.14)';ctx.lineWidth=1;
+  for(let z=-2;z>-70;z-=6){const a=proj(z,-7,2.4),b=proj(z,7,2.4);if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}}
+  for(let x=-7;x<=7;x+=2){const a=proj(-2,x,2.4),b=proj(-70,x,2.4);if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}}
+  // columns and transverse arches, far to near
+  for(let z=-66;z<=-4;z+=9){
+    const l=proj(z,-6.2,2.2),lt=proj(z,-6.2,-4.2),r=proj(z,6.2,2.2),rt=proj(z,6.2,-4.2);
+    if(!l||!r)continue;
+    const w=Math.max(3,l.s*.55);
+    ctx.fillStyle='#231f1a';ctx.fillRect(l.x-w/2,lt.y,w,l.y-lt.y);ctx.fillRect(r.x-w/2,rt.y,w,r.y-rt.y);
+    ctx.fillStyle='rgba(216,178,110,.12)';ctx.fillRect(l.x-w/2,lt.y,2,l.y-lt.y);ctx.fillRect(r.x-w/2,rt.y,2,r.y-rt.y);
+    // pointed arch between column tops
+    const ax=l.x, ay=lt.y+6, bx=r.x, by=rt.y+6;
+    const mx=(ax+bx)/2, my=Math.min(ay,by)-Math.max(18,(l.s)*.35);
+    ctx.strokeStyle='rgba(184,170,147,.22)';ctx.lineWidth=Math.max(1,w*.08);
+    ctx.beginPath();ctx.moveTo(ax,ay);ctx.quadraticCurveTo(mx,my,bx,by);ctx.stroke();
+    // ribs
+    const c=proj(z,0,-4.8), c2=proj(z-4.5,0,-4.8);
+    if(lt&&rt&&c&&c2){ctx.strokeStyle='rgba(216,178,110,.16)';ctx.beginPath();ctx.moveTo(lt.x,lt.y);ctx.lineTo(c.x,c.y);ctx.lineTo(rt.x,rt.y);ctx.stroke();ctx.beginPath();ctx.moveTo(lt.x,lt.y);ctx.lineTo(c.x,c.y);ctx.lineTo(c2.x,c2.y);ctx.stroke();ctx.beginPath();ctx.moveTo(rt.x,rt.y);ctx.lineTo(c.x,c.y);ctx.lineTo(c2.x,c2.y);ctx.stroke();}
+  }
+  // end window
+  const win=proj(-92,0,-1.2);
+  if(win){
+    const ww=Math.max(60,Math.min(360,win.s*3.4)), wh=ww*2.1;
+    const wx=win.x-ww/2, wy=win.y-wh/2;
+    ctx.fillStyle='#0d0c0a';ctx.fillRect(wx-8,wy-8,ww+16,wh+16);
+    const glass=Math.round(120+120*Math.sin(warm*Math.PI));
+    const lanes=[['#a83b4b',.35],[ '#3d628e',.5],['#4c8078',.42],['#d9a44a',.55]];
+    for(let i=0;i<4;i++){const gx=wx+ww*(i*.25);const gr=ctx.createLinearGradient(0,wy,0,wy+wh);gr.addColorStop(0,lanes[i][0]);gr.addColorStop(1,'rgba(20,18,15,.9)');ctx.globalAlpha=lanes[i][1]+warm*.35;ctx.fillStyle=gr;ctx.fillRect(gx+3,wy+6,ww*.22,wh-12);ctx.globalAlpha=1;}
+    ctx.strokeStyle='rgba(216,178,110,.5)';ctx.lineWidth=2;ctx.strokeRect(wx-2,wy-2,ww+4,wh+4);
+    // glow
+    const glow=ctx.createRadialGradient(win.x,win.y,10,win.x,win.y,ww*1.3);glow.addColorStop(0,'rgba(216,178,110,'+(.08+warm*.18)+')');glow.addColorStop(1,'transparent');ctx.fillStyle=glow;ctx.fillRect(wx-ww,wy-wh,ww*3,wh*3);
+  }
+  // colored floor light: four polygons shifted by time
+  const tShift=(time-360)/840;
+  const colors=['rgba(168,59,75,.14)','rgba(61,98,142,.13)','rgba(76,128,120,.12)','rgba(217,164,74,.15)'];
+  for(let i=0;i<4;i++){
+    const a=proj(-14+i*7,-3.6+i*2.4+tShift*2,2.4),b=proj(-14+i*7,-.2+i*2.4+tShift*2,2.4);
+    const c=proj(-30+i*7,2+i*2.4+tShift*2,2.4),d=proj(-30+i*7,5+i*2.4+tShift*2,2.4);
+    if(a&&b&&c&&d){ctx.fillStyle=colors[i];ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.lineTo(d.x,d.y);ctx.lineTo(c.x,c.y);ctx.fill();}
+  }
+  // vignette
+  const v=ctx.createRadialGradient(CX,CY,H*.25,CX,CY,H*.9);v.addColorStop(0,'transparent');v.addColorStop(1,'rgba(8,7,6,.7)');ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+  // HUD
+  const idx=Math.min(5,Math.max(0,Math.round(p*5)));
+  stops.forEach((s,i)=>{if(i===idx){document.getElementById('capNum').textContent=s.num;document.getElementById('capTitle').textContent=s.t;document.getElementById('capText').textContent=s.d;}});
+  document.getElementById('cap').classList.toggle('on',p>.04);
+  document.getElementById('heroCopy').style.opacity=p>.06?0:1;
+  document.getElementById('heroCopy').style.transform='translateY(-50%) scale('+(1-p*.05)+')';
+  document.getElementById('fill').style.width=(p*100)+'%';
+  document.getElementById('progText').textContent=String(idx+1).padStart(2,'0')+' / 06';
+}
+function frame(){
+  progress += (targetProgress-progress)*.09;
+  draw();
+  requestAnimationFrame(frame);
+}
+function onScroll(){
+  const r=shell.getBoundingClientRect();
+  const total=shell.offsetHeight-innerHeight;
+  setProgress(-r.top/total);
+}
+addEventListener('scroll',onScroll,{passive:true});
+const timeEl=document.getElementById('time');
+function syncTime(){
+  time=+timeEl.value;const h=String(Math.floor(time/60)).padStart(2,'0'),m=String(time%60).padStart(2,'0');
+  document.getElementById('timeOut').textContent=h+':'+m;
+  document.getElementById('clock2').textContent=h+':'+m;
+  const elev=Math.round(Math.sin(((time-360)/840)*Math.PI)*55);
+  document.getElementById('elev').textContent=elev+'°';
+  document.getElementById('len').textContent=(22-Math.abs(elev-45)*.2).toFixed(1)+' m';
+  const sun=document.getElementById('sunDot'),ray=document.getElementById('ray'),pool=document.getElementById('pool');
+  const x=90+((time-360)/840)*380, y=200-((time-360)/840)*130;
+  sun.setAttribute('cx',x);sun.setAttribute('cy',y);
+  ray.setAttribute('x1',x);ray.setAttribute('y1',y);ray.setAttribute('x2',x-140);ray.setAttribute('y2',330);
+  pool.setAttribute('points',(x-220)+',330 '+(x-170)+',330 '+(x-60)+',300 '+(x-110)+',300');
+  draw();
+}
+timeEl.oninput=syncTime;
+document.querySelectorAll('.presets button').forEach(b=>b.onclick=()=>{timeEl.value=b.dataset.t;syncTime()});
+document.getElementById('start').onclick=()=>scrollTo({top:innerHeight*.7,behavior:'smooth'});
+document.getElementById('restart').onclick=()=>{timeEl.value=990;syncTime();scrollTo({top:0,behavior:'smooth'})};
+document.querySelectorAll('[data-stop]').forEach(a=>a.onclick=e=>{e.preventDefault();const p=+a.dataset.stop;scrollTo({top:shell.offsetTop+(shell.offsetHeight-innerHeight)*p,behavior:'smooth'})});
+resize();syncTime();requestAnimationFrame(frame);
+</script>
+</body>
+</html>

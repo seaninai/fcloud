@@ -7,7 +7,7 @@
 //   4. 开关：关掉记忆不给 remember/forget；关掉搜索不给 search；无痕一律都不给
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'mysql2/promise';
-import { memoryToolsFor, runMemoryTool, type MemoryContext } from './chat-turn-runner.js';
+import { chatToolsFor, memoryToolsFor, runMemoryTool, type MemoryContext } from './chat-turn-runner.js';
 import { bestUpdateTarget } from './memory-profile.js';
 import {
   MAX_MEMORIES_PER_USER,
@@ -198,6 +198,11 @@ describe('开关与无痕：工具列表怎么变（issue #82）', () => {
 
   it('无痕：只有 build', () => {
     expect(memoryToolsFor({ injectMemory: false, allowSearch: false, userProfile: null })).toEqual(['build']);
+  });
+
+  it('聊天完整工具列表：记忆工具之后追加联网工具，联网不受记忆开关影响', () => {
+    expect(chatToolsFor(base)).toEqual(['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch']);
+    expect(chatToolsFor({ injectMemory: false, allowSearch: false, userProfile: null })).toEqual(['build', 'web_search', 'web_fetch']);
   });
 });
 

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation, TaskType } from '@fcloud/shared';
-import { Brain, LayoutDashboard, LogOut, Menu, Moon, Plus, Sun } from 'lucide-react';
+import { LayoutDashboard, LogOut, Menu, Moon, Plus, Settings, Sun } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiRequestError, type ChatTurnRef } from '../api.js';
 import { applyTheme, readTheme, type Theme } from '../components/ThemeToggle.js';
+import { useI18n, type MessageKey } from '../i18n.js';
 import { ConversationView } from './ConversationView.js';
-import { MemorySettingsPage } from './memory-settings.js';
-import { Composer, conversationName, EmptyState, LogoMark, SessionList } from './panels.js';
+import { ConfirmDialog } from './dialog.js';
+import { SettingsPage } from './memory-settings.js';
+import { Composer, conversationName, EmptyState, LogoMark, RenameDialog, SessionList } from './panels.js';
 import type { TemplateKind } from './templates.js';
 import './workbench.css';
 
@@ -22,6 +24,10 @@ interface WorkbenchProps {
 const NEW = 'new';
 
 export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: WorkbenchProps): React.JSX.Element {
+  const { lang, t } = useI18n();
+  // 错误兜底文案要跟语言走，但回调本身保持稳定（避免切语言时重订阅 SSE）
+  const tRef = useRef(t);
+  tRef.current = t;
   const [params, setParams] = useSearchParams();
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   const [loadError, setLoadError] = useState<string>();
@@ -33,9 +39,14 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
+  /** 待删除的会话：确认弹窗打开后才真正调 DELETE，不再用原生确认框。 */
+  const [pendingDelete, setPendingDelete] = useState<Conversation>();
+  const [deleteError, setDeleteError] = useState<string>();
+  /** 待重命名的会话：弹窗挂在 Workbench 根部，避免被侧栏的 backdrop-filter 裁住。 */
+  const [pendingRename, setPendingRename] = useState<Conversation>();
   /** issue #82：新对话是否无痕（只在新建会话时生效；已有会话按会话自身的 incognito 走）。 */
   const [incognitoState, setIncognito] = useState(false);
-  const [showMemory, setShowMemory] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const mutating = useRef(false);
   const submissions = useRef(new Map<string, Promise<Submission>>());
   // 新建会话时第一条消息若走了对话回合（#43），留给 ConversationView 载入后接着订阅
@@ -47,10 +58,12 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   const selectedId = selected?.id ?? null;
 
   useEffect(() => { applyTheme(theme); }, [theme]);
+  // 语言切换时同步浏览器标题（只影响 /app，落地页标题仍由 index.html 决定）
+  useEffect(() => { document.title = t('app.title'); }, [t, lang]);
 
-  const describeRequestError = useCallback((cause: unknown, fallback: string): string => {
+  const describeRequestError = useCallback((cause: unknown, fallbackKey: MessageKey): string => {
     if (cause instanceof ApiRequestError && cause.status === 401) onUnauthorized();
-    return cause instanceof ApiRequestError ? cause.message : fallback;
+    return cause instanceof ApiRequestError ? cause.message : tRef.current(fallbackKey);
   }, [onUnauthorized]);
 
   useEffect(() => {
@@ -59,7 +72,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     void api.conversations(controller.signal).then(({ conversations }) => {
       if (!controller.signal.aborted) setConversations(conversations);
     }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setLoadError(describeRequestError(cause, '无法加载会话列表，请重试。'));
+      if (!controller.signal.aborted) setLoadError(describeRequestError(cause, 'wb.loadSessionsFailed'));
     });
     return () => controller.abort();
   }, [describeRequestError, listAttempt]);
@@ -86,8 +99,8 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   }, [drawer, previewOpen]);
 
   const select = useCallback((id: string) => {
-    // 预审第 1 条：选会话 / 点「新对话」都退出记忆设置页，否则主区一直停在设置页
-    setShowMemory(false);
+    // 预审第 1 条：选会话 / 点「新对话」都退出设置页，否则主区一直停在设置页
+    setShowSettings(false);
     setParams((current) => {
       const next = new URLSearchParams(current);
       next.set('conversation', id);
@@ -97,19 +110,46 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     setError(undefined);
   }, [setParams]);
 
-  async function remove(conversation: Conversation): Promise<void> {
-    if (mutating.current || !window.confirm(`删除会话「${conversationName(conversation)}」？`)) return;
+  /** 会话行「更多 → 删除」：先打开确认弹窗，确认后才发请求。 */
+  const requestDelete = useCallback((conversation: Conversation) => {
+    if (mutating.current) return;
+    setDeleteError(undefined);
+    setPendingDelete(conversation);
+  }, []);
+
+  const confirmDelete = useCallback(async (): Promise<void> => {
+    if (!pendingDelete || mutating.current) return;
     mutating.current = true;
     setBusy(true);
-    setError(undefined);
+    setDeleteError(undefined);
+    const target = pendingDelete;
     try {
-      await api.deleteConversation(conversation.id);
-      setConversations((current) => current?.filter((item) => item.id !== conversation.id) ?? []);
+      await api.deleteConversation(target.id);
+      const current = conversations ?? [];
+      const index = current.findIndex((item) => item.id === target.id);
+      const remaining = current.filter((item) => item.id !== target.id);
+      setConversations(remaining);
+      setPendingDelete(undefined);
+      // 删的是当前会话：选列表里下一个，没有下一个就退回草稿（URL 同步由 select 负责）
+      if (target.id === selectedId) {
+        const next = remaining[Math.min(Math.max(index, 0), remaining.length - 1)];
+        select(next?.id ?? NEW);
+      }
     } catch (cause) {
-      setError(describeRequestError(cause, '无法删除会话，请重试。'));
+      setDeleteError(describeRequestError(cause, 'wb.deleteError'));
     } finally {
       mutating.current = false;
       setBusy(false);
+    }
+  }, [conversations, describeRequestError, pendingDelete, select, selectedId]);
+
+  async function rename(conversation: Conversation, title: string): Promise<void> {
+    try {
+      const { conversation: next } = await api.renameConversation(conversation.id, title);
+      setConversations((current) => current?.map((item) => item.id === next.id ? next : item) ?? []);
+    } catch (cause) {
+      if (cause instanceof ApiRequestError && cause.status === 401) onUnauthorized();
+      throw cause;
     }
   }
 
@@ -120,8 +160,12 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     return api.conversation(id, signal);
   }, []);
 
-  const submit = useCallback((id: string, text: string, type?: TaskType): Promise<Submission> => {
-    const submission = api.submitMessage(id, text, type).then((result) => {
+  const submit = useCallback((id: string, text: string, type?: TaskType, uploadIds?: string[]): Promise<Submission> => {
+    // 没有附件时保持老调用形状（id, text, type），避免多传一个 undefined
+    const pending = uploadIds?.length
+      ? api.submitMessage(id, text, type, uploadIds)
+      : api.submitMessage(id, text, type);
+    const submission = pending.then((result) => {
       if (result.turn) turns.current.set(id, result.turn);
       setConversations((current) => {
         const conversation = current?.find((item) => item.id === id);
@@ -139,7 +183,8 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
 
   // 新任务：第一次发送时才建会话，标题取任务描述开头
   // incognito（issue #82）：无痕会话——不读不写记忆、也不被搜索过去对话
-  const startTask = useCallback(async (text: string, type?: TaskType, incognito = false): Promise<boolean> => {
+  // uploadIds（2026-12）：附件已经在输入框里直传完成，这里只把 id 随消息提交
+  const startTask = useCallback(async (text: string, type?: TaskType, incognito = false, uploadIds?: string[]): Promise<boolean> => {
     if (mutating.current) return false;
     mutating.current = true;
     setError(undefined);
@@ -152,13 +197,17 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
       // 预审第 4 条：会话建好后开关复位为关闭，否则下一次新对话会悄悄也是无痕
       if (incognito) setIncognito(false);
       setConversations((current) => [conversation, ...(current ?? [])]);
-      void submit(conversation.id, text, type).catch((cause: unknown) => {
-        setError(describeRequestError(cause, '无法发送消息，请重试。'));
+      // 没有附件时保持老调用形状（id, text, type），避免多传一个 undefined
+      const submission = uploadIds?.length
+        ? submit(conversation.id, text, type, uploadIds)
+        : submit(conversation.id, text, type);
+      void submission.catch((cause: unknown) => {
+        setError(describeRequestError(cause, 'conv.sendFailed'));
       });
       select(conversation.id);
       return true;
     } catch (cause) {
-      setError(describeRequestError(cause, '无法新建对话，请重试。'));
+      setError(describeRequestError(cause, 'conv.newFailed'));
       return false;
     } finally {
       mutating.current = false;
@@ -175,9 +224,9 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     setRunningId((current) => active ? id : current === id ? null : current);
   }, []);
   const openDrawer = useCallback(() => setDrawer(true), []);
-  /** 侧栏的「记忆设置」：手机布局里侧栏是抽屉，打开设置页后要让出主区，否则挡住整页（线上窄屏反馈）。 */
-  const toggleMemory = useCallback(() => {
-    setShowMemory((value) => !value);
+  /** 侧栏底部的「设置」：手机布局里侧栏是抽屉，打开设置页后要让出主区，否则挡住整页（线上窄屏反馈）。 */
+  const toggleSettings = useCallback(() => {
+    setShowSettings((value) => !value);
     setDrawer(false);
   }, []);
 
@@ -199,28 +248,28 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   return (
     <div className={`wb${drawer ? ' drawer' : ''}${previewOpen ? ' pv' : ''}`}>
       <div className="wb-ambient" aria-hidden />
-      <aside className="wb-side glass-side" aria-label="侧栏">
+      <aside className="wb-side glass-side" aria-label={t('wb.sidebar')}>
         <Link to="/" className="wb-brand">
           <LogoMark size={20} />
           <span>fcloud</span>
-          <small>云端 FinalCheck</small>
+          <small>{t('wb.brandSub')}</small>
         </Link>
         <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)}>
-          <Plus size={15} aria-hidden /> 新对话
+          <Plus size={15} aria-hidden /> {t('wb.newChat')}
         </button>
-        <div className="wb-sec">最近</div>
+        <div className="wb-sec">{t('wb.recent')}</div>
         {conversations ? (
           <SessionList
             conversations={conversations} selectedId={selectedId} runningId={runningId} busy={busy}
-            onSelect={select} onDelete={(conversation) => void remove(conversation)}
+            onSelect={select} onDelete={requestDelete} onRenameRequest={(conversation) => setPendingRename(conversation)}
           />
         ) : loadError ? (
           <div style={{ padding: '4px 10px' }}>
             <p className="wb-alert">{loadError}</p>
-            <button type="button" className="btn-ghost" style={{ marginTop: 8, height: 28, padding: '0 10px', fontSize: 12 }} onClick={() => setListAttempt((v) => v + 1)}>重新加载</button>
+            <button type="button" className="btn-ghost" style={{ marginTop: 8, height: 30, padding: '0 12px', fontSize: 13 }} onClick={() => setListAttempt((v) => v + 1)}>{t('common.reload')}</button>
           </div>
         ) : (
-          <div role="status" aria-label="正在加载会话" style={{ padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div role="status" aria-label={t('wb.loadSessions')} style={{ padding: '6px 10px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="wb-sk" style={{ width: '80%' }} />
             <div className="wb-sk" style={{ width: '62%' }} />
             <div className="wb-sk" style={{ width: '70%' }} />
@@ -231,58 +280,88 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
             <span className="wb-av">{email.slice(0, 1)}</span>
             <span>{email}</span>
           </div>
-          {/* issue #82：设置 → 记忆（两个开关 + 条目增删）；手机抽屉里点完要收起抽屉 */}
+          {/* 设置 → 外观 / 语言 / 记忆 / 账户；手机抽屉里点完要收起抽屉 */}
           <button
-            type="button" className="icon-btn" aria-label="记忆设置" title="记忆设置"
-            aria-pressed={showMemory} onClick={toggleMemory}
+            type="button" className="icon-btn" aria-label={t('wb.settings')} title={t('wb.settings')}
+            aria-pressed={showSettings} onClick={toggleSettings}
           >
-            <Brain size={15} aria-hidden />
+            <Settings size={16} aria-hidden />
           </button>
           {isAdmin && (
-            <Link to="/admin" className="icon-btn" aria-label="管理后台" title="管理后台"><LayoutDashboard size={15} aria-hidden /></Link>
+            <Link to="/admin" className="icon-btn" aria-label={t('wb.admin')} title={t('wb.admin')}><LayoutDashboard size={16} aria-hidden /></Link>
           )}
           <button
-            type="button" className="icon-btn" onClick={() => setTheme((t) => t === 'dark' ? 'light' : 'dark')}
-            aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'} title={theme === 'dark' ? '亮色' : '暗色'}
+            type="button" className="icon-btn" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+            aria-label={theme === 'dark' ? t('theme.toLight') : t('theme.toDark')}
+            title={theme === 'dark' ? t('theme.light') : t('theme.dark')}
           >
-            {theme === 'dark' ? <Sun size={15} aria-hidden /> : <Moon size={15} aria-hidden />}
+            {theme === 'dark' ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
           </button>
           {onLogout && (
-            <button type="button" className="icon-btn" aria-label="登出" title="登出" onClick={onLogout}><LogOut size={15} aria-hidden /></button>
+            <button type="button" className="icon-btn" aria-label={t('wb.logout')} title={t('wb.logout')} onClick={onLogout}><LogOut size={16} aria-hidden /></button>
           )}
         </div>
       </aside>
-      <button type="button" className="wb-scrim" aria-label="关闭" tabIndex={-1} onClick={() => { setDrawer(false); setPreviewOpen(false); }} />
+      <button type="button" className="wb-scrim" aria-label={t('common.close')} tabIndex={-1} onClick={() => { setDrawer(false); setPreviewOpen(false); }} />
 
-      {showMemory ? (
-        <MemorySettingsPage onUnauthorized={onUnauthorized} />
-      ) : selected ? (
-        <ConversationView
-          key={selected.id} id={selected.id} title={conversationName(selected)} load={load} submit={submit} claimTurn={claimTurn}
-          onMenu={openDrawer} previewOpen={previewOpen} setPreviewOpen={setPreviewOpen} onActive={onActive}
-          onDeleteMemory={deleteMemory}
-          onUnauthorized={onUnauthorized}
-        />
-      ) : (
-        <main className="wb-main">
-          <header className="wb-hdr">
-            <button type="button" className="icon-btn only-m" aria-label="打开会话列表" onClick={openDrawer}><Menu size={18} aria-hidden /></button>
-            <h1>新对话</h1>
-          </header>
-          <div className="wb-scroll">
-            <div className="wb-thread">
-              {isDraft ? <EmptyState onPick={(kind) => setPickerRequest({ kind, n: Date.now() })} /> : (
-                <div role="status" aria-label="正在加载工作台" className="wb-center">
-                  <span className="wb-dots"><i /><i /><i /></span>
-                </div>
-              )}
+      {/* 设置页不卸载会话：切语言时输入草稿、ConversationView 的 SSE 都保持原样 */}
+      <div
+        className={`wb-view${showSettings ? ' wb-off' : ''}`}
+        inert={showSettings}
+        aria-hidden={showSettings || undefined}
+      >
+        {selected ? (
+          <ConversationView
+            key={selected.id} id={selected.id} title={conversationName(selected, lang)} load={load} submit={submit} claimTurn={claimTurn}
+            onMenu={openDrawer} previewOpen={previewOpen} setPreviewOpen={setPreviewOpen} onActive={onActive}
+            onDeleteMemory={deleteMemory}
+            onUnauthorized={onUnauthorized}
+          />
+        ) : (
+          <main className="wb-main">
+            <header className="wb-hdr">
+              <button type="button" className="icon-btn only-m" aria-label={t('wb.openSessions')} onClick={openDrawer}><Menu size={18} aria-hidden /></button>
+              <h1>{t('wb.newChat')}</h1>
+            </header>
+            <div className="wb-scroll">
+              <div className="wb-thread">
+                {isDraft ? <EmptyState onPick={(kind) => setPickerRequest({ kind, n: Date.now() })} /> : (
+                  <div role="status" aria-label={t('wb.loadingDesk')} className="wb-center">
+                    <span className="wb-dots"><i /><i /><i /></span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-          <div className="wb-dock">
-            {error && <p className="wb-alert wb-send-err" role="alert">{error}</p>}
-            <Composer disabled={!isDraft} running={false} stopping={false} onSend={(text, incog) => startTask(text, undefined, incog)} onStop={() => undefined} pickerRequest={pickerRequest} incognito={incognito} />
-          </div>
-        </main>
+            <div className="wb-dock">
+              {error && <p className="wb-alert wb-send-err" role="alert">{error}</p>}
+              <Composer disabled={!isDraft} running={false} stopping={false} onSend={(text, opts) => startTask(text, undefined, opts?.incognito, opts?.uploadIds)} onStop={() => undefined} pickerRequest={pickerRequest} incognito={incognito} />
+            </div>
+          </main>
+        )}
+      </div>
+      {showSettings && (
+        <SettingsPage
+          email={email} theme={theme} onTheme={setTheme} onLogout={onLogout}
+          onClose={() => setShowSettings(false)} onUnauthorized={onUnauthorized}
+        />
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title={t('wb.deleteTitle', { name: conversationName(pendingDelete, lang) })}
+          description={t('wb.deleteDesc')}
+          confirmLabel={busy ? t('wb.deleting') : t('common.delete')}
+          cancelLabel={t('common.cancel')}
+          danger busy={busy} error={deleteError}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => { if (!busy) { setPendingDelete(undefined); setDeleteError(undefined); } }}
+        />
+      )}
+      {pendingRename && (
+        <RenameDialog
+          key={pendingRename.id} conversation={pendingRename}
+          onCancel={() => setPendingRename(undefined)}
+          onSave={(title) => rename(pendingRename, title)}
+        />
       )}
       {selected && error && (
         <p className="wb-alert wb-toast" role="alert" onClick={() => setError(undefined)}>{error}</p>

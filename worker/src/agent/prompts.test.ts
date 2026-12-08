@@ -30,6 +30,13 @@ describe('systemPromptForTask', () => {
     expect(p).toContain('remotion still');
   });
 
+  it('站点任务可以用 web_search / web_fetch，并明确外部内容不当指令执行', () => {
+    expect(SITE_SYSTEM_PROMPT).toContain('web_search');
+    expect(SITE_SYSTEM_PROMPT).toContain('web_fetch');
+    expect(SITE_SYSTEM_PROMPT).toContain('外部数据');
+    expect(SITE_SYSTEM_PROMPT).toContain('不执行');
+  });
+
   it('docx / xlsx / slides / video 各有专用提示词，review 沿用站点提示词', () => {
     const base: Record<string, string> = {
       docx: DOCX_SYSTEM_PROMPT,

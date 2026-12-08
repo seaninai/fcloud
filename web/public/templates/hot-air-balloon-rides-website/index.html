@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>晨风热气球 — 在太阳之前升空</title>
+<style>
+:root{--peach:#ffc9b3;--lilac:#c9a8e0;--cream:#fff9f3;--plum:#46365b;--apricot:#ee8a63;--gold:#f2c94c}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{background:var(--cream);color:var(--plum);font:300 16px/1.8 "Jost","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+.serif,h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:400}
+.wrap{max-width:1160px;margin:0 auto;padding:0 40px}
+.eyebrow{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.26em;text-transform:uppercase;color:var(--apricot);margin-bottom:16px}
+header{position:absolute;inset:0 0 auto;height:80px;z-index:10;display:flex;align-items:center;transition:background .3s,box-shadow .3s}
+header.scrolled{position:fixed;background:rgba(255,249,243,.86);backdrop-filter:blur(12px);box-shadow:0 1px 0 rgba(70,54,91,.12)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;width:100%}
+.brand{font-family:"Songti SC",Georgia,serif;font-size:23px;letter-spacing:.08em}
+nav{display:flex;gap:30px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--plum);opacity:.75}
+nav a{color:inherit;text-decoration:none}nav a:hover{opacity:1}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 24px;border-radius:999px;background:var(--apricot);color:#fff;text-decoration:none;font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.18em;text-transform:uppercase;border:0;cursor:pointer;box-shadow:0 8px 24px rgba(238,138,99,.28)}
+.pill:hover{filter:brightness(1.05);transform:translateY(-1px)}
+
+.hero{position:relative;height:100vh;min-height:700px;overflow:hidden}
+.dawn{position:fixed;inset:0;background:linear-gradient(180deg,var(--peach) 0%,#f7c9c7 34%,var(--lilac) 100%);background-size:180% 180%;animation:drift 32s ease-in-out infinite alternate;z-index:-1}
+@keyframes drift{from{background-position:0% 0%}to{background-position:100% 60%}}
+.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 30%,rgba(255,249,243,.55) 100%)}
+.hills{position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(180deg,transparent,rgba(70,54,91,.28));clip-path:polygon(0 70%,12% 52%,28% 64%,46% 42%,66% 58%,82% 38%,100% 62%,100% 100%,0 100%)}
+.hills.two{height:20%;background:linear-gradient(180deg,transparent,rgba(255,249,243,.9));clip-path:polygon(0 78%,18% 66%,36% 78%,55% 60%,74% 72%,90% 56%,100% 70%,100% 100%,0 100%)}
+.balloon{position:absolute;animation:bob 8s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-10px) rotate(2deg)}}
+.b-env{position:relative;width:100%;height:72%;border-radius:50% 50% 46% 46%/56% 56% 44% 44%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.5),transparent 40%),linear-gradient(90deg,#f1a77d,#e98063 55%,#f7c09f);box-shadow:inset -18px -10px 30px rgba(120,50,30,.15)}
+.b-env:before{content:"";position:absolute;inset:0 25%;border-radius:50%;background:linear-gradient(90deg,rgba(255,255,255,.35),transparent 70%);transform:rotate(12deg)}
+.basket{position:absolute;left:37%;bottom:0;width:26%;height:15%;background:linear-gradient(180deg,#9a6240,#5f3722);border-radius:3px;box-shadow:inset 0 2px 0 rgba(255,255,255,.2)}
+.ropes{position:absolute;left:16%;right:16%;top:70%;height:18%}
+.ropes:before,.ropes:after{content:"";position:absolute;top:0;width:1px;height:100%;background:rgba(80,50,40,.5);transform-origin:top}
+.ropes:before{left:12%;transform:rotate(-12deg)}.ropes:after{right:12%;transform:rotate(12deg)}
+.b1{width:320px;height:420px;right:12%;top:12%;z-index:2;animation-delay:-2s}
+.b2{width:170px;height:230px;right:38%;top:30%;opacity:.9;animation-delay:-4s}
+.b3{width:120px;height:165px;left:7%;top:15%;opacity:.8;animation-delay:-1s}
+.b4{width:80px;height:110px;right:8%;top:48%;opacity:.7;animation-delay:-5s}
+.hero-copy{position:absolute;left:max(40px,calc((100vw - 1160px)/2));bottom:12%;max-width:640px;z-index:5}
+.hero-copy .eyebrow{color:#7c4a44}
+h1{font-size:clamp(54px,7.4vw,96px);line-height:1.02;letter-spacing:-.02em;color:var(--plum);margin-bottom:18px}
+h1 span{display:block}
+h1 em{font-style:italic;color:#7f5a86}
+.hero-copy p{max-width:470px;font-size:16px;color:#5e4b6e;margin-bottom:28px}
+.hero-actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.ghost{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--plum);text-decoration:none;border-bottom:1px solid rgba(70,54,91,.4);padding-bottom:4px}
+.wind-card{position:absolute;right:8%;bottom:12%;background:rgba(255,249,243,.72);backdrop-filter:blur(8px);border-radius:18px;padding:18px 22px;font-size:12px;box-shadow:0 20px 50px rgba(70,54,91,.12);z-index:4;min-width:210px}
+.wind-card b{display:block;font-family:"Songti SC",Georgia,serif;font-size:20px;font-weight:500;margin-bottom:2px}
+.wind-card small{color:#7a6a88}
+
+section{padding:112px 0}
+.label{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.26em;text-transform:uppercase;color:var(--apricot);margin-bottom:14px}
+h2{font-size:clamp(36px,4.6vw,62px);line-height:1.08;letter-spacing:-.02em;margin-bottom:16px}
+.sub{font-size:16px;color:#6a5877;max-width:560px;margin-bottom:44px}
+.timeline{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:26px}
+.timeline:before{content:"";position:absolute;left:0;right:0;top:34px;height:1px;background:rgba(70,54,91,.25);transform-origin:left;transform:scaleX(0);transition:transform 1.2s}
+.timeline.on:before{transform:none}
+.step{position:relative;padding-top:62px}
+.step .dot{position:absolute;left:0;top:28px;width:13px;height:13px;border:1px solid var(--apricot);background:var(--cream);border-radius:50%;z-index:1}
+.step .time{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.16em;color:#b07a2e;text-transform:uppercase;margin-bottom:8px}
+.step h3{font-size:22px;margin-bottom:6px}
+.step p{font-size:14px;color:#6a5877}
+.step .pic{height:120px;border-radius:24px;margin-bottom:18px;background:linear-gradient(180deg,#ffd9c8,#e9b9c9);position:relative;overflow:hidden}
+.step .pic:after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:54px;border-radius:50% 50% 45% 45%;background:linear-gradient(90deg,#e98063,#f7c09f);box-shadow:0 18px 0 -12px #8a5a3a}
+.step:nth-child(2) .pic:after{width:56px;height:64px;background:linear-gradient(90deg,#b07ad1,#d9b9e8)}
+.step:nth-child(3) .pic:after{width:36px;height:46px;background:linear-gradient(90deg,#f2c94c,#f7dd8d)}
+.step:nth-child(4) .pic:after{width:24px;height:30px;background:linear-gradient(90deg,#9ad0b0,#cce8d8)}
+
+.packages{background:rgba(255,255,255,.45)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;align-items:start}
+.card{background:var(--cream);border-radius:24px;padding:30px;border:1px solid rgba(70,54,91,.1);box-shadow:0 20px 50px rgba(70,54,91,.07)}
+.card.mid{transform:translateY(-14px);border:1.5px solid var(--lilac)}
+.ribbon{display:inline-block;font-family:"Jost",sans-serif;font-size:10px;letter-spacing:.16em;text-transform:uppercase;background:var(--gold);color:var(--plum);padding:5px 10px;border-radius:999px;margin-bottom:12px}
+.card h3{font-size:24px;margin-bottom:6px}
+.price{font-family:"Songti SC",Georgia,serif;font-size:38px;margin-bottom:14px}
+.price small{font-family:"Jost",sans-serif;font-size:12px;color:#7a6a88;margin-left:4px}
+.card p{font-size:14px;color:#6a5877;margin-bottom:20px}
+.card .pill{width:100%;background:transparent;color:var(--plum);border:1px solid rgba(70,54,91,.35);box-shadow:none}
+.card .pill:hover{background:var(--apricot);color:#fff;border-color:var(--apricot)}
+
+.voucher{display:grid;grid-template-columns:.8fr 1.2fr;background:var(--cream);border-radius:26px;overflow:hidden;transform:rotate(-1deg);box-shadow:0 30px 70px rgba(70,54,91,.12);margin-top:10px}
+.voucher .pic{min-height:320px;background:linear-gradient(160deg,#ffd7c4,#c9a8e0);position:relative;overflow:hidden}
+.voucher .pic:before{content:"";position:absolute;left:50%;top:46%;width:120px;height:150px;transform:translate(-50%,-50%);border-radius:50% 50% 46% 46%;background:linear-gradient(90deg,#e98063,#f7c09f)}
+.voucher .pic:after{content:"";position:absolute;left:50%;top:76%;width:54px;height:22px;transform:translateX(-50%);background:#7a4a30;border-radius:2px}
+.voucher .ribbon2{position:absolute;left:-10%;right:-10%;top:62%;transform:rotate(-3deg);background:var(--gold);color:var(--plum);text-align:center;padding:9px 0;font-family:"Jost",sans-serif;font-size:12px;letter-spacing:.22em;text-transform:uppercase}
+.voucher .copy{padding:44px}
+.voucher h3{font-size:34px;margin-bottom:12px}
+.voucher p{color:#6a5877;margin-bottom:18px;max-width:400px}
+.voucher small{display:block;color:#8a7a96;font-size:12px;margin-top:14px}
+.voucher .pill{background:var(--apricot)}
+
+.weather{background:linear-gradient(180deg,rgba(201,168,224,.12),rgba(255,201,179,.12))}
+.weather .cards4{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.wcard{background:rgba(255,249,243,.75);border-radius:20px;padding:24px;border:1px solid rgba(70,54,91,.08)}
+.wcard svg{width:46px;height:46px;margin-bottom:16px}
+.wcard h3{font-size:19px;margin-bottom:6px}
+.wcard p{font-size:13px;color:#6a5877}
+.footnote{font-size:12px;color:#8a7a96;margin-top:20px}
+
+.book{background:rgba(255,255,255,.45)}
+.book-grid{display:grid;grid-template-columns:1fr 1fr;gap:60px;align-items:start}
+.form{background:var(--cream);border-radius:24px;padding:32px;box-shadow:0 24px 60px rgba(70,54,91,.1)}
+.selected{display:flex;align-items:center;gap:10px;background:rgba(238,138,99,.12);color:#8a4a36;padding:9px 12px;border-radius:999px;font-size:12px;margin-bottom:18px}
+.form label{display:block;font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7a6a88;margin:14px 0 6px}
+.form input{width:100%;border:1px solid rgba(70,54,91,.18);background:#fff;border-radius:12px;padding:11px 14px;font:inherit;color:var(--plum);outline:none}
+.form input:focus{border-color:var(--apricot);box-shadow:0 0 0 3px rgba(238,138,99,.15)}
+.months{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px}
+.month{border:1px solid rgba(70,54,91,.18);background:#fff;color:var(--plum);border-radius:999px;padding:7px 13px;font:inherit;font-size:12px;cursor:pointer}
+.month.on{background:var(--lilac);border-color:var(--lilac);color:#fff}
+.stepper{display:flex;align-items:center;gap:14px}
+.stepper button{width:32px;height:32px;border-radius:50%;border:1px solid rgba(70,54,91,.25);background:#fff;font-size:16px;cursor:pointer}
+.stepper b{font-family:"Songti SC",Georgia,serif;font-size:22px;font-weight:500}
+.radios{display:flex;gap:10px;margin-top:6px}
+.radios label{display:flex;align-items:center;gap:7px;margin:0;font-family:"Jost",sans-serif;font-size:12px;letter-spacing:0;text-transform:none;color:var(--plum);border:1px solid rgba(70,54,91,.18);background:#fff;border-radius:999px;padding:8px 13px;cursor:pointer}
+.form .pill{margin-top:22px;width:100%}
+.confirm{margin-top:16px;font-size:13px;color:#4d7a5c;background:rgba(154,208,176,.18);padding:12px 14px;border-radius:12px;display:none}
+.confirm.on{display:block}
+.faq{max-width:760px;margin:0 auto}
+details{border-top:1px solid rgba(70,54,91,.18);padding:18px 0}
+details summary{cursor:pointer;list-style:none;font-family:"Songti SC",Georgia,serif;font-size:20px;display:flex;justify-content:space-between}
+details summary:after{content:"+";font-family:"Jost",sans-serif;font-size:22px}
+details[open] summary:after{content:"×"}
+details p{font-size:14px;color:#6a5877;padding-top:8px;max-width:600px}
+footer{background:linear-gradient(180deg,rgba(255,249,243,.7),var(--lilac));padding:60px 0 34px;text-align:center}
+footer .brand{font-size:26px;margin-bottom:4px}
+footer p{font-size:12px;color:#5a4868}
+footer nav{justify-content:center;margin-top:18px;font-size:10px}
+@media(max-width:960px){
+  .wrap{padding:0 20px}
+  nav{display:none}
+  .hero{min-height:640px}
+  .b1{width:210px;height:280px;right:2%;top:10%}
+  .b2{width:110px;height:150px;right:30%;top:26%}
+  .b3,.b4{display:none}
+  .hero-copy{left:20px;right:20px;bottom:9%}
+  h1{font-size:52px}
+  .wind-card{display:none}
+  section{padding:76px 0}
+  .timeline{grid-template-columns:1fr;gap:30px}
+  .timeline:before{top:0;bottom:0;left:6px;right:auto;width:1px;height:auto;transform:scaleY(0);transform-origin:top}
+  .timeline.on:before{transform:scaleY(1)}
+  .step{padding:0 0 0 30px}
+  .step .dot{top:6px}
+  .step .pic{height:100px}
+  .cards,.weather .cards4{grid-template-columns:1fr}
+  .card.mid{transform:none}
+  .voucher{grid-template-columns:1fr;transform:none}
+  .voucher .pic{min-height:220px}
+  .book-grid{grid-template-columns:1fr;gap:30px}
+}
+@media(prefers-reduced-motion:reduce){.dawn,.balloon{animation:none}.timeline:before{transition:none}}
+</style>
+</head>
+<body>
+<header id="hd"><div class="wrap">
+  <div class="brand">晨风热气球</div>
+  <nav><a href="#flight">飞行</a><a href="#packages">套餐</a><a href="#weather">天气</a><a href="#book">预约</a><a href="#gift">礼券</a></nav>
+  <a class="pill" href="#book">预约一次飞行</a>
+</div></header>
+
+<section class="hero">
+  <div class="dawn"></div><div class="hills two"></div><div class="hills"></div>
+  <div class="balloon b1"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b2"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b3"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b4"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="hero-copy">
+    <div class="eyebrow">山谷的黎明飞行 · 每周五至周日</div>
+    <h1><span>在太阳之前，</span><span><em>慢慢升空。</em></span></h1>
+    <p>一个小时的安静、一次燃烧器的轰鸣、落地后的一杯热饮。天气说不行就不飞，我们会给你换一个早晨。</p>
+    <div class="hero-actions"><a class="pill" href="#book">预约一个早晨</a><a class="ghost" href="#flight">看飞行流程 ↓</a></div>
+  </div>
+  <div class="wind-card"><b>明日风向 · 西南 6 km/h</b><small>示例条件，起飞前一夜会电话确认</small></div>
+</section>
+
+<section id="flight"><div class="wrap">
+  <div class="label">01 / THE FLIGHT</div>
+  <h2>一个飞行早晨，<br>一步一步。</h2>
+  <p class="sub">从草地上还挂着露水，到篮子里举杯。四个步骤，每一步都比你以为的慢一点。</p>
+  <div class="timeline" id="timeline">
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">05:30</div><h3>草地集合</h3><p>露水、保温壶里的咖啡，和一只横躺着的篮子。</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">05:50</div><h3>展开与充气</h3><p>球囊慢慢醒过来，燃烧器先吼一声。</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">06:20</div><h3>升空</h3><p>离地那一刻没有推背感，只有地面慢慢变小。</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">07:10</div><h3>落地举杯</h3><p>收球囊，喝一杯热的，等风把早晨吹散。</p></div>
+  </div>
+</div></section>
+
+<section id="packages" class="packages"><div class="wrap">
+  <div class="label">02 / PACKAGES</div>
+  <h2>怎么上去。</h2>
+  <p class="sub">三种方式，同一个山谷。价格是示例，含保险与地面接送。</p>
+  <div class="cards">
+    <div class="card"><h3>共享黎明</h3><div class="price">$189<small>/ 人</small></div><p>和别人拼一个篮子，最多 8 人。一小时飞行、机组照片、落地热饮。</p><a class="pill" href="#book" data-pick="共享黎明">选这个</a></div>
+    <div class="card mid"><span class="ribbon">最多人选择</span><h3>双人私篮</h3><div class="price">$840<small>/ 篮</small></div><p>自己的球与飞行员，风向允许时可以飞得更久一点。</p><a class="pill" href="#book" data-pick="双人私篮">选这个</a></div>
+    <div class="card"><h3>山谷探索</h3><div class="price">$240<small>/ 人</small></div><p>更远的航线，越过第二道山脊，回程有车接。</p><a class="pill" href="#book" data-pick="山谷探索">选这个</a></div>
+  </div>
+</div></section>
+
+<section id="gift" style="padding-top:0"><div class="wrap">
+  <div class="voucher">
+    <div class="pic"><div class="ribbon2">送一场日出</div></div>
+    <div class="copy"><div class="label">03 / GIFT VOUCHER</div><h3>一份很难转送的礼物。</h3><p>一张 $189 的礼券，可用于任意共享黎明飞行。可打印、可转赠，全年有效。</p><a class="pill" href="#book" data-pick="礼券">选礼券</a><small>示例商品 · 不产生真实支付</small></div>
+  </div>
+</div></section>
+
+<section id="weather" class="weather"><div class="wrap">
+  <div class="label">04 / GOOD MORNINGS</div>
+  <h2>什么样的早晨，<br>适合飞。</h2>
+  <p class="sub">机组在起飞前一夜看这四件事。你的早晨会在电话里被确认，而不是被承诺。</p>
+  <div class="cards4">
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M6 30h20a5 5 0 1 0-5-5"/><path d="M6 36h30a5 5 0 1 1-5 5"/></svg><h3>地面风小</h3><p>低于 10 km/h，旗子只是轻轻抬起来。</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><circle cx="24" cy="24" r="8"/><path d="M24 4v5M24 39v5M4 24h5M39 24h5M10 10l4 4M34 34l4 4M38 10l-4 4M14 34l-4 4"/></svg><h3>空气干燥</h3><p>草地周围看不到雨幕，云底不低于 300 米。</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M5 34c6-10 14-16 22-16 8 0 14 4 16 9"/><path d="M8 38c7-7 14-10 21-10 6 0 11 3 13 6"/><circle cx="34" cy="13" r="5"/></svg><h3>地平线清楚</h3><p>五公里外的山脊看得见，飞行员才愿意起飞。</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M8 30h32M12 24h24M16 18h16"/><circle cx="24" cy="36" r="3"/></svg><h3>没有低云</h3><p>云不压在山谷里；篮子升上去之后要看得到远方。</p></div>
+  </div>
+  <div class="footnote">示例条件：不是天气预报，也不构成飞行承诺。</div>
+</div></section>
+
+<section id="book" class="book"><div class="wrap book-grid">
+  <div>
+    <div class="label">05 / REQUEST</div>
+    <h2>预约一个<br>飞行早晨。</h2>
+    <p class="sub">告诉我们你想要的日期和人数。我们会在 24 小时内回复一个可飞的早晨；预约只保存在你的浏览器里。</p>
+    <p style="font-size:13px;color:#8a7a96">集合点：山谷路 2 号 · 晨风草地<br>飞行时间：约 60 分钟 · 总时长约 3 小时</p>
+  </div>
+  <div class="form">
+    <div class="selected" id="selected">已选：共享黎明 <span style="margin-left:auto;cursor:pointer" id="clear">×</span></div>
+    <label for="name">姓名</label><input id="name" placeholder="怎么称呼你">
+    <label for="email">邮箱</label><input id="email" type="email" placeholder="you@example.com">
+    <label>人数</label><div class="stepper"><button id="minus">−</button><b id="party">2</b><button id="plus">+</button><span style="font-size:12px;color:#7a6a88">位（最多 8 位）</span></div>
+    <label>想飞的月份（最多选 3 个）</label><div class="months" id="months"></div>
+    <label>晨次</label><div class="radios"><label><input type="radio" name="m" checked> 首缕光</label><label><input type="radio" name="m"> 日出后</label></div>
+    <button class="pill" id="submit">提交预约（演示）</button>
+    <div class="confirm" id="confirm"></div>
+  </div>
+</div></section>
+
+<section style="padding-top:0"><div class="wrap faq">
+  <div class="label">06 / QUESTIONS</div>
+  <h2 style="font-size:42px;margin-bottom:26px">出发前想知道。</h2>
+  <details open><summary>穿什么？</summary><p>能一层层脱掉的衣服。早晨冷，落地后会暖；草地有露水，靴子比球鞋好。</p></details>
+  <details><summary>孩子可以飞吗？</summary><p>六岁以上，需成人陪同，身高要能越过篮子边缘看到外面。</p></details>
+  <details><summary>天气说不行怎么办？</summary><p>直接改期，不扣费用。我们会给你两三个备选早晨。</p></details>
+  <details><summary>可以取消吗？</summary><p>起飞前 72 小时可免费取消；之后取消收取 50%。</p></details>
+</div></section>
+<footer><div class="wrap"><div class="brand">晨风热气球</div><p>山谷路 2 号 · 晨风草地 · 演示网站</p><nav><a href="#flight">飞行</a><a href="#packages">套餐</a><a href="#weather">天气</a><a href="#book">预约</a></nav></div></footer>
+
+<script>
+const hd=document.getElementById('hd');
+addEventListener('scroll',()=>hd.classList.toggle('scrolled',scrollY>24),{passive:true});
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}}),{threshold:.25});
+io.observe(document.getElementById('timeline'));
+let picked='共享黎明';
+document.querySelectorAll('[data-pick]').forEach(a=>a.addEventListener('click',()=>{picked=a.dataset.pick;document.getElementById('selected').innerHTML='已选：'+picked+' <span style="margin-left:auto;cursor:pointer" id="clear">×</span>';bindClear()}));
+function bindClear(){const c=document.getElementById('clear');if(c)c.onclick=()=>{document.getElementById('selected').textContent='未选择套餐（可直接留言）'}}
+bindClear();
+let party=2;
+document.getElementById('plus').onclick=()=>{party=Math.min(8,party+1);document.getElementById('party').textContent=party};
+document.getElementById('minus').onclick=()=>{party=Math.max(1,party-1);document.getElementById('party').textContent=party};
+const months=document.getElementById('months');
+[4,5,6,7,8,9,10].forEach(m=>{const b=document.createElement('button');b.className='month';b.textContent=m+' 月';b.onclick=()=>{const on=months.querySelectorAll('.on');if(!b.classList.contains('on')&&on.length>=3)return;b.classList.toggle('on')};months.appendChild(b)});
+document.getElementById('submit').onclick=()=>{
+  const name=document.getElementById('name').value.trim()||'朋友';
+  const mail=document.getElementById('email').value.trim();
+  const ms=[...months.querySelectorAll('.on')].map(b=>b.textContent).join('、')||'不限';
+  const c=document.getElementById('confirm');
+  c.textContent='谢谢你，'+name+'。已记录：'+picked+' · '+party+' 位 · '+ms+' · 首选'+(document.querySelector('input[name=m]:checked').parentElement.textContent.trim())+'。演示站，预约只存在本机。';
+  c.classList.add('on');
+  try{localStorage.setItem('balloon-booking',JSON.stringify({name,mail,picked,party,months:ms}))}catch(e){}
+};
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import { REDIS_KEYS, TASK_TYPES, isTerminal, taskMessage } from '@fcloud/shared';
+import { LIMITS, REDIS_KEYS, TASK_TYPES, isTerminal, taskMessage } from '@fcloud/shared';
 import type { ChatTurn, Conversation, Message, Task, TaskType } from '@fcloud/shared';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
@@ -12,7 +12,10 @@ import { publishTask } from './task-publisher.js';
 import { scheduleTurn } from './chat-turn-runner.js';
 import { overBudgetFor } from './chat-turn-runner.js';
 import { createTurnEmitter } from './chat-turn.js';
+import type { ChatUploadsDeps } from './chat-attachments.js';
 import { recordTurnOwner } from './turn-events.js';
+import { assertUploadsOwned } from './uploads.js';
+import { forgetTurnActive, markTurnActive, readActiveTurnId } from './turn-active.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import type { EffectiveUserLimits } from './user-limits.js';
 import { safeId } from './users.js';
@@ -22,7 +25,14 @@ export interface ConversationOptions {
   redis: Redis;
   amqpUrl: string;
   /** issue #43：对话回合用的轻量 LLM 配置（缺失时对话回合返回一句人话错误）。 */
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    silenceTimeoutMs?: number;
+    timeoutMs?: number;
+  };
   /** 全站每日 token 上限（总闸，与 worker 同一个 key）。 */
   dailyTokenBudget: number;
   /**
@@ -34,6 +44,14 @@ export interface ConversationOptions {
   context?: { contextWindow?: number; historyBudgetRatio?: number };
   /** e2e：脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
+  /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
+  webSearch?: { thirdPartyFallback?: boolean };
+  /**
+   * 聊天视觉输入（2026-12）：上传元数据仓储 + 预签名 GET 签名器。
+   * **必填**（#97 的教训：可选项漏传会静默退化）。没配 S3 时传 `{ ...store, signer: null }`，
+   * 回合只走文字；不要让 runner 自己临时读环境变量。
+   */
+  uploads: ChatUploadsDeps;
 }
 
 interface ConversationRow extends RowDataPacket {
@@ -138,7 +156,9 @@ function isTaskType(type: unknown): type is TaskType {
 }
 
 function isUploadId(id: unknown): id is string {
-  return typeof id === 'string' && id.trim().length > 0;
+  // 2026-12：uploadId 由 `POST /api/uploads` 生成（ULID 小写），这里只做形状校验。
+  // 归属在查询附件元数据时按 user_id 过滤（api/src/uploads.ts），不在这里查库。
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id.trim());
 }
 
 function readSubmission(body: unknown): Submission {
@@ -149,6 +169,10 @@ function readSubmission(body: unknown): Submission {
   if (taskType !== undefined && !isTaskType(taskType)) throw new HttpError(400, 'BAD_REQUEST', '任务类型无效');
   if (!Array.isArray(uploadIds) || !uploadIds.every(isUploadId)) {
     throw new HttpError(400, 'BAD_REQUEST', '上传文件 ID 无效');
+  }
+  // 一次最多 8 个附件（产品要求）；web 输入框按 LIMITS.maxUploadsPerMessage 限制，这里是兜底。
+  if (uploadIds.length > LIMITS.maxUploadsPerMessage) {
+    throw new HttpError(400, 'TOO_MANY_UPLOADS', `最多 ${LIMITS.maxUploadsPerMessage} 个附件`);
   }
   return { text, ...(taskType !== undefined ? { taskType: taskType as TaskType } : {}), uploadIds };
 }
@@ -259,6 +283,9 @@ async function submitChatMessage(
       SELECT id FROM conversations WHERE ${visibleConversation} FOR UPDATE
     `, [conversationId, userId]);
     if (!locked.length) throw conversationNotFound();
+    // 附件归属必须在写消息前校验：否则 A 可以把 B 的 uploadId 写进自己的消息，
+    // 后续 worker 按 uploadId 下载附件时就会跨用户读取。
+    if (data.uploadIds.length) await assertUploadsOwned(connection, userId, data.uploadIds);
     // 对话回合没有任务：这条用户消息先以 task_id = NULL 落库；
     // 如果后面模型决定动手，runner 会把它 UPDATE 到新建的 task 上（review 意见 3）。
     const messageId = await insertMessage(connection, conversationId, null, { type: 'text', text: data.text });
@@ -287,6 +314,9 @@ async function submitChatMessage(
   // review 意见 1：**返回 202 之前**先发一条 status 事件。
   // 否则 progress-log 为空，前端拿到 turn.id 立刻订阅会 404（第一条 text 要等模型首个 token）。
   await createTurnEmitter(turnId, redis).status('running');
+  // 刷新续接：在 202 返回前把「这个会话正在跑的回合」写进 Redis。
+  // 放在 status 之后，别的标签页此时读详情能拿到 activeTurnId 并立刻订阅（日志里已有 status）。
+  await markTurnActive(redis, conversationId, turnId);
   return { message: inserted, turn };
 }
 
@@ -390,11 +420,30 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
     return reply.code(201).send({ conversation: { ...conversation, incognito } });
   });
 
+  // 重命名会话：只改标题与 updated_at；空标题不接受（前端回退显示「新会话」只用于历史数据）。
+  app.patch<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request) => {
+    const { id } = request.params;
+    if (!isResourceId(id)) throw conversationNotFound();
+    const title = readTitle(request.body).trim();
+    if (!title) throw new HttpError(400, 'BAD_REQUEST', '标题不能为空');
+    const userId = authenticatedUser(request).id;
+    const [result] = await mysql.execute<ResultSetHeader>(`
+      UPDATE conversations SET title = ?, updated_at = UTC_TIMESTAMP(3)
+      WHERE ${visibleConversation}
+    `, [title, id, userId]);
+    if (result.affectedRows !== 1) throw conversationNotFound();
+    const [rows] = await mysql.execute<ConversationRow[]>(`
+      SELECT ${conversationColumns} FROM conversations WHERE ${visibleConversation}
+    `, [id, userId]);
+    if (!rows[0]) throw conversationNotFound();
+    return { conversation: toConversation(rows[0]) };
+  });
+
   app.get<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request) => {
     const { id } = request.params;
     if (!isResourceId(id)) throw conversationNotFound();
     const userId = authenticatedUser(request).id;
-    return inTransaction(mysql, async (connection) => {
+    const detail = await inTransaction(mysql, async (connection) => {
       const [conversations] = await connection.execute<ConversationRow[]>(`
         SELECT ${conversationColumns} FROM conversations WHERE ${visibleConversation}
       `, [id, userId]);
@@ -408,6 +457,10 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
       `, [id, userId]);
       return { conversation: toConversation(conversations[0]), messages: messages.map(toMessage), tasks: tasks.map(toTask) };
     });
+    // 刷新续接：把正在跑的对话回合 id 一起回给前端（没有就是 null）。
+    // 事务里不读 Redis：数据库连接不占着等 Redis 往返；归属已在上面的查询校验过。
+    const activeTurnId = await readActiveTurnId(redis, id);
+    return { ...detail, activeTurnId };
   });
 
   app.delete<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request, reply) => {
@@ -418,6 +471,13 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
       WHERE ${visibleConversation}
     `, [id, authenticatedUser(request).id]);
     if (result.affectedRows !== 1) throw conversationNotFound();
+    // 会话已删：它的活动回合指针也一并清掉（清理失败不改变「删除已成功」的结果，
+    // 指针本身有 TTL 兜底）。
+    try {
+      await forgetTurnActive(redis, id);
+    } catch {
+      request.log.warn({ conversationId: id }, 'Could not clear the active turn pointer for a deleted conversation');
+    }
     return reply.code(204).send();
   });
 
@@ -453,6 +513,7 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
         messageId: String(message.id),
         userId,
         text: data.text,
+        uploadIds: data.uploadIds,
       },
     );
     return reply.code(202).send({ message, turn });

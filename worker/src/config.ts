@@ -76,6 +76,11 @@ export interface WorkerConfig {
   };
   /** 产物网址前缀：<filesBaseUrl>/<taskId>/ */
   filesBaseUrl: string;
+  /**
+   * web_search 的第三方兜底（360 资讯/网页）。**默认关闭**：只有 WEB_SEARCH_360=true
+   * 才开启；totalTimeoutMs 是整次搜索的硬上限（默认 40s），避免多后端回退拖长任务。
+   */
+  webSearch: { thirdPartyFallback: boolean; totalTimeoutMs: number };
   /** 优雅退出时等进行中任务结束的上限（毫秒）。 */
   shutdownGraceMs: number;
   /**
@@ -253,6 +258,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       },
     },
     filesBaseUrl: str(env.FILES_BASE_URL).replace(/\/+$/, '') || 'http://127.0.0.1:8088/p',
+    // 360 兜底默认关闭；只认显式 true，避免配置里写 1/yes 就静默打开第三方抓取。
+    webSearch: {
+      thirdPartyFallback: str(env.WEB_SEARCH_360).toLowerCase() === 'true',
+      totalTimeoutMs: num(env.WEB_SEARCH_TOTAL_TIMEOUT_MS, 40_000),
+    },
     shutdownGraceMs: num(env.WORKER_SHUTDOWN_GRACE_MS, 5 * 60_000),
     /**
      * 重活令牌（沙箱只在重活时占 CPU 份额）。

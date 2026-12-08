@@ -4,14 +4,20 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
-  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
+  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
+import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
+import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
+import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
-import { fullPrompt, KIND_META, templatesOf, type Template, type TemplateKind } from './templates.js';
-import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, hasDemoMedia, videoDemoSrc } from './template-demos.js';
+import { fullPrompt, KIND_META, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
+import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
 import type { ProgressConnection } from './progress.js';
+import { planTimelineWindow } from './timeline-window.js';
 import { queueLabel, useQueuePosition } from './queue-position.js';
 import { ApiRequestError } from '../api.js';
+import { translate, useI18n, type Lang, type MessageKey } from '../i18n.js';
+import { Modal } from './dialog.js';
 
 // issue #44 引入 docx / xlsx 后 TaskType 有 6 个取值；这里只补名字让 Record<TaskType> 的
 // 穷举成立（否则全仓 typecheck 失败）。**不是**恢复 #50 删掉的产物类型选择器。
@@ -19,11 +25,28 @@ export const taskTypeNames: Record<TaskType, string> = {
   site: '网站', slides: '幻灯片', video: '视频', review: '代码审查', docx: 'Word 文档', xlsx: 'Excel 表格',
 };
 
-const statusNames: Record<TaskStatus, string> = {
-  queued: '排队中', running: '运行中', verifying: 'FinalCheck 验收中', done: '已完成', failed: '失败', canceled: '已取消',
+const TASK_TYPE_KEYS: Record<TaskType, MessageKey> = {
+  site: 'type.site', slides: 'type.slides', video: 'type.video', review: 'type.review', docx: 'type.docx', xlsx: 'type.xlsx',
 };
 
-export const conversationName = (conversation: Conversation): string => conversation.title.trim() || '新会话';
+export const taskTypeName = (type: TaskType, lang: Lang): string => translate(lang, TASK_TYPE_KEYS[type]);
+
+const STATUS_KEYS: Record<TaskStatus, MessageKey> = {
+  queued: 'status.queued', running: 'status.running', verifying: 'status.verifying',
+  done: 'status.done', failed: 'status.failed', canceled: 'status.canceled',
+};
+
+export const statusName = (status: TaskStatus, lang: Lang): string => translate(lang, STATUS_KEYS[status]);
+
+export const conversationName = (conversation: Conversation, lang: Lang = 'zh'): string =>
+  conversation.title.trim() || translate(lang, 'wb.defaultConversation');
+
+const kindText = (kind: TemplateKind, lang: Lang): { label: string; action: string; hint: string } => {
+  const meta = KIND_META[kind];
+  return lang === 'en'
+    ? { label: meta.labelEn, action: meta.actionEn, hint: meta.hintEn }
+    : { label: meta.label, action: meta.action, hint: meta.hint };
+};
 
 export function TypeIcon({ type, size = 15 }: { type: TaskType; size?: number }): React.JSX.Element {
   const Icon = type === 'site' ? Globe : type === 'slides' ? Presentation : type === 'video' ? Clapperboard : Code;
@@ -57,10 +80,10 @@ export function fmtDuration(ms: number): string {
   return `${m}m ${Math.floor((ms % 60_000) / 1000)}s`;
 }
 
-export function relTime(iso: string, now = Date.now()): string {
+export function relTime(iso: string, now = Date.now(), lang: Lang = 'zh'): string {
   const min = (now - Date.parse(iso)) / 60_000;
   if (!Number.isFinite(min)) return '';
-  if (min < 1) return '刚刚';
+  if (min < 1) return translate(lang, 'time.justNow');
   if (min < 60) return `${Math.floor(min)}m`;
   if (min < 1440) return `${Math.floor(min / 60)}h`;
   return `${Math.floor(min / 1440)}d`;
@@ -78,40 +101,179 @@ function Elapsed({ since }: { since: number }): React.JSX.Element {
 }
 
 // ---------- 侧栏会话列表 ----------
-export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete }: {
+/** 重命名弹窗：预填并全选、200 字上限与计数、Enter 保存 / Esc 取消、IME 组字时不提交。 */
+export function RenameDialog({ conversation, onCancel, onSave }: {
+  conversation: Conversation;
+  onCancel: () => void;
+  onSave: (title: string) => Promise<void>;
+}): React.JSX.Element {
+  const { lang, t } = useI18n();
+  const [draft, setDraft] = useState(() => conversationName(conversation, lang));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const input = useRef<HTMLInputElement | null>(null);
+  const titleId = 'wb-rename-title';
+  const hintId = 'wb-rename-hint';
+
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, []);
+
+  const cancel = (): void => { if (!saving) onCancel(); };
+
+  async function save(): Promise<void> {
+    const title = draft.trim();
+    if (!title) {
+      setError(t('sessions.blankName'));
+      input.current?.focus();
+      return;
+    }
+    if (saving) return;
+    if (title === conversationName(conversation, lang)) { onCancel(); return; }
+    setSaving(true);
+    setError(undefined);
+    try {
+      await onSave(title);
+      onCancel();
+    } catch (cause) {
+      setError(cause instanceof ApiRequestError ? cause.message : t('sessions.renameFailed'));
+      setSaving(false);
+      input.current?.focus();
+    }
+  }
+
+  return (
+    <Modal titleId={titleId} descriptionId={hintId} onClose={cancel} className="wb-rename-dialog">
+      <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <h2 id={titleId}>{t('sessions.renameTitle')}</h2>
+        <p className="wb-dialog-desc" id={hintId}>{t('sessions.renameHint')}</p>
+        <input
+          ref={input} className="wb-dialog-input" value={draft} maxLength={200} disabled={saving}
+          autoComplete="off" aria-label={t('sessions.renameInput')} aria-describedby={hintId}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            // 中文输入法组字时按 Enter 只是上屏，不能提交
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (!event.nativeEvent.isComposing && event.keyCode !== 229) void save();
+            }
+            if (event.key === 'Escape') { event.preventDefault(); cancel(); }
+          }}
+        />
+        <div className="wb-dialog-meta">
+          <span className="wb-dialog-count" aria-live="polite">{draft.length}/200</span>
+        </div>
+        {error && <p className="wb-dialog-error" role="alert">{error}</p>}
+        <div className="wb-dialog-actions">
+          <button type="button" className="wb-dialog-btn ghost" disabled={saving} onClick={cancel}>{t('common.cancel')}</button>
+          <button type="submit" className="wb-dialog-btn primary" disabled={saving} aria-label={t('sessions.saveName')}>
+            {saving ? t('sessions.saving') : t('common.save')}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete, onRenameRequest }: {
   conversations: Conversation[];
   selectedId: string | null;
   runningId: string | null;
   busy: boolean;
   onSelect: (id: string) => void;
   onDelete: (conversation: Conversation) => void;
+  onRenameRequest: (conversation: Conversation) => void;
 }): React.JSX.Element {
-  if (conversations.length === 0) return <p className="wb-empty-list">还没有对话</p>;
+  const { lang, t } = useI18n();
+  const [menu, setMenu] = useState<string | null>(null);
+  // 打开弹窗后菜单会消失；先把焦点放回这一行的「更多」，关闭弹窗时焦点有处可回
+  const more = useRef(new Map<string, HTMLButtonElement>());
+
+  // 点菜单外或按 Esc 收起更多菜单（触摸端也能正常收起）
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (event: MouseEvent): void => {
+      if (!(event.target instanceof Element) || !event.target.closest('.wb-row-menu, .wb-row-more')) setMenu(null);
+    };
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') setMenu(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+
+  if (conversations.length === 0) return <p className="wb-empty-list">{t('wb.emptyConversations')}</p>;
+  const begin = (conversation: Conversation): void => {
+    more.current.get(conversation.id)?.focus();
+    setMenu(null);
+    onRenameRequest(conversation);
+  };
+  const requestDelete = (conversation: Conversation): void => {
+    more.current.get(conversation.id)?.focus();
+    setMenu(null);
+    onDelete(conversation);
+  };
   return (
-    <nav aria-label="会话列表" style={{ display: 'contents' }}>
+    <nav aria-label={t('sessions.aria')} style={{ display: 'contents' }}>
       <ul className="wb-list">
-        {conversations.map((conversation) => {
-          const on = conversation.id === selectedId;
-          return (
-            <li key={conversation.id} className={`wb-row ${on ? 'on' : ''}`}>
-              <button type="button" aria-current={on ? 'page' : undefined} onClick={() => onSelect(conversation.id)}>
-                <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
-                  {runningId === conversation.id && <span className="wb-dots sm" aria-label="运行中"><i /><i /><i /></span>}
-                </span>
-                <span className="tt">{conversationName(conversation)}</span>
-                <span className="tm">{relTime(conversation.updatedAt)}</span>
-              </button>
-              <button
-                type="button" className="icon-btn del" disabled={busy}
-                aria-label={`删除会话「${conversationName(conversation)}」`} onClick={() => onDelete(conversation)}
-              >
-                <Trash2 size={13} aria-hidden />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
+          {conversations.map((conversation) => {
+            const on = conversation.id === selectedId;
+            return (
+              <li key={conversation.id} className={`wb-row ${on ? 'on' : ''}`}>
+                <button
+                  type="button" aria-current={on ? 'page' : undefined}
+                  onClick={() => onSelect(conversation.id)}
+                  onDoubleClick={() => begin(conversation)}
+                >
+                  <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
+                    {runningId === conversation.id && <span className="wb-dots sm" aria-label={t('sessions.running')}><i /><i /><i /></span>}
+                  </span>
+                  <span className="tt">{conversationName(conversation, lang)}</span>
+                  <span className="tm">{relTime(conversation.updatedAt, Date.now(), lang)}</span>
+                </button>
+                <button
+                  type="button" className="icon-btn wb-row-more" disabled={busy}
+                  ref={(element) => {
+                    if (element) more.current.set(conversation.id, element);
+                    else more.current.delete(conversation.id);
+                  }}
+                  aria-label={t('sessions.moreAria', { name: conversationName(conversation, lang) })}
+                  aria-haspopup="menu" aria-expanded={menu === conversation.id} title={t('sessions.more')}
+                  onClick={() => setMenu((current) => current === conversation.id ? null : conversation.id)}
+                >
+                  <MoreHorizontal size={16} aria-hidden />
+                </button>
+                {menu === conversation.id && (
+                  <ul className="wb-row-menu glass-pop" role="menu">
+                    <li role="none">
+                      <button
+                        type="button" role="menuitem" aria-label={t('sessions.renameAria', { name: conversationName(conversation, lang) })}
+                        onClick={() => begin(conversation)}
+                      >
+                        <PencilLine size={14} aria-hidden />{t('sessions.renameMenu')}
+                      </button>
+                    </li>
+                    <li role="none">
+                      <button
+                        type="button" role="menuitem" className="danger" disabled={busy}
+                        aria-label={t('sessions.deleteAria', { name: conversationName(conversation, lang) })}
+                        onClick={() => requestDelete(conversation)}
+                      >
+                        <Trash2 size={14} aria-hidden />{t('sessions.deleteMenu')}
+                      </button>
+                    </li>
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
   );
 }
 
@@ -130,6 +292,7 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
    */
   onDelete?: (id: number) => Promise<void>;
 }): React.JSX.Element | null {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   /** 删成功的记忆：立刻从清单里消失（否则删完还挂着，看着像没删掉）。 */
   const [removed, setRemoved] = useState<number[]>([]);
@@ -151,7 +314,7 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
       await onDelete(id);
       setRemoved((current) => current.includes(id) ? current : [...current, id]);
     } catch (cause) {
-      setError(cause instanceof ApiRequestError ? cause.message : '没能删除这条记忆，请稍后重试。');
+      setError(cause instanceof ApiRequestError ? cause.message : t('memory.deleteFailed'));
     } finally {
       setDeleting(null);
     }
@@ -161,7 +324,7 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
     <div className="wb-sources">
       <button type="button" className="src-chip" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Brain size={12} strokeWidth={2} aria-hidden />
-        <span>已用记忆 · {live}</span>
+        <span>{t('memory.used', { n: live })}</span>
         <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />
       </button>
       {/* 删除失败时给一句人话，不吞错误（预审第 3 条） */}
@@ -171,11 +334,11 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
           <ul className="src-list">
             {shownMemories.map((m) => (
               <li key={`m-${m.id}`} className={deleting === m.id ? 'busy' : undefined}>
-                <span className="tag">记忆</span>
+                <span className="tag">{t('memory.tagMemory')}</span>
                 <b>{m.topic}</b>
                 {onDelete && (
                   <button
-                    type="button" className="src-del" aria-label={`删除记忆「${m.topic}」`} disabled={deleting === m.id}
+                    type="button" className="src-del" aria-label={t('memory.deleteAria', { topic: m.topic })} disabled={deleting === m.id}
                     onClick={() => void remove(m.id)}
                   >
                     <Trash2 size={11} aria-hidden />
@@ -185,8 +348,8 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
             ))}
             {chats.map((c) => (
               <li key={`c-${c.conversationId}`}>
-                <span className="tag alt">过去对话</span>
-                <span className="tt">{c.title || '未命名会话'}</span>
+                <span className="tag alt">{t('memory.tagChat')}</span>
+                <span className="tt">{c.title || t('memory.unnamed')}</span>
               </li>
             ))}
           </ul>
@@ -197,25 +360,37 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
 });
 
 export const AssistantText = memo(function AssistantText({ text, streaming }: { text: string; streaming?: boolean }): React.JSX.Element {
+  const { t } = useI18n();
   const html = useMemo(() => renderMarkdown(text), [text]);
   return (
-    <section className="wb-a" aria-label="助手回复">
+    <section className="wb-a" aria-label={t('assistant.aria')}>
       <div className="md" dangerouslySetInnerHTML={{ __html: html }} />
-      {streaming && <span className="wb-dots" aria-label="正在回复"><i /><i /><i /></span>}
+      {streaming && <span className="wb-dots" aria-label={t('assistant.replying')}><i /><i /><i /></span>}
     </section>
   );
 });
 
 // ---------- 用户消息 ----------
-export const UserBubble = memo(function UserBubble({ text, pending }: { text: string; pending?: boolean }): React.JSX.Element {
+export const UserBubble = memo(function UserBubble({ text, pending, attachments, attachmentsStatus }: {
+  text: string;
+  pending?: boolean;
+  /** 2026-12：这条消息带的附件（图片缩略图 / 文件名 + 大小）。 */
+  attachments?: AttachmentView[];
+  /** 附件元数据还没到 / 加载失败。 */
+  attachmentsStatus?: 'loading' | 'error';
+}): React.JSX.Element {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   return (
-    <div className={`wb-u ${pending ? 'pending' : ''}`} aria-label="你的消息">
-      <div className="b glass-bubble">{text}</div>
-      {!pending && (
+    <div className={`wb-u ${pending ? 'pending' : ''} ${attachments?.length ? 'has-atts' : ''}`} aria-label={t('user.aria')}>
+      {text && <div className="b glass-bubble">{text}</div>}
+      {attachments && attachments.length > 0 && (
+        <MessageAttachments items={attachments} status={attachmentsStatus} pending={pending} />
+      )}
+      {!pending && text && (
         <div className="acts">
           <button
-            type="button" title="复制" aria-label="复制这条消息"
+            type="button" title={t('user.copy')} aria-label={t('user.copyAria')}
             onClick={() => {
               void navigator.clipboard?.writeText(text);
               setCopied(true);
@@ -299,8 +474,9 @@ const THINKING = /^第 \d+ 轮：思考中$/;
 const CALLING = /^调用工具 /;
 const WRITING = /^生成工具调用 /;
 
-function buildEntries(events: ProgressEvent[]): Entry[] {
+function buildEntries(events: ProgressEvent[], lang: Lang): Entry[] {
   const out: Entry[] = [];
+  const t = (key: MessageKey, vars?: Record<string, string | number>): string => translate(lang, key, vars);
   let sawRunning = false;
   let attempt = 1;
   let thinkingSince: number | undefined;
@@ -312,7 +488,7 @@ function buildEntries(events: ProgressEvent[]): Entry[] {
       if (event.data.status === 'running') {
         if (sawRunning) {
           attempt += 1;
-          out.push({ key: `r${event.seq}`, kind: 'retry', icon: <RotateCw {...ICON} />, label: '重试', detail: `第 ${attempt} 次执行`, meta: `${attempt}/3` });
+          out.push({ key: `r${event.seq}`, kind: 'retry', icon: <RotateCw {...ICON} />, label: t('timeline.retry'), detail: t('timeline.attempt', { n: attempt }), meta: `${attempt}/3` });
         }
         sawRunning = true;
       }
@@ -324,7 +500,7 @@ function buildEntries(events: ProgressEvent[]): Entry[] {
       if (THINKING.test(event.data.title)) { thinkingSince = Date.parse(event.ts); liveText = ''; }
       else if (WRITING.test(event.data.title)) thinkingSince = undefined;
       else if (!CALLING.test(event.data.title)) {
-        out.push({ key: `s${event.seq}`, kind: 'log', icon: <Lightbulb {...ICON} />, label: 'Step', detail: event.data.title });
+        out.push({ key: `s${event.seq}`, kind: 'log', icon: <Lightbulb {...ICON} />, label: t('timeline.step'), detail: event.data.title });
       }
       continue;
     }
@@ -338,7 +514,7 @@ function buildEntries(events: ProgressEvent[]): Entry[] {
       thinkingSince = undefined;
       const text = event.data.text.trim();
       out.push({
-        key: `h${event.seq}`, kind: 'thought', icon: <Brain {...ICON} />, label: 'Thought', meta: `· ${fmtThought(event.data.ms)}`,
+        key: `h${event.seq}`, kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thought'), meta: `· ${fmtThought(event.data.ms)}`,
         detail: text.replace(/\s+/g, ' ').slice(0, 90), ...(text ? { full: text } : {}),
       });
       continue;
@@ -356,33 +532,35 @@ function buildEntries(events: ProgressEvent[]): Entry[] {
         verify.count = (verify.count ?? 0) + 1;
         verify.failed = (verify.failed ?? 0) + (ok ? 0 : 1);
         verify.ok = verify.failed === 0;
-        verify.detail = verify.failed ? `${verify.failed} 项未通过 · 共 ${verify.count} 项` : `${verify.count} 项全部通过`;
+        verify.detail = verify.failed
+          ? t('timeline.verifyFail', { failed: verify.failed, count: verify.count })
+          : t('timeline.verifyPass', { count: verify.count });
         verify.full = verify.full ? `${verify.full}\n${line}` : line;
         if (durationMs > 0) verify.meta = `· ${fmtToolMs(durationMs)}`;
         continue;
       }
       const look = toolLook(name);
-      const t = toolTarget(name, summary, target);
-      const meta = [t.extra, durationMs > 0 ? fmtToolMs(durationMs) : ''].filter(Boolean).join(' · ');
+      const targetInfo = toolTarget(name, summary, target);
+      const meta = [targetInfo.extra, durationMs > 0 ? fmtToolMs(durationMs) : ''].filter(Boolean).join(' · ');
       const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
-      const looksLikePath = /[/\.]/.test(t.value) && !/\s/.test(t.value);
+      const looksLikePath = /[/\.]/.test(targetInfo.value) && !/\s/.test(targetInfo.value);
       const full = looksLikePath && ok ? undefined : `${name}\n${summary}`;
       if (look.kind === 'file' && looksLikePath) {
-        const { file, dir } = splitPath(t.value);
+        const { file, dir } = splitPath(targetInfo.value);
         out.push({ ...base, file, dir, ...(full ? { full } : {}) });
       } else {
-        out.push({ ...base, detail: t.value || summary, mono: look.kind === 'cmd', ...(full ? { full } : {}) });
+        out.push({ ...base, detail: targetInfo.value || summary, mono: look.kind === 'cmd', ...(full ? { full } : {}) });
       }
       continue;
     }
     if (event.kind === 'error') {
-      out.push({ key: `e${event.seq}`, kind: 'error', icon: <CircleAlert {...ICON} />, label: '出错', detail: shortError(event.data.message), full: event.data.message, ok: false });
+      out.push({ key: `e${event.seq}`, kind: 'error', icon: <CircleAlert {...ICON} />, label: t('timeline.error'), detail: shortError(event.data.message), full: event.data.message, ok: false });
     }
   }
   if (thinkingSince !== undefined) {
     const preview = liveText.replace(/\s+/g, ' ').trim();
     out.push({
-      key: `live-thought`, kind: 'thought', icon: <Brain {...ICON} />, label: 'Thinking', since: thinkingSince,
+      key: `live-thought`, kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thinking'), since: thinkingSince,
       ...(preview ? { detail: preview.length > 90 ? `…${preview.slice(-90)}` : preview } : {}),
     });
   }
@@ -416,12 +594,13 @@ const EntryRow = memo(function EntryRow({ entry, live, old }: { entry: Entry; li
 /** 对话回合（不建任务的普通回复）上方的思考链：进行中 Thinking + 计时，结束后 Thought · 耗时（#51）。 */
 export interface ChatThought { ms: number; text: string; live: boolean; since: number }
 export const TurnThought = memo(function TurnThought({ thought }: { thought: ChatThought }): React.JSX.Element {
+  const { t } = useI18n();
   const text = thought.text.trim();
   const preview = text.replace(/\s+/g, ' ');
   const entry: Entry = thought.live
-    ? { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: 'Thinking', since: thought.since,
+    ? { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thinking'), since: thought.since,
       ...(preview ? { detail: preview.length > 90 ? `…${preview.slice(-90)}` : preview } : {}) }
-    : { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: 'Thought', meta: `· ${fmtThought(thought.ms)}`,
+    : { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thought'), meta: `· ${fmtThought(thought.ms)}`,
       detail: preview.slice(0, 90), ...(text ? { full: text } : {}) };
   return <ol className="wb-entries wb-turn-thought"><EntryRow entry={entry} live={thought.live} old={false} /></ol>;
 });
@@ -440,13 +619,18 @@ export interface TurnProps {
   cancelError?: string;
   onPreview: (taskId: string) => void;
   onReplay: (taskId: string) => void;
+  onStop: () => void;
 }
 
 export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): React.JSX.Element {
-  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay } = props;
+  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay, onStop } = props;
+  const { lang, t } = useI18n();
   const active = !isTerminal(status);
-  const entries = useMemo(() => buildEntries(events), [events]);
+  const entries = useMemo(() => buildEntries(events, lang), [events, lang]);
   const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<number | null>(null);
+  const window = useMemo(() => planTimelineWindow(entries.length, page), [entries.length, page]);
+  const visibleEntries = entries.slice(window.start, window.end);
   // 首次渲染时已有的行不播放入场动画（只有新来的行才淡入）
   const initialCount = useRef(entries.length);
   const html = useMemo(() => (summary ? renderMarkdown(summary) : ''), [summary]);
@@ -455,17 +639,17 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
   const lastStep = [...events].reverse().find((event) => event.kind === 'step' || event.kind === 'tool');
   // 和桌面端一样，状态行只用真实事件：Thinking / Calling X；没有事件时 Working
   const queueInfo = useQueuePosition(task.id, status === 'queued');
-  const activity = status === 'queued' ? queueLabel(queueInfo) : status === 'verifying' ? 'FinalCheck 验收中…'
+  const activity = status === 'queued' ? queueLabel(queueInfo, lang) : status === 'verifying' ? t('timeline.activityVerify')
     : lastStep?.kind === 'step' ? (THINKING.test(lastStep.data.title) ? 'Thinking…'
-      : CALLING.test(lastStep.data.title) ? `Calling ${lastStep.data.title.replace(CALLING, '')}…`
-      : WRITING.test(lastStep.data.title) ? `Writing ${lastStep.data.title.replace(WRITING, '')}…` : lastStep.data.title)
-    : 'Working…';
+      : CALLING.test(lastStep.data.title) ? t('timeline.calling', { name: lastStep.data.title.replace(CALLING, '') })
+      : WRITING.test(lastStep.data.title) ? t('timeline.writing', { name: lastStep.data.title.replace(WRITING, '') }) : lastStep.data.title)
+    : t('timeline.working');
   const failure = status === 'failed' ? task.error ?? [...events].reverse().find((e) => e.kind === 'error')?.data.message : undefined;
 
   return (
-    <section className={`wb-a ${status === 'failed' ? 'failed' : status === 'canceled' ? 'canceled' : ''}`} aria-label={`${taskTypeNames[task.type]}任务进度`}>
+    <section className={`wb-a ${status === 'failed' ? 'failed' : status === 'canceled' ? 'canceled' : ''}`} aria-label={t('task.progressAria', { type: taskTypeName(task.type, lang) })}>
       <span role="status" className="sr-only" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
-        {statusNames[status]}
+        {statusName(status, lang)}
       </span>
       {!active && (
         <button
@@ -476,35 +660,53 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
             if (next && events.length === 0) onReplay(task.id);
           }}
         >
-          {Number.isFinite(worked) ? `Worked for ${fmtDuration(worked)}` : statusNames[status]}
+          {Number.isFinite(worked) ? t('timeline.worked', { time: fmtDuration(worked) }) : statusName(status, lang)}
           <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />
         </button>
       )}
       <div className={`wb-fold ${active || open ? '' : 'closed'}`}>
         <div>
           {entries.length > 0 ? (
-            <ol className="wb-entries">
-              {entries.map((entry, index) => (
-                <EntryRow key={entry.key} entry={entry} live={active && index === entries.length - 1} old={index < initialCount.current} />
-              ))}
-            </ol>
-          ) : !active && open ? <p className="wb-note" style={{ margin: '8px 0 10px' }}>没有可显示的过程记录</p> : null}
+            <>
+              {window.pages > 1 && (
+                <nav className="wb-pager" aria-label={t('timeline.pagerAria')}>
+                  <span className="pgs">{t('timeline.range', { start: window.start + 1, end: window.end, total: window.total })}</span>
+                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(0)}>{t('timeline.earliest')}</button>
+                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(window.page - 1)}>{t('timeline.earlier')}</button>
+                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(window.page + 1 === window.lastPage ? null : window.page + 1)}>{t('timeline.later')}</button>
+                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(null)}>{t('timeline.latest')}</button>
+                </nav>
+              )}
+              <ol className="wb-entries">
+                {visibleEntries.map((entry, index) => (
+                  <EntryRow
+                    key={entry.key} entry={entry}
+                    live={active && window.start + index === entries.length - 1}
+                    old={window.start + index < initialCount.current}
+                  />
+                ))}
+              </ol>
+            </>
+          ) : !active && open ? <p className="wb-note" style={{ margin: '8px 0 10px' }}>{t('timeline.empty')}</p> : null}
         </div>
       </div>
       {active && (
         <div className="wb-working">
           <span className="wb-dots" aria-hidden><i /><i /><i /></span>
-          <span className="wt">{stopping ? '正在停止…' : activity}</span>
+          <span className="wt">{stopping ? t('timeline.stopping') : activity}</span>
           <Elapsed since={started} />
+          <button type="button" className="wb-stop" disabled={stopping} onClick={onStop} aria-label={stopping ? t('timeline.stopAriaBusy') : t('timeline.stopAria')}>
+            <Square size={9} fill="currentColor" aria-hidden /> {stopping ? t('timeline.stopBusy') : t('timeline.stop')}
+          </button>
         </div>
       )}
       {active && connection && connection !== 'live' && (
-        <p className="wb-note">{connection === 'reconnecting' ? '进度连接中断，正在重连…' : '无法读取任务进度。'}</p>
+        <p className="wb-note">{connection === 'reconnecting' ? t('timeline.reconnect') : t('timeline.noConnection')}</p>
       )}
       {html && <div className="md" dangerouslySetInnerHTML={{ __html: html }} />}
       {failure && <FailureNote message={failure} />}
       {status === 'failed' && <FailedChecks verification={verification} />}
-      {status === 'canceled' && <p className="wb-note">已停止</p>}
+      {status === 'canceled' && <p className="wb-note">{t('timeline.stopped')}</p>}
       {cancelError && <p className="wb-note bad">{cancelError}</p>}
       {url && status === 'done' && <ArtifactCard type={task.type} title={title} url={url} verification={verification} onPreview={() => onPreview(task.id)} />}
     </section>
@@ -512,12 +714,13 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
 });
 
 function FailureNote({ message }: { message: string }): React.JSX.Element {
+  const { t } = useI18n();
   const [more, setMore] = useState(false);
   const short = shortError(message);
   return (
     <div className="wb-note bad">
-      任务失败：{short}
-      {short !== message && <button type="button" onClick={() => setMore((v) => !v)}>{more ? '收起' : '详情'}</button>}
+      {t('timeline.failed')}{short}
+      {short !== message && <button type="button" onClick={() => setMore((v) => !v)}>{more ? t('common.collapse') : t('common.details')}</button>}
       {more && <div className="wb-ent" style={{ animation: 'none' }}><div className="detail">{message}</div></div>}
     </div>
   );
@@ -540,35 +743,37 @@ export function officePreviewUrl(type: TaskType, verification?: Verification): s
   return undefined;
 }
 
-const CHECK_NAMES: Array<[RegExp, string]> = [
-  [/^verify\.infra/, '自动验收'],
-  [/^verify\.slides\.open/, '文件'],
-  [/^verify\.slides\.pages/, '页数'],
-  [/^verify\.slides\.blank/, '空白页'],
-  [/^verify\.slides\.font/, '中文字体'],
-  [/^verify\.slides\.aspect/, '版式'],
-  [/^verify\.slides\.pdf/, 'PDF'],
-  [/^verify\.slides\.preview/, '预览'],
-  [/desktop/, '桌面'], [/mobile/, '手机'], [/links?/, '链接'], [/video/, '视频'],
+const CHECK_NAMES: Array<[RegExp, MessageKey]> = [
+  [/^verify\.infra/, 'check.auto'],
+  [/^verify\.slides\.open/, 'check.file'],
+  [/^verify\.slides\.pages/, 'check.pages'],
+  [/^verify\.slides\.blank/, 'check.blank'],
+  [/^verify\.slides\.font/, 'check.font'],
+  [/^verify\.slides\.aspect/, 'check.layout'],
+  [/^verify\.slides\.pdf/, 'check.pdf'],
+  [/^verify\.slides\.preview/, 'check.preview'],
+  [/desktop/, 'check.desktop'], [/mobile/, 'check.mobile'], [/links?/, 'check.links'], [/video/, 'check.video'],
 ];
-const checkLabel = (name: string): string => CHECK_NAMES.find(([re]) => re.test(name))?.[1] ?? '检查';
+const checkLabel = (name: string, lang: Lang): string =>
+  translate(lang, CHECK_NAMES.find(([re]) => re.test(name))?.[1] ?? 'check.default');
 const checkText = (check: CheckItem): string => check.detail ?? check.summary ?? check.name;
-const shotLabel = (url: string): string => /mobile/i.test(url) ? '手机 390' : /desktop/i.test(url) ? '桌面 1440' : '截图';
+const shotLabel = (url: string, lang: Lang): string => translate(lang, /mobile/i.test(url) ? 'shot.mobile' : /desktop/i.test(url) ? 'shot.desktop' : 'shot.default');
 
 function VerifyFooter({ verification }: { verification?: Verification }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [open, setOpen] = useState(false);
   const checks = verification?.checks ?? [];
   const shots = verification?.screenshots ?? [];
   if (checks.length === 0 && shots.length === 0) {
-    return <div className="ok neutral"><Check size={13} strokeWidth={2.2} aria-hidden />已上线<span>· 产物已生成</span></div>;
+    return <div className="ok neutral"><Check size={13} strokeWidth={2.2} aria-hidden />{t('artifact.live')}<span>· {t('artifact.generated')}</span></div>;
   }
   const failed = checks.filter((check) => !check.ok);
   return (
     <>
       <button type="button" className={`ok ${failed.length ? 'warn' : ''}`} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         {failed.length ? <CircleAlert size={13} strokeWidth={2.2} aria-hidden /> : <Check size={13} strokeWidth={2.2} aria-hidden />}
-        {failed.length ? `FinalCheck：${failed.length} 项需要留意` : 'FinalCheck 验收通过'}
-        <span>· {checks.length} 项检查{shots.length ? ` · ${shots.length} 张截图` : ''}</span>
+        {failed.length ? t('artifact.warn', { n: failed.length }) : t('artifact.pass')}
+        <span>· {t('artifact.checks', { n: checks.length })}{shots.length ? ` · ${t('artifact.shots', { n: shots.length })}` : ''}</span>
         <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />
       </button>
       <div className={`wb-fold ${open ? '' : 'closed'}`}>
@@ -578,7 +783,7 @@ function VerifyFooter({ verification }: { verification?: Verification }): React.
               {checks.map((check, index) => (
                 <li key={`${check.name}-${index}`} className={check.ok ? '' : 'bad'}>
                   {check.ok ? <Check size={12} strokeWidth={2.4} aria-hidden /> : <CircleAlert size={12} strokeWidth={2.2} aria-hidden />}
-                  <b>{checkLabel(check.name)}</b><span>{checkText(check)}</span>
+                  <b>{checkLabel(check.name, lang)}</b><span>{checkText(check)}</span>
                 </li>
               ))}
             </ul>
@@ -586,8 +791,8 @@ function VerifyFooter({ verification }: { verification?: Verification }): React.
               <div className="shots">
                 {shots.map((url) => (
                   <a key={url} href={url} target="_blank" rel="noopener noreferrer" className={/mobile/i.test(url) ? 'm' : ''}>
-                    {open && <img src={url} alt={`${shotLabel(url)}验收截图`} loading="lazy" />}
-                    <small>{shotLabel(url)}</small>
+                    {open && <img src={url} alt={t('shot.alt', { label: shotLabel(url, lang) })} loading="lazy" />}
+                    <small>{shotLabel(url, lang)}</small>
                   </a>
                 ))}
               </div>
@@ -601,6 +806,7 @@ function VerifyFooter({ verification }: { verification?: Verification }): React.
 
 /** 失败任务也把验收项列出来，用户能看到具体哪一项没过。 */
 export function FailedChecks({ verification }: { verification?: Verification }): React.JSX.Element | null {
+  const { lang } = useI18n();
   const failed = (verification?.checks ?? []).filter((check) => !check.ok);
   if (!failed.length) return null;
   return (
@@ -608,7 +814,7 @@ export function FailedChecks({ verification }: { verification?: Verification }):
       <ul>
         {failed.map((check, index) => (
           <li key={`${check.name}-${index}`} className="bad">
-            <CircleAlert size={12} strokeWidth={2.2} aria-hidden /><b>{checkLabel(check.name)}</b><span>{checkText(check)}</span>
+            <CircleAlert size={12} strokeWidth={2.2} aria-hidden /><b>{checkLabel(check.name, lang)}</b><span>{checkText(check)}</span>
           </li>
         ))}
       </ul>
@@ -642,6 +848,7 @@ export function slideFilesFromUrl(url: string, fallbackName: string): TaskResult
 export function ArtifactCard({ type, title, url, onPreview, verification }: {
   type: TaskType; title: string; url: string; onPreview: () => void; verification?: Verification;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const isOffice = isOfficeTaskType(type);
   const slideFiles = type === 'slides'
     ? (verification?.files?.length ? verification.files : slideFilesFromUrl(url, title))
@@ -675,11 +882,11 @@ export function ArtifactCard({ type, title, url, onPreview, verification }: {
             <button
               type="button"
               className={type === 'xlsx' ? 'wb-office-shot sheet' : isSlidesFile ? 'wb-office-shot slide' : 'wb-office-shot'}
-              aria-label={`放大预览：${fileName}`}
-              title="放大预览"
+              aria-label={t('artifact.zoomAria', { file: fileName })}
+              title={t('artifact.zoomTitle')}
               onClick={onPreview}
             >
-              <img key={imageUrl} src={imageUrl} alt={`${taskTypeNames[type]}预览`} decoding="async" loading="lazy" onError={() => setUnavailablePreview(imageUrl)} />
+              <img key={imageUrl} src={imageUrl} alt={t('artifact.previewAlt', { type: taskTypeName(type, lang) })} decoding="async" loading="lazy" onError={() => setUnavailablePreview(imageUrl)} />
               <span><Maximize2 size={15} aria-hidden /></span>
             </button>
           )}
@@ -692,15 +899,15 @@ export function ArtifactCard({ type, title, url, onPreview, verification }: {
                   href={file.url}
                   download={file.name}
                 >
-                  {file.kind === 'pptx' ? '下载 PPTX' : '下载 PDF'}
+                  {file.kind === 'pptx' ? t('artifact.downloadPptx') : t('artifact.downloadPdf')}
                 </a>
               ))
             ) : isOffice ? (
-              <a className="btn-primary" href={url} download={fileName}>下载</a>
+              <a className="btn-primary" href={url} download={fileName}>{t('artifact.download')}</a>
             ) : (
               <>
-                <button type="button" className="btn-ghost" onClick={onPreview}>预览</button>
-                <a className="btn-primary" href={url} target="_blank" rel="noopener noreferrer">打开</a>
+                <button type="button" className="btn-ghost" onClick={onPreview}>{t('artifact.preview')}</button>
+                <a className="btn-primary" href={url} target="_blank" rel="noopener noreferrer">{t('artifact.open')}</a>
               </>
             )}
           </div>
@@ -713,18 +920,25 @@ export function ArtifactCard({ type, title, url, onPreview, verification }: {
 
 // ---------- 空态 ----------
 export function EmptyState({ onPick }: { onPick: (kind: TemplateKind) => void }): React.JSX.Element {
+  const { lang, t } = useI18n();
   return (
     <div className="wb-empty msg-in">
       <LogoMark size={52} />
-      <h2>有什么可以帮你？</h2>
-      <p>直接聊就行。需要成品时，fcloud 会做出来并自己验收</p>
+      <h2>{t('empty.title')}</h2>
+      <p>{t('empty.desc')}</p>
       <div className="wb-caps">
-        {(Object.keys(KIND_META) as TemplateKind[]).map((kind) => (
-          <button key={kind} type="button" className="wb-cap glass-row" onClick={() => onPick(kind)}>
-            <span className="ci"><KindIcon kind={kind} /></span>
-            <span><b>{KIND_META[kind].action}</b><small>{KIND_META[kind].ready ? `从模板开始 · ${KIND_META[kind].hint}` : KIND_META[kind].hint}</small></span>
-          </button>
-        ))}
+        {(Object.keys(KIND_META) as TemplateKind[]).map((kind) => {
+          const meta = kindText(kind, lang);
+          return (
+            <button key={kind} type="button" className="wb-cap glass-row" onClick={() => onPick(kind)}>
+              <span className="ci"><KindIcon kind={kind} /></span>
+              <span>
+                <b>{meta.action}</b>
+                <small>{KIND_META[kind].ready ? t('empty.fromTemplate', { hint: meta.hint }) : meta.hint}</small>
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -735,10 +949,10 @@ export function KindIcon({ kind, size = 15 }: { kind: TemplateKind; size?: numbe
   return <Icon size={size} strokeWidth={1.7} aria-hidden />;
 }
 
-/** 未发布演示的模板继续用配色和版式示意。 */
+/** 有真实封面就显示；没有封面或加载失败时，用配色和版式示意。 */
 function Thumb({ template }: { template: Template }): React.JSX.Element {
   const [broken, setBroken] = useState(false);
-  if (template.image && hasDemoMedia(template.id) && !broken) {
+  if (template.image && !broken) {
     return (
       <div className={`wb-tthumb shot${template.aspect === 'portrait' ? ' portrait' : ''}`} style={{ background: template.palette[0] }} aria-hidden>
         <img src={template.image} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
@@ -787,52 +1001,57 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
   onChoose: (template: Template) => void;
   onClose: () => void;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const ready = KIND_META[kind].ready;
   // issue #79：视频模板的演示片就地播放（<video controls>），不开新窗口、不嵌 iframe。
   const [watching, setWatching] = useState<Template | null>(null);
   // 换标签就收起播放器，免得停在一个跟当前标签无关的片子上
   useEffect(() => { setWatching(null); }, [kind]);
   return (
-    <div className="wb-picker glass-pop" role="dialog" aria-label="选择模板">
+    <div className="wb-picker glass-pop" role="dialog" aria-label={t('templates.dialog')}>
       <div className="wb-picker-h">
-        <div role="tablist" aria-label="产物类型">
+        <div role="tablist" aria-label={t('templates.kindsAria')}>
           {(Object.keys(KIND_META) as TemplateKind[]).map((item) => (
             <button key={item} type="button" role="tab" aria-selected={item === kind} onClick={() => onKind(item)}>
-              <KindIcon kind={item} size={14} />{KIND_META[item].label}
+              <KindIcon kind={item} size={14} />{kindText(item, lang).label}
             </button>
           ))}
         </div>
-        <button type="button" className="icon-btn" aria-label="关闭模板" onClick={onClose}><X size={15} aria-hidden /></button>
+        <button type="button" className="icon-btn" aria-label={t('templates.close')} onClick={onClose}><X size={15} aria-hidden /></button>
       </div>
-      {!ready && <p className="wb-picker-note">{KIND_META[kind].label}还在接入中（#44），可以先看看模板；现在发送会按网页处理。</p>}
+      {!ready && <p className="wb-picker-note">{t('templates.soon', { label: kindText(kind, lang).label })}</p>}
       {watching ? (
         <div className="wb-tvideo">
           <video
             key={watching.id} controls autoPlay loop playsInline muted preload="metadata"
             poster={watching.image} src={videoDemoSrc(watching.id)}
-            aria-label={`演示：${watching.name}`}
+            aria-label={t('templates.videoAria', { name: templateName(watching, lang) })}
           />
           <div className="wb-tvideo-f">
-            <b>{watching.name}</b>
-            <button type="button" className="wb-tback" onClick={() => setWatching(null)}>返回模板</button>
+            <b>{templateName(watching, lang)}</b>
+            <button type="button" className="wb-tback" onClick={() => setWatching(null)}>{t('templates.back')}</button>
           </div>
         </div>
       ) : (
         <div className="wb-picker-grid" role="tabpanel">
           {templatesOf(kind).map((template) => (
             <div key={template.id} className="wb-tile">
-              <button type="button" className="wb-tcard" onClick={() => onChoose(template)} disabled={!ready} aria-label={`使用模板：${template.name}`}>
+              <button type="button" className="wb-tcard" onClick={() => onChoose(template)} disabled={!ready} aria-label={t('templates.useAria', { name: templateName(template, lang) })}>
                 <Thumb template={template} />
-                <b>{template.name}</b>
-                <small>{template.desc}</small>
+                <b>{templateName(template, lang)}</b>
+                <small>{templateDesc(template, lang)}</small>
               </button>
-              {TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
-                <button type="button" className="wb-tdemo" onClick={() => setWatching(template)} aria-label={`看演示：${template.name}`}>
-                  看演示 <span aria-hidden>▶</span>
+              {template.demoUrl ? (
+                <a className="wb-tdemo" href={template.demoUrl} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
+                  {t('templates.demo')} <span aria-hidden>↗</span>
+                </a>
+              ) : TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
+                <button type="button" className="wb-tdemo" onClick={() => setWatching(template)} aria-label={t('templates.demoVideo', { name: templateName(template, lang) })}>
+                  {t('templates.demo')} <span aria-hidden>▶</span>
                 </button>
               ) : TEMPLATE_DEMOS.has(template.id) && (
-                <a className="wb-tdemo" href={`/templates/${template.id}/`} target="_blank" rel="noopener noreferrer" aria-label={`看演示：${template.name}（新窗口）`}>
-                  看演示 <span aria-hidden>↗</span>
+                <a className="wb-tdemo" href={`/templates/${template.id}/`} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
+                  {t('templates.demo')} <span aria-hidden>↗</span>
                 </a>
               )}
             </div>
@@ -845,22 +1064,39 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
 
 // ---------- 输入框 ----------
 /** 和桌面端一样不选模式：发什么由模型自己判断，要不要动手、做哪类产物（#43）。 */
-export function Composer({ disabled, running, stopping, onSend, onStop, pickerRequest, incognito }: {
+export function Composer({ disabled, running, stopping, onSend, onStop, pickerRequest, incognito, upload = uploadFile }: {
   disabled: boolean;
   running: boolean;
   stopping: boolean;
-  onSend: (text: string, incognito?: boolean) => Promise<boolean>;
+  /** 2026-12：第二个参数带上这次要发的附件 uploadIds（没有附件时不带）。 */
+  onSend: (text: string, options?: { incognito?: boolean; uploadIds?: string[]; files?: AttachmentSummary[] }) => Promise<boolean>;
   onStop: () => void;
   /** 外部（空态卡片）要求打开模板选择器 */
   pickerRequest?: { kind: TemplateKind; n: number };
   /** issue #82：当前是否「无痕」模式（只在新建会话时可用，见 Workbench）。 */
   incognito?: { value: boolean; onChange: (next: boolean) => void };
+  /** 注入口（单测用）：默认 uploadFile = 预签名 + PUT 直传对象存储。 */
+  upload?: (file: File) => Promise<UploadedAttachment>;
 }): React.JSX.Element {
+  const { t } = useI18n();
   const [text, setText] = useState('');
   const [picker, setPicker] = useState<TemplateKind | null>(null);
   const [sending, setSending] = useState(false);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [notice, setNotice] = useState<{ key: MessageKey; vars?: Record<string, string | number> }>();
+  const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // 附件列表的最新值：粘贴 / 拖拽可能在一帧内连着触发，用 state 闭包会读到旧长度。
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  // 原始 File 与预览 object URL 不放进渲染数据：重试要 File，卸载要 revoke。
+  const originals = useRef(new Map<string, File>());
+  const previews = useRef(new Set<string>());
+  const nextId = useRef(0);
+  const alive = useRef(true);
+  const dragDepth = useRef(0);
 
   const autosize = (): void => {
     const el = ref.current;
@@ -878,6 +1114,110 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     document.addEventListener('keydown', close);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', close); };
   }, [picker]);
+  // 卸载时把 object URL 全部释放（StrictMode 下会挂载两次，所以 alive 复位）。
+  useEffect(() => {
+    alive.current = true;
+    const live = previews.current;
+    const originalsRef = originals.current;
+    return () => {
+      alive.current = false;
+      for (const url of live) if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+      live.clear();
+      originalsRef.clear();
+    };
+  }, []);
+
+  function releasePreview(url?: string): void {
+    if (!url) return;
+    previews.current.delete(url);
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+  }
+
+  function clearAttachments(): void {
+    for (const url of previews.current) if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+    previews.current.clear();
+    originals.current.clear();
+    setAttachments([]);
+  }
+
+  async function startUpload(id: string, file: File): Promise<void> {
+    try {
+      const result = await upload(file);
+      if (!alive.current) return;
+      // 已经传成功，原件不需要再留着（只有失败重试才要 File）
+      originals.current.delete(id);
+      setAttachments((current) => current.map((item) => item.id === id ? {
+        ...item, status: 'ready', uploadId: result.uploadId,
+        name: result.name, size: result.size, contentType: result.contentType,
+      } : item));
+    } catch (error) {
+      if (!alive.current) return;
+      const errorKey = uploadErrorKey(error);
+      setAttachments((current) => current.map((item) => item.id === id ? {
+        ...item, status: 'error', errorKey,
+        // 类型 / 体积问题重试也没用，只提供移除
+        retryable: errorKey !== 'attach.unsupported' && errorKey !== 'attach.tooLarge',
+      } : item));
+    }
+  }
+
+  function addFiles(files: File[]): void {
+    if (disabled) return;
+    const list = files.filter((file) => file && typeof file.size === 'number');
+    if (!list.length) return;
+    setNotice(undefined);
+    const room = Math.max(0, MAX_ATTACHMENTS - attachmentsRef.current.length);
+    if (list.length > room) setNotice({ key: 'attach.tooMany', vars: { n: MAX_ATTACHMENTS } });
+    const accepted = room > 0 ? list.slice(0, room) : [];
+    const drafts: DraftAttachment[] = [];
+    const toUpload: Array<{ id: string; file: File }> = [];
+    for (const file of accepted) {
+      nextId.current += 1;
+      const id = `att-${nextId.current}`;
+      const contentType = contentTypeForFile(file);
+      const tooLarge = file.size > MAX_UPLOAD_BYTES;
+      let preview: string | undefined;
+      if (isImageType(contentType) && typeof URL.createObjectURL === 'function') {
+        preview = URL.createObjectURL(file);
+        previews.current.add(preview);
+      }
+      const draft: DraftAttachment = {
+        id,
+        name: file.name || 'screenshot.png',
+        size: file.size,
+        contentType,
+        status: tooLarge ? 'error' : 'uploading',
+        ...(preview ? { preview } : {}),
+        ...(tooLarge ? {
+          errorKey: 'attach.tooLarge' as const,
+          errorVars: { n: MAX_UPLOAD_BYTES / 1024 / 1024 },
+          retryable: false,
+        } : {}),
+      };
+      drafts.push(draft);
+      originals.current.set(id, file);
+      if (!tooLarge) toUpload.push({ id, file });
+    }
+    if (drafts.length) setAttachments((current) => [...current, ...drafts]);
+    for (const entry of toUpload) void startUpload(entry.id, entry.file);
+  }
+
+  function removeAttachment(id: string): void {
+    const target = attachmentsRef.current.find((item) => item.id === id);
+    releasePreview(target?.preview);
+    originals.current.delete(id);
+    setAttachments((current) => current.filter((item) => item.id !== id));
+    setNotice(undefined);
+  }
+
+  function retryAttachment(id: string): void {
+    const file = originals.current.get(id);
+    if (!file) return;
+    setAttachments((current) => current.map((item) => item.id === id ? {
+      ...item, status: 'uploading', errorKey: undefined, errorVars: undefined,
+    } : item));
+    void startUpload(id, file);
+  }
 
   function choose(template: Template): void {
     setPicker(null);
@@ -886,7 +1226,8 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
       autosize();
       const el = ref.current;
       if (!el) return;
-      el.focus();
+      // preventScroll：.wb 根节点曾经被 focus 滚走（侧栏消失、内容上移）
+      el.focus({ preventScroll: true });
       // 选中第一个 [变量]，用户直接打字替换
       const start = el.value.indexOf('[');
       const end = start >= 0 ? el.value.indexOf(']', start) : -1;
@@ -895,27 +1236,89 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     });
   }
 
-  const stopMode = running && !text.trim();
+  const stopMode = running;
+  const uploading = attachments.some((item) => item.status === 'uploading');
+  const failed = attachments.some((item) => item.status === 'error');
+  const readyIds = attachments.flatMap((item) => item.status === 'ready' && item.uploadId ? [item.uploadId] : []);
   async function submit(): Promise<void> {
     if (stopMode) { onStop(); return; }
     const value = text.trim();
-    if (!value || sending || disabled) return;
+    // 上传中 / 失败时不能发：失败附件必须重试或移除，否则用户以为发出去了而实际没有。
+    if (!value || sending || disabled || uploading || failed) return;
     setSending(true);
     setText('');
+    setNotice(undefined);
     requestAnimationFrame(autosize);
-    const ok = await onSend(value, incognito?.value ?? false);
+    const ok = await onSend(value, {
+      incognito: incognito?.value ?? false,
+      ...(readyIds.length ? {
+        uploadIds: readyIds,
+        // 乐观气泡里的文件名 / 大小（消息落库前用；落库后换成人服务器返回的 metadata）
+        files: attachments.flatMap((item): AttachmentSummary[] => item.status === 'ready'
+          ? [{ name: item.name, size: item.size, contentType: item.contentType }] : []),
+      } : {}),
+    });
     setSending(false);
-    if (!ok) { setText(value); requestAnimationFrame(autosize); }
-    ref.current?.focus();
+    if (!ok) {
+      setText(value);
+      requestAnimationFrame(autosize);
+    } else {
+      clearAttachments();
+    }
+    // 同上：发送后把焦点还给输入框，但不能让浏览器为了“可见”去滚动 .wb
+    ref.current?.focus({ preventScroll: true });
   }
 
   return (
-    <div className="wb-composer glass-composer" ref={wrap}>
+    <div
+      className={`wb-composer glass-composer ${dragging ? 'dragging' : ''}`} ref={wrap}
+      onDragEnter={(event) => {
+        if (!event.dataTransfer?.types?.includes('Files')) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(event) => {
+        if (!event.dataTransfer?.types?.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDragging(false);
+        addFiles(Array.from(event.dataTransfer.files ?? []));
+      }}
+    >
       {picker && <TemplatePicker kind={picker} onKind={setPicker} onChoose={choose} onClose={() => setPicker(null)} />}
+      {dragging && <div className="wb-drop" aria-hidden><Paperclip size={16} strokeWidth={1.7} />{t('attach.drop')}</div>}
+      <AttachmentStrip items={attachments} onRemove={removeAttachment} onRetry={retryAttachment} />
+      {notice && <p className="wb-atts-notice" role="alert">{t(notice.key, notice.vars)}</p>}
+      <input
+        ref={fileInput} type="file" multiple className="wb-file-input" tabIndex={-1} aria-hidden="true"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          // 清空 value：同一个文件再选一次也会触发 change
+          event.target.value = '';
+          addFiles(files);
+        }}
+      />
       <textarea
-        ref={ref} rows={1} aria-label="消息" value={text} disabled={disabled} enterKeyHint="send"
-        placeholder="和 fcloud 聊聊，或说「帮我做一个…」"
+        ref={ref} rows={1} aria-label={t('composer.aria')} value={text} disabled={disabled} enterKeyHint="send"
+        placeholder={t('composer.placeholder')}
         onChange={(event) => { setText(event.target.value); autosize(); }}
+        onPaste={(event) => {
+          // 粘贴截图（剪贴板里的文件）直接进附件条，不塞进正文
+          const files = Array.from(event.clipboardData?.files ?? []);
+          if (!files.length) return;
+          event.preventDefault();
+          addFiles(files);
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
@@ -925,26 +1328,33 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
       />
       <div className="wb-tools">
         <button
+          type="button" className="wb-chip icon" aria-label={t('attach.add')} title={t('attach.addHint')}
+          disabled={disabled || attachments.length >= MAX_ATTACHMENTS}
+          onClick={() => fileInput.current?.click()}
+        >
+          <Paperclip size={16} strokeWidth={1.8} aria-hidden />
+        </button>
+        <button
           type="button" className={`wb-chip ${picker ? 'on' : ''}`} aria-haspopup="dialog" aria-expanded={Boolean(picker)}
           onClick={() => setPicker((v) => v ? null : 'site')}
         >
-          <LayoutTemplate size={14} strokeWidth={1.8} aria-hidden />模板
+          <LayoutTemplate size={14} strokeWidth={1.8} aria-hidden />{t('composer.template')}
         </button>
         {incognito && (
           <button
             type="button" className={`wb-chip ${incognito.value ? 'on' : ''}`}
             aria-pressed={incognito.value}
-            title={incognito.value ? '无痕：这次对话不会读也不会写记忆，也不会被搜索到' : '无痕：这次对话不读写记忆、也不被搜索'}
+            title={incognito.value ? t('composer.incognitoOn') : t('composer.incognitoOff')}
             onClick={() => incognito.onChange(!incognito.value)}
           >
-            <EyeOff size={14} strokeWidth={1.8} aria-hidden />无痕
+            <EyeOff size={14} strokeWidth={1.8} aria-hidden />{t('composer.incognito')}
           </button>
         )}
         <span className="sp" />
-        <span className="wb-hint">Enter 发送 · Shift+Enter 换行</span>
+        <span className="wb-hint">{uploading ? t('attach.uploading') : failed ? t('attach.someFailed') : t('composer.hint')}</span>
         <button
-          type="button" className="wb-send btn-primary" aria-label={stopMode ? (stopping ? '正在停止…' : '停止') : '发送'}
-          disabled={stopMode ? stopping : disabled || sending || !text.trim()} onClick={() => void submit()}
+          type="button" className="wb-send btn-primary" aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
+          disabled={stopMode ? stopping : disabled || sending || !text.trim() || uploading || failed} onClick={() => void submit()}
         >
           {stopMode ? <Square size={11} fill="currentColor" aria-hidden /> : <ArrowUp size={15} strokeWidth={2.2} aria-hidden />}
         </button>
@@ -962,43 +1372,44 @@ export function PreviewPanel({ items, selected, onSelect, onClose }: {
   onSelect: (id: string) => void;
   onClose: () => void;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [unavailablePreview, setUnavailablePreview] = useState<string>();
   const imageUnavailable = Boolean(selected?.imageUrl && selected.imageUrl === unavailablePreview);
   const slideFiles = selected?.type === 'slides' ? selected.files : undefined;
   const isSlidesFile = Boolean(slideFiles?.length);
   const officeFileName = selected?.imageUrl && !isSlidesFile ? artifactFileName(selected.url, selected.title) : undefined;
   const slideFileName = slideFiles?.find((file) => file.kind === 'pptx')?.name;
-  const header = slideFileName ?? officeFileName ?? selected?.url.replace(/^https?:\/\//, '') ?? '产物预览';
+  const header = slideFileName ?? officeFileName ?? selected?.url.replace(/^https?:\/\//, '') ?? t('preview.title');
   return (
     <>
       <div className="wb-grab" />
       <div className="wb-pv-h">
         {items.length > 1 && selected ? (
-          <select aria-label="选择预览产物" value={selected.id} onChange={(event) => onSelect(event.target.value)}>
-            {items.map((item, index) => <option key={item.id} value={item.id}>{taskTypeNames[item.type]} · {index + 1}</option>)}
+          <select aria-label={t('preview.chooseAria')} value={selected.id} onChange={(event) => onSelect(event.target.value)}>
+            {items.map((item, index) => <option key={item.id} value={item.id}>{taskTypeName(item.type, lang)} · {index + 1}</option>)}
           </select>
         ) : null}
         <span className="u2" title={slideFileName ?? officeFileName}>{header}</span>
         {selected && !imageUnavailable && !isSlidesFile && (
-          <a className="icon-btn" href={selected.imageUrl ?? selected.url} target="_blank" rel="noopener noreferrer" aria-label="新窗口打开">
+          <a className="icon-btn" href={selected.imageUrl ?? selected.url} target="_blank" rel="noopener noreferrer" aria-label={t('preview.newWindow')}>
             <ExternalLink size={14} aria-hidden />
           </a>
         )}
-        <button type="button" className="icon-btn" aria-label="收起产物预览" onClick={onClose}><X size={15} aria-hidden /></button>
+        <button type="button" className="icon-btn" aria-label={t('preview.close')} onClick={onClose}><X size={15} aria-hidden /></button>
       </div>
       <div className="wb-pv-b">
-        {!selected ? <p className="wb-pv-empty">任务完成后，成果会显示在这里</p>
+        {!selected ? <p className="wb-pv-empty">{t('preview.empty')}</p>
           : selected.imageUrl
             ? imageUnavailable
-              ? <p className="wb-pv-empty" role="status">预览图无法加载，可下载原文件查看。</p>
-              : <div className="wb-office-preview" tabIndex={0} role="region" aria-label={`${taskTypeNames[selected.type]}预览图`}>
-                <img key={selected.imageUrl} src={selected.imageUrl} alt={`${taskTypeNames[selected.type]}预览：${slideFileName ?? officeFileName}`} onError={() => setUnavailablePreview(selected.imageUrl)} />
+              ? <p className="wb-pv-empty" role="status">{t('preview.imageFailed')}</p>
+              : <div className="wb-office-preview" tabIndex={0} role="region" aria-label={t('preview.regionAria', { type: taskTypeName(selected.type, lang) })}>
+                <img key={selected.imageUrl} src={selected.imageUrl} alt={t('preview.alt', { type: taskTypeName(selected.type, lang), name: slideFileName ?? officeFileName ?? '' })} onError={() => setUnavailablePreview(selected.imageUrl)} />
               </div>
             : isSlidesFile
-              ? <p className="wb-pv-empty" role="status">预览图无法加载，可下载 PPTX / PDF 查看。</p>
+              ? <p className="wb-pv-empty" role="status">{t('preview.filesFailed')}</p>
               : selected.type === 'video'
                 ? <video key={selected.url} src={selected.url} poster={selected.posterUrl} controls preload="metadata" />
-                : <iframe key={selected.url} src={selected.url} sandbox="allow-scripts" title={`${taskTypeNames[selected.type]}产物预览`} />}
+                : <iframe key={selected.url} src={selected.url} sandbox="allow-scripts" title={t('preview.iframeTitle', { type: taskTypeName(selected.type, lang) })} />}
       </div>
     </>
   );

@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MOONFOIL — Drop 07 液态金属</title>
+<style>
+:root{--void:#07060d;--ultra:#160b36;--cyan:#27f2ff;--pink:#ff2fb3;--lilac:#b79cff;--acid:#e8ff3a;--chrome:#f2f5fc;--steel:#a9b0c6;--holo:linear-gradient(115deg,#27f2ff 0%,#b79cff 42%,#ff2fb3 72%,#e8ff3a 100%)}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scrollbar-width:none;overflow-x:hidden}html::-webkit-scrollbar{display:none}
+body{background:var(--void);color:var(--chrome);font:400 17px/1.55 "Hanken Grotesk","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+.display{font-family:"Arial Black","Microsoft YaHei",sans-serif;font-weight:900;letter-spacing:-.02em;line-height:1.02}
+.mono{font-family:"IBM Plex Mono","Cascadia Mono",Consolas,monospace}
+.wrap{max-width:1320px;margin:0 auto;padding:0 40px}
+
+header{position:fixed;top:16px;left:50%;transform:translateX(-50%);width:calc(100% - 80px);max-width:1120px;height:56px;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:0 18px;border-radius:999px;background:rgba(14,12,26,.72);backdrop-filter:blur(16px);border:1px solid rgba(242,245,252,.18);transition:height .2s}
+header.small{height:48px}
+.brand{display:flex;align-items:center;gap:9px;font-family:"Arial Black",sans-serif;font-size:15px;letter-spacing:-.02em}
+.star{width:14px;height:14px;background:var(--cyan);clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%)}
+nav{display:flex;gap:24px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--steel)}
+nav a{color:inherit;text-decoration:none}nav a:hover{color:var(--chrome)}
+.head-right{display:flex;align-items:center;gap:14px}
+.clock-sm{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--steel);letter-spacing:.06em}
+.join{background:var(--holo);color:var(--void);border:0;border-radius:999px;padding:8px 16px;font-family:"Arial Black",sans-serif;font-size:11px;letter-spacing:.06em;cursor:pointer;text-decoration:none}
+
+.hero{position:relative;min-height:max(100vh,780px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:96px 0 80px;overflow:hidden}
+.glow1{position:absolute;inset:-20%;background:radial-gradient(circle at 18% 28%,rgba(39,242,255,.34),transparent 32%),radial-gradient(circle at 84% 66%,rgba(255,47,179,.38),transparent 36%),radial-gradient(circle at 56% 12%,rgba(183,156,255,.3),transparent 30%);animation:drift 18s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate(2%,-2%) scale(1.04)}}
+.floor{position:absolute;left:-20%;right:-20%;bottom:-10%;height:42%;background:
+  repeating-linear-gradient(90deg,rgba(183,156,255,.28) 0 1px,transparent 1px 70px),
+  repeating-linear-gradient(0deg,rgba(183,156,255,.18) 0 1px,transparent 1px 46px);
+  transform:perspective(500px) rotateX(62deg);transform-origin:bottom;mask:linear-gradient(180deg,transparent,#000 40%)}
+.stars{position:absolute;inset:0;pointer-events:none}
+.stars i{position:absolute;width:2px;height:2px;background:var(--chrome);opacity:.7;animation:tw 2.4s steps(3) infinite}
+.stars i:nth-child(1){left:12%;top:26%}.stars i:nth-child(2){left:82%;top:18%}.stars i:nth-child(3){left:72%;top:68%}.stars i:nth-child(4){left:24%;top:74%}.stars i:nth-child(5){left:48%;top:14%}.stars i:nth-child(6){left:90%;top:48%}
+@keyframes tw{50%{opacity:.15}}
+.hero-inner{position:relative;z-index:3;text-align:center;width:100%;max-width:1320px;padding:0 40px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(242,245,252,.24);border-radius:999px;padding:7px 14px;font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--lilac);margin-bottom:26px}
+.wordmark{position:relative;font-family:"Arial Black","Microsoft YaHei",sans-serif;font-weight:900;font-size:clamp(84px,12.2vw,182px);line-height:.85;letter-spacing:-.055em;text-transform:uppercase;background:var(--holo);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 10px 0 rgba(39,242,255,.12)) drop-shadow(0 20px 40px rgba(255,47,179,.22));transform:perspective(900px) rotateX(8deg);animation:shine 8s linear infinite;background-size:220% 220%}
+@keyframes shine{to{background-position:100% 50%}}
+.wordmark:before,.wordmark:after{content:attr(data-text);position:absolute;inset:0;z-index:-1;-webkit-text-stroke:2px rgba(242,245,252,.5);color:transparent}
+.wordmark:before{transform:translate(8px,10px)}
+.wordmark:after{transform:translate(18px,22px);opacity:.45;-webkit-text-stroke-width:1px}
+.subline{max-width:600px;margin:26px auto 26px;font-size:17px;color:var(--steel)}
+.subline b{color:var(--chrome);font-weight:500}
+.countdown{display:flex;justify-content:center;gap:12px;margin:8px 0 30px;flex-wrap:wrap}
+.cd{min-width:92px;padding:12px 14px 10px;border-radius:18px;background:rgba(14,12,26,.7);border:1px solid rgba(242,245,252,.22);backdrop-filter:blur(8px)}
+.cd b{display:block;font-family:"IBM Plex Mono",monospace;font-size:30px;font-weight:700;letter-spacing:-.04em;color:var(--chrome)}
+.cd small{display:block;font-family:"IBM Plex Mono",monospace;font-size:8px;letter-spacing:.14em;color:var(--steel);text-transform:uppercase;margin-top:2px}
+.hero-actions{display:flex;justify-content:center;gap:14px;flex-wrap:wrap}
+.cta{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 26px;border-radius:999px;background:var(--holo);color:var(--void);text-decoration:none;font-family:"Arial Black",sans-serif;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.ghost{display:inline-flex;align-items:center;padding:0 22px;border-radius:999px;border:1px solid rgba(242,245,252,.3);color:var(--chrome);text-decoration:none;font-family:"Arial Black",sans-serif;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.sticker{position:absolute;z-index:4;padding:8px 12px;font-family:"IBM Plex Mono",monospace;font-size:10px;font-weight:700;text-transform:uppercase;border:2px solid var(--chrome);transform:rotate(-8deg);box-shadow:4px 4px 0 var(--void);animation:bob 5s ease-in-out infinite}
+.sticker.s1{left:9%;top:34%;background:var(--acid);color:var(--void)}
+.sticker.s2{right:8%;top:58%;background:var(--pink);color:var(--void);transform:rotate(7deg);animation-delay:-2s}
+.sticker.s3{left:14%;bottom:16%;background:var(--cyan);color:var(--void);transform:rotate(-4deg);animation-delay:-3s}
+@keyframes bob{50%{transform:translateY(-6px) rotate(-4deg)}}
+
+.marquee{position:relative;z-index:5;height:72px;overflow:hidden;background:var(--holo);border-top:2px solid var(--void);border-bottom:2px solid var(--void);transform:rotate(-1.5deg) scale(1.02);margin-top:-24px}
+.marquee .track{display:flex;gap:40px;white-space:nowrap;align-items:center;height:100%;width:max-content;animation:mar 28s linear infinite;font-family:"Arial Black",sans-serif;font-size:26px;color:var(--void);text-transform:uppercase}
+.marquee .track span{display:flex;align-items:center;gap:40px}
+.marquee .track i{width:12px;height:12px;background:var(--void);clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%)}
+.marquee:hover .track{animation-play-state:paused}
+@keyframes mar{to{transform:translateX(-50%)}}
+
+section{padding:120px 0}
+.label{font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--lilac);margin-bottom:14px}
+h2{font-family:"Arial Black",sans-serif;font-weight:900;font-size:clamp(34px,5vw,72px);line-height:1.02;letter-spacing:-.02em;text-transform:uppercase;margin-bottom:16px}
+.sub{color:var(--steel);max-width:560px;margin-bottom:40px}
+.pieces{display:flex;gap:24px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}
+.piece{flex:0 0 340px;scroll-snap-align:start;border-radius:28px;border:1.5px solid rgba(169,176,198,.3);background:linear-gradient(180deg,#100c22,#07060d);padding:14px;position:relative;cursor:pointer;transition:transform .2s}
+.piece:hover{transform:translateY(-4px)}
+.photo{aspect-ratio:3/4;border-radius:20px;position:relative;overflow:hidden;background:radial-gradient(circle at 60% 30%,rgba(39,242,255,.35),transparent 45%),radial-gradient(circle at 30% 80%,rgba(255,47,179,.3),transparent 42%),#0b0917}
+.garment{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);width:58%;height:64%}
+.g1{background:linear-gradient(160deg,#f2f5fc,#a9b0c6 45%,#59627a);clip-path:polygon(22% 0,78% 0,100% 28%,82% 38%,86% 100%,14% 100%,18% 38%,0 28%)}
+.g2{background:linear-gradient(160deg,#27f2ff,#2a7d9e 60%,#0b3440);clip-path:polygon(30% 0,70% 0,88% 18%,76% 30%,94% 100%,6% 100%,24% 30%,12% 18%)}
+.g3{background:linear-gradient(160deg,#ff2fb3,#8d1461 60%,#3d0930);border-radius:50% 50% 44% 44%;width:48%;height:54%}
+.g4{background:linear-gradient(160deg,#f2f5fc,#b79cff 55%,#4a3b85);clip-path:polygon(50% 0,100% 32%,82% 100%,18% 100%,0 32%)}
+.piece .stk{position:absolute;right:18px;top:18px;background:var(--acid);color:var(--void);font-family:"IBM Plex Mono",monospace;font-size:9px;font-weight:700;padding:6px 9px;border:2px solid var(--void);transform:rotate(6deg);box-shadow:3px 3px 0 var(--void)}
+.piece h3{font-family:"Arial Black",sans-serif;font-size:20px;margin:14px 4px 2px;letter-spacing:-.02em}
+.piece .price{font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--steel);margin:0 4px}
+.stock{font-family:"IBM Plex Mono",monospace;font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);margin:10px 4px 4px;display:flex;align-items:center;gap:6px}
+.stock i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.stock.low{color:var(--pink)}
+
+.detail{background:var(--ultra)}
+.detail-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:56px;align-items:center}
+.window{border-radius:20px;background:#0b0a14;border:1.5px solid rgba(169,176,198,.35);overflow:hidden}
+.window .bar{height:34px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid rgba(169,176,198,.25);font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--steel)}
+.window .bar i{width:7px;height:7px;border-radius:50%;background:var(--pink)}
+.window .shot{aspect-ratio:4/3;background:radial-gradient(circle at 50% 50%,rgba(255,47,179,.25),transparent 55%),#080711;position:relative}
+.window .shot .garment{width:48%;height:66%}
+.thumbs{display:flex;gap:10px;margin-top:14px}
+.thumb{width:64px;height:64px;border-radius:12px;border:1px solid rgba(169,176,198,.3);background:#0b0a14;position:relative;cursor:pointer}
+.thumb.on{border-color:var(--cyan)}
+.thumb .garment{width:40%;height:52%}
+.piece-info .mono{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--steel)}
+.piece-info h2{font-size:clamp(34px,4.4vw,58px);margin:10px 0 8px}
+.price-big{font-family:"IBM Plex Mono",monospace;font-size:20px;color:var(--chrome);margin-bottom:16px}
+.piece-info p{color:var(--steel);font-size:15px;margin-bottom:20px;max-width:420px}
+.specs{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--steel);text-transform:uppercase;letter-spacing:.06em;margin-bottom:24px}
+.specs b{color:var(--chrome);font-weight:400}
+.sizes{display:flex;gap:8px;margin-bottom:18px}
+.size{width:56px;height:44px;border-radius:999px;border:1px solid rgba(169,176,198,.5);background:none;color:var(--chrome);font-family:"IBM Plex Mono",monospace;font-size:12px;cursor:pointer}
+.size.on{background:var(--holo);color:var(--void);border:0}
+.size.off{opacity:.25;text-decoration:line-through;cursor:not-allowed}
+.summary{font-family:"IBM Plex Mono",monospace;font-size:11px;color:var(--steel);margin-bottom:18px}
+.cta.small{min-height:44px;font-size:11px}
+
+.lookbook{display:flex;gap:16px;height:420px;overflow-x:auto}
+.tile{border-radius:28px;flex:1 0 300px;position:relative;overflow:hidden}
+.tile.photo-tile{background:radial-gradient(circle at 60% 30%,rgba(39,242,255,.3),transparent 45%),#0b0917}
+.tile.cyan{background:var(--cyan);color:var(--void);display:grid;place-items:center}
+.tile.pink{background:var(--pink);color:var(--void);display:grid;place-items:center}
+.tile .wire{width:130px;height:130px;border:1.5px solid currentColor;border-radius:50%;position:relative;opacity:.7}
+.tile .wire:before,.tile .wire:after{content:"";position:absolute;inset:0;border:1px solid currentColor;border-radius:50%;transform:scaleX(.4)}
+.tile .wire:after{transform:scaleY(.4)}
+.tile .note{position:absolute;left:20px;bottom:20px;font-family:"IBM Plex Mono",monospace;font-size:9px;letter-spacing:.1em;text-transform:uppercase}
+.tile .garment{width:44%;height:62%}
+
+.wait{background:var(--holo);color:var(--void)}
+.wait-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:center}
+.wait h2{font-size:clamp(38px,5.4vw,78px)}
+.wait p{max-width:460px;font-size:16px}
+.form-window{background:#0b0a14;border-radius:20px;padding:16px;color:var(--chrome);box-shadow:0 30px 70px rgba(0,0,0,.3)}
+.form-window .bar{display:flex;align-items:center;gap:8px;padding:4px 4px 12px;border-bottom:1px solid rgba(169,176,198,.25);font-family:"IBM Plex Mono",monospace;font-size:10px;color:var(--steel);margin-bottom:14px}
+.form-window .bar i{width:7px;height:7px;border-radius:50%;background:var(--cyan)}
+.sel{display:flex;gap:10px;align-items:center;padding:10px;border-radius:12px;background:#12101f;margin-bottom:12px;font-size:12px}
+.sel .mini{width:38px;height:44px;border-radius:8px;background:#1a1730;position:relative}
+.sel .mini .garment{width:60%;height:70%}
+.form-window input{width:100%;background:#12101f;border:1px solid rgba(169,176,198,.3);border-radius:16px;padding:12px 14px;color:var(--chrome);font:inherit;outline:none;margin-bottom:10px}
+.form-window input:focus{border-color:var(--cyan)}
+.form-window label{display:flex;gap:8px;align-items:center;font-size:11px;color:var(--steel);margin-bottom:14px}
+.form-window .cta{width:100%;border:0}
+.ticket{margin-top:14px;background:var(--chrome);color:var(--void);border-radius:14px;padding:14px;font-family:"IBM Plex Mono",monospace;font-size:11px;display:none;transform:rotate(-2deg)}
+.ticket.on{display:block}
+.ticket b{font-size:26px;display:block;letter-spacing:-.03em}
+.ticket small{display:block;color:#4d4766;margin-top:4px}
+
+.rules{background:var(--ultra)}
+.rules-grid{display:grid;grid-template-columns:.8fr 1.2fr;gap:60px;align-items:start}
+.rules-grid h2{font-size:clamp(34px,4.6vw,64px)}
+.wireglobe{width:180px;height:180px;border:1px solid var(--lilac);border-radius:50%;position:relative;margin-top:30px;opacity:.7}
+.wireglobe:before,.wireglobe:after{content:"";position:absolute;inset:0;border:1px solid var(--lilac);border-radius:50%;transform:scaleX(.4)}
+.wireglobe:after{transform:scaleY(.4)}
+.acc{border-top:1px solid rgba(183,156,255,.4)}
+.acc details{border-bottom:1px solid rgba(183,156,255,.4);padding:18px 0}
+.acc summary{cursor:pointer;list-style:none;font-family:"Arial Black",sans-serif;font-size:18px;display:flex;justify-content:space-between;letter-spacing:-.01em}
+.acc summary:after{content:"+";font-family:"IBM Plex Mono",monospace;font-weight:400}
+.acc details[open] summary:after{content:"×"}
+.acc p{color:var(--steel);font-size:14px;padding-top:10px;max-width:560px}
+footer{padding:80px 0 40px;border-top:1px solid rgba(242,245,252,.2);overflow:hidden}
+.giant{font-family:"Arial Black",sans-serif;font-size:11.6vw;line-height:.8;letter-spacing:-.05em;text-transform:uppercase;color:transparent;-webkit-text-stroke:1.5px var(--chrome);text-align:center;margin-bottom:50px}
+.foot-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:30px;font-size:12px;color:var(--steel)}
+.foot-grid b{display:block;color:var(--chrome);font-family:"IBM Plex Mono",monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px}
+@media(max-width:960px){
+  .wrap{padding:0 16px}
+  header{width:calc(100% - 24px);top:12px}
+  nav,.clock-sm{display:none}
+  .hero{padding-top:120px}
+  .wordmark{font-size:84px}
+  .sticker.s2{display:none}
+  .hero-inner{padding:0 16px}
+  section{padding:76px 0}
+  .detail-grid,.wait-grid,.rules-grid{grid-template-columns:1fr;gap:34px}
+  .piece{flex-basis:78vw}
+  .lookbook{height:420px}
+  .foot-grid{grid-template-columns:1fr}
+  .giant{font-size:17vw}
+}
+@media(prefers-reduced-motion:reduce){.glow1,.wordmark,.stars i,.sticker,.marquee .track{animation:none}}
+</style>
+</head>
+<body>
+<header id="hd"><div class="wrap" style="display:flex;align-items:center;justify-content:space-between;width:100%">
+  <div class="brand"><span class="star"></span>MOONFOIL</div>
+  <nav><a href="#pieces">单品</a><a href="#size">尺码</a><a href="#lookbook">造型</a><a href="#rules">规则</a></nav>
+  <div class="head-right"><span class="clock-sm" id="clockSm">03:14:22:09</span><a class="join" href="#waitlist">加入</a></div>
+</div></header>
+
+<section class="hero">
+  <div class="glow1"></div><div class="floor"></div><div class="stars"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="sticker s1">1 OF 200</div><div class="sticker s2">NO RESTOCK</div><div class="sticker s3">DROP 07</div>
+  <div class="hero-inner">
+    <div class="eyebrow">Drop 07 / 液态金属 · 四款 · 每款 200 件</div>
+    <div class="wordmark" data-text="MOONFOIL">MOONFOIL</div>
+    <p class="subline">四件单品，每款 <b>200</b> 件。在 <b>旧港</b> 裁剪，周六之前消失。</p>
+    <div class="countdown"><div class="cd"><b id="d">02</b><small>DAYS</small></div><div class="cd"><b id="h">05</b><small>HOURS</small></div><div class="cd"><b id="m">03</b><small>MINUTES</small></div><div class="cd"><b id="s">17</b><small>SECONDS</small></div></div>
+    <div class="hero-actions"><a class="cta" href="#waitlist">加入等待名单</a><a class="ghost" href="#pieces">看四件单品</a></div>
+  </div>
+</section>
+
+<div class="marquee"><div class="track">
+  <span>DROP 07 <i></i> 液态金属 <i></i> 1 OF 200 <i></i> 不补货 <i></i> 周五 17:00 <i></i> 上一季 4 分 12 秒售罄 <i></i> 旧港 <i></i></span>
+  <span>DROP 07 <i></i> 液态金属 <i></i> 1 OF 200 <i></i> 不补货 <i></i> 周五 17:00 <i></i> 上一季 4 分 12 秒售罄 <i></i> 旧港 <i></i></span>
+</div></div>
+
+<section id="pieces"><div class="wrap">
+  <div class="label">01 / THE PIECES</div>
+  <h2>四件。一批。不补货。</h2>
+  <p class="sub">每件手工编号，卖完就退役。拖动看，点开选。</p>
+  <div class="pieces">
+    <div class="piece" data-i="0"><div class="photo"><div class="garment g1"></div><span class="stk">1 OF 200</span></div><h3>余晖外壳</h3><div class="price">¥1,780</div><div class="stock"><i></i>有货</div></div>
+    <div class="piece" data-i="1"><div class="photo"><div class="garment g2"></div><span class="stk" style="background:var(--pink)">1 OF 200</span></div><h3>电流连衣裙</h3><div class="price">¥2,180</div><div class="stock low"><i></i>仅剩 2 件</div></div>
+    <div class="piece" data-i="2"><div class="photo"><div class="garment g3"></div><span class="stk" style="background:var(--cyan)">1 OF 200</span></div><h3>粉色气泡包</h3><div class="price">¥1,280</div><div class="stock"><i></i>有货</div></div>
+    <div class="piece" data-i="3"><div class="photo"><div class="garment g4"></div><span class="stk" style="background:var(--lilac)">1 OF 200</span></div><h3>铬色三角帽</h3><div class="price">¥680</div><div class="stock"><i></i>有货</div></div>
+  </div>
+</div></section>
+
+<section id="size" class="detail"><div class="wrap detail-grid">
+  <div>
+    <div class="window"><div class="bar"><i></i>afterglow.shell<span style="margin-left:auto">.view</span></div><div class="shot"><div class="garment g1" id="bigGarment"></div></div></div>
+    <div class="thumbs"><div class="thumb on" data-i="0"><div class="garment g1"></div></div><div class="thumb" data-i="1"><div class="garment g2"></div></div><div class="thumb" data-i="2"><div class="garment g3"></div></div><div class="thumb" data-i="3"><div class="garment g4"></div></div></div>
+  </div>
+  <div class="piece-info">
+    <div class="mono">PIECE 01 OF 04</div>
+    <h2 id="pName">余晖外壳</h2>
+    <div class="price-big" id="pPrice">¥1,780</div>
+    <p id="pDesc">一件短款金属感外套，肩线硬，下摆收。夜里看起来像刚冷却的铬。</p>
+    <div class="specs"><div>面料 <b>再生尼龙</b></div><div>产地 <b>旧港</b></div><div>版型 <b>短款</b></div><div>洗护 <b>冷水手洗</b></div></div>
+    <div class="sizes"><button class="size on">XS</button><button class="size">S</button><button class="size">M</button><button class="size off">L</button><button class="size off">XL</button></div>
+    <div class="summary" id="sum">已选：余晖外壳 · S · ¥1,780</div>
+    <a class="cta small" href="#waitlist">加入等待名单</a>
+  </div>
+</div></section>
+
+<section id="lookbook"><div class="wrap">
+  <div class="label">02 / LOOKBOOK</div>
+  <h2>拍在打烊之后。</h2>
+  <p class="sub">两块色板、两张夜里的照片。没有闪光灯，两盏色片，一个晚上。</p>
+  <div class="lookbook">
+    <div class="tile photo-tile"><div class="garment g1"></div><span class="note">LOOK 01 / NO FLASH</span></div>
+    <div class="tile cyan"><div class="wire"></div><span class="note">FIELD NOTE 07 / TWO GELS</span></div>
+    <div class="tile photo-tile"><div class="garment g2"></div><span class="note">LOOK 02 / AFTER HOURS</span></div>
+    <div class="tile pink"><div class="garment g3"></div><span class="note">CREDIT / MOONFOIL 07</span></div>
+  </div>
+</div></section>
+
+<section id="waitlist" class="wait"><div class="wrap wait-grid">
+  <div><div class="label" style="color:#160b36">03 / THE LINE</div><h2>在倒计时归零前，<br>排上队。</h2><p>已有 3,482 人在你前面。等待名单会在 16:45 提前 15 分钟开放，其他人 17:00 才能进。</p></div>
+  <div>
+    <div class="form-window">
+      <div class="bar"><i></i>join_the_line</div>
+      <div class="sel"><div class="mini"><div class="garment g1" id="miniG"></div></div><div><b id="selName">余晖外壳</b><br><span id="selSize">S · ¥1,780</span></div></div>
+      <input id="mail" type="email" placeholder="you@example.com">
+      <label><input type="checkbox"> 我知道这是一个演示，不产生真实订单</label>
+      <button class="cta" id="joinBtn">拿到我的队列号</button>
+      <div class="ticket" id="ticket"><b id="ticketNo">#3483</b><small>你在队列里 · DROP 07 · 周五 17:00</small><small>截图保存 · 演示票据</small></div>
+    </div>
+  </div>
+</div></section>
+
+<section id="rules" class="rules"><div class="wrap rules-grid">
+  <div><div class="label">04 / RULES</div><h2>规则。</h2><div class="wireglobe"></div></div>
+  <div class="acc">
+    <details open><summary>什么时候开售？</summary><p>周五 17:00。等待名单 16:45 提前进；其他人等倒计时归零。</p></details>
+    <details><summary>可以多买吗？</summary><p>每个邮箱每款限一个尺码，最多四款。没有人能一次清空。</p></details>
+    <details><summary>尺码怎么选？</summary><p>按上面的尺码表；缺货尺码会划掉，不补。</p></details>
+    <details><summary>怎么取货？</summary><p>周六 11:00—16:00 到旧港工作室自取，或加 ¥30 同城配送。</p></details>
+  </div>
+</div></section>
+<footer><div class="wrap"><div class="giant">MOONFOIL</div><div class="foot-grid"><div><b>STUDIO</b>旧港 3F · 412 Tinsel Alley<br>周六 11:00—16:00 取货</div><div><b>CONTACT</b>hello@moonfoil.example<br>只接受文字消息</div><div><b>DEMO</b>演示站 · 不产生真实订单<br>没有真实库存或支付</div></div></div></footer>
+
+<script>
+const hd=document.getElementById('hd');
+addEventListener('scroll',()=>hd.classList.toggle('small',scrollY>80),{passive:true});
+// countdown to next Friday 17:00 local
+function nextDrop(){const n=new Date();const d=new Date(n);d.setHours(17,0,0,0);const day=d.getDay();let add=(5-day+7)%7;if(add===0&&n>d)add=7;d.setDate(d.getDate()+add);return d}
+let drop=nextDrop();
+function pad(n){return String(n).padStart(2,'0')}
+function tick(){
+  let ms=drop-new Date();if(ms<0){drop=nextDrop();ms=drop-new Date()}
+  const s=Math.floor(ms/1000),dd=Math.floor(s/86400),hh=Math.floor(s%86400/3600),mm=Math.floor(s%3600/60),ss=s%60;
+  document.getElementById('d').textContent=pad(dd);document.getElementById('h').textContent=pad(hh);document.getElementById('m').textContent=pad(mm);document.getElementById('s').textContent=pad(ss);
+  document.getElementById('clockSm').textContent=pad(dd)+':'+pad(hh)+':'+pad(mm)+':'+pad(ss);
+}
+setInterval(tick,1000);tick();
+const data=[
+ {name:'余晖外壳',price:'¥1,780',g:'g1',desc:'一件短款金属感外套，肩线硬，下摆收。夜里看起来像刚冷却的铬。'},
+ {name:'电流连衣裙',price:'¥2,180',g:'g2',desc:'贴身剪裁，侧面有一道青色反光。走动时会像信号一样闪。'},
+ {name:'粉色气泡包',price:'¥1,280',g:'g3',desc:'一个圆鼓鼓的小包，表面是粉色高光皮革。装得下手机、卡和一支唇膏。'},
+ {name:'铬色三角帽',price:'¥680',g:'g4',desc:'三角锥形的帽子，镜面铬色。戴上它，你会比现场任何灯都亮。'}
+];
+let active=0,size='S';
+function selectPiece(i){
+  active=i;const p=data[i];
+  document.getElementById('pName').textContent=p.name;
+  document.getElementById('pPrice').textContent=p.price;
+  document.getElementById('pDesc').textContent=p.desc;
+  document.getElementById('bigGarment').className='garment '+p.g;
+  document.getElementById('miniG').className='garment '+p.g;
+  document.getElementById('selName').textContent=p.name;
+  document.querySelector('.piece-info .mono').textContent='PIECE '+pad(i+1)+' OF 04';
+  document.querySelectorAll('.thumb').forEach((t,k)=>t.classList.toggle('on',k===i));
+  document.getElementById('sum').textContent='已选：'+p.name+' · '+size+' · '+p.price;
+}
+document.querySelectorAll('.piece').forEach(el=>el.onclick=()=>{selectPiece(+el.dataset.i);scrollTo({top:document.getElementById('size').offsetTop,behavior:'smooth'})});
+document.querySelectorAll('.thumb').forEach(t=>t.onclick=()=>selectPiece(+t.dataset.i));
+document.querySelectorAll('.size').forEach(b=>b.onclick=()=>{if(b.classList.contains('off'))return;document.querySelectorAll('.size').forEach(x=>x.classList.remove('on'));b.classList.add('on');size=b.textContent;document.getElementById('sum').textContent='已选：'+data[active].name+' · '+size+' · '+data[active].price;document.getElementById('selSize').textContent=size+' · '+data[active].price});
+document.getElementById('joinBtn').onclick=()=>{
+  const t=document.getElementById('ticket');t.classList.add('on');
+  document.getElementById('ticketNo').textContent='#'+(3483+Math.floor(Math.random()*40));
+  try{localStorage.setItem('moonfoil-line',JSON.stringify({piece:data[active].name,size}))}catch(e){}
+};
+</script>
+</body>
+</html>

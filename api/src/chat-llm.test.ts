@@ -1,7 +1,7 @@
 // 对话回合 LLM 客户端的单测（issue #43）。用假 fetch 喂 SSE，不碰网络。
 import { describe, expect, it, vi } from 'vitest';
 import { BUILD_TYPES } from '@fcloud/shared';
-import { ChatLlmError, buildToolSchema, runChatTurn } from './chat-llm.js';
+import { ChatLlmError, buildToolSchema, runChatTurn, toolSchemaFor } from './chat-llm.js';
 
 /** 把一串 chunk 对象拼成 SSE 文本。 */
 function sse(chunks: Array<Record<string, unknown>>, opts: { done?: boolean } = {}): string {
@@ -93,6 +93,69 @@ describe('runChatTurn：纯文字（不调 build）', () => {
   });
 });
 
+describe('runChatTurn：多模态 content（2026-12 视觉输入）', () => {
+  it('无图时 content 仍是字符串（旧格式不变）', async () => {
+    stubFetch(sse([delta('ok')]));
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runChatTurn({
+      ...base,
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: '你好' },
+      ],
+    });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(body.messages.map((m) => m.content)).toEqual(['sys', '你好']);
+    expect(typeof body.messages[1]!.content).toBe('string');
+    vi.unstubAllGlobals();
+  });
+
+  it('有图时 content 是数组，包含 text + image_url 且原样序列化', async () => {
+    stubFetch(sse([delta('图里是一只猫')]));
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runChatTurn({
+      ...base,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '这是什么？' },
+            { type: 'image_url', image_url: { url: 'https://files.example.test/a.png?sig=x' } },
+          ],
+        },
+      ],
+    });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: Array<{ type: string; image_url?: { url: string } }> }>;
+    };
+    expect(Array.isArray(body.messages[0]!.content)).toBe(true);
+    expect(body.messages[0]!.content[0]).toEqual({ type: 'text', text: '这是什么？' });
+    expect(body.messages[0]!.content[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'https://files.example.test/a.png?sig=x' },
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('请求失败时 errored 响应 / 日志不包含图片 URL', async () => {
+    const url = 'https://files.example.test/private.png?sig=secret';
+    stubFetch('boom', { status: 400 });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await expect(
+      runChatTurn({ ...base, messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'image_url', image_url: { url } }] }] }),
+    ).rejects.toBeInstanceOf(ChatLlmError);
+    // chat-llm 本身不打印请求体；这条断言防的是以后有人加 debug 日志把 URL 带出去。
+    expect(JSON.stringify(log.mock.calls)).not.toContain(url);
+    expect(JSON.stringify(info.mock.calls)).not.toContain(url);
+    log.mockRestore();
+    info.mockRestore();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('runChatTurn：调用 build', () => {
   it('解析出 type + brief', async () => {
     stubFetch(
@@ -164,6 +227,24 @@ describe('runChatTurn：错误路径', () => {
       }),
     );
     await expect(runChatTurn({ ...base, messages: [], timeoutMs: 50 })).rejects.toThrow(/超时/);
+    vi.unstubAllGlobals();
+  });
+
+  it('静默超时：连续 N 个毫秒没有任何 chunk 才 abort（默认保护，不是整回合墙钟）', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+            { once: true },
+          );
+        });
+      }),
+    );
+    await expect(runChatTurn({ ...base, messages: [], silenceTimeoutMs: 50 }))
+      .rejects.toThrow(/无数据|静默/);
     vi.unstubAllGlobals();
   });
 
@@ -280,5 +361,49 @@ describe('runChatTurn：线上网关的分片格式（id 只在首个分片）',
       { name: 'remember', call: { topic: '工作', content: '做跨境电商' } },
       { name: 'remember', call: { topic: '风格', content: '喜欢深色简洁' } },
     ]);
+  });
+});
+
+describe('聊天侧联网工具（保守）', () => {
+  it('web_search schema 最多 5 条，web_fetch 必填 url', () => {
+    const search = toolSchemaFor('web_search') as {
+      function: { name: string; description: string; parameters: { properties: { count: { maximum: number } } } };
+    };
+    expect(search.function.name).toBe('web_search');
+    expect(search.function.description).toContain('最多 5 条');
+    expect(search.function.parameters.properties.count.maximum).toBe(5);
+
+    const fetch = toolSchemaFor('web_fetch') as {
+      function: { name: string; parameters: { required: string[]; properties: { url: unknown } } };
+    };
+    expect(fetch.function.name).toBe('web_fetch');
+    expect(fetch.function.parameters.required).toEqual(['url']);
+  });
+
+  it('解析 web_search 参数，count 超过 5 会被夹到 5', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_search', arguments: '{"query":"anthropic research","count":9}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '查一下' }], tools: ['web_search'] });
+    expect(out.toolCalls).toEqual([{ name: 'web_search', call: { query: 'anthropic research', count: 5 } }]);
+  });
+
+  it('解析 web_fetch 的 url', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_fetch', arguments: '{"url":"https://example.com/a"}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '读一下' }], tools: ['web_fetch'] });
+    expect(out.toolCalls).toEqual([{ name: 'web_fetch', call: { url: 'https://example.com/a' } }]);
+  });
+
+  it('工具不在 allowed 列表时忽略，不会偷偷联网', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'web_search', arguments: '{"query":"x"}' }]),
+      { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['build'] });
+    expect(out.toolCalls).toEqual([]);
   });
 });

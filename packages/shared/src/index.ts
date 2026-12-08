@@ -113,6 +113,12 @@ export const REDIS_KEYS = {
    * 带 TTL（到次日 UTC 零点 + 1 小时），跨天自动过期，不需要定时清理。
    */
   tokensDailyPerUser: (yyyymmdd: string, userId: number | string) => `tokens:${yyyymmdd}:u:${userId}`,
+  /**
+   * 该会话当前正在跑的对话回合（issue #43 刷新续接）。
+   * 值 = turnId，TTL `LIMITS.turnActiveTtlSeconds`（崩溃兜底）。回合结束时由 api
+   * compare-and-delete（只有值仍是本回合才删），避免旧回合删掉新回合的指针。
+   */
+  turnActive: (conversationId: string) => `turn-active:${conversationId}`,
 } as const;
 
 export const LIMITS = {
@@ -123,6 +129,17 @@ export const LIMITS = {
   progressLogTtlSeconds: 24 * 3600,
   logTextMax: 2000,
   uploadMaxBytes: 50 * 1024 * 1024,
+  /**
+   * 一条消息最多带几个附件（2026-12 上传功能）。api 提交时校验，web 输入框按同一个数限制。
+   * 放 shared 是为了两边不会各写一个 8 然后漂移。
+   */
+  maxUploadsPerMessage: 8,
+  /**
+   * `turn-active:<conversationId>` 的 TTL（秒）：2 小时。
+   * 正常结束会主动删除；这只是 api 崩溃 / Redis 连接中断时的兜底，
+   * 不能让一个僵死的指针永远把刷新后的用户接到旧回合上。
+   */
+  turnActiveTtlSeconds: 2 * 3600,
   /**
    * 按用户每日 token 计数的键在「次日 UTC 零点」之后还留多久（issue #77）。
    * 留 1 小时是为了让跨天边界附近的请求仍能读到当天的值，而不是零点一到就丢。

@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY api/package.json ./api/
 COPY packages/shared/package.json ./packages/shared/
+COPY packages/web-tools/package.json ./packages/web-tools/
 COPY worker/package.json ./worker/
 COPY web/package.json ./web/
 
@@ -12,6 +13,7 @@ COPY tsconfig.base.json ./
 COPY api/tsconfig.json api/tsup.config.ts ./api/
 COPY api/src ./api/src
 COPY packages/shared/src ./packages/shared/src
+COPY packages/web-tools/src ./packages/web-tools/src
 RUN npm run -w api build
 
 FROM manifests AS runtime

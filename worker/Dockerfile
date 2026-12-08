@@ -17,6 +17,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY api/package.json ./api/
 COPY packages/shared/package.json ./packages/shared/
+COPY packages/web-tools/package.json ./packages/web-tools/
 COPY worker/package.json ./worker/
 COPY web/package.json ./web/
 
@@ -24,6 +25,7 @@ FROM manifests AS build
 RUN npm ci
 COPY tsconfig.base.json ./
 COPY packages/shared/src ./packages/shared/src
+COPY packages/web-tools/src ./packages/web-tools/src
 COPY worker/tsconfig.json worker/tsup.config.ts ./worker/
 COPY worker/src ./worker/src
 # tsup 把 @fcloud/shared 一起打包进 worker/dist，所以运行阶段不再需要 shared

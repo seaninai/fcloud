@@ -23,6 +23,7 @@ import { closeRabbitmq } from './rabbitmq.js';
 import { closeRedis, getRedis } from './redis.js';
 import { taskColumns } from './task-data.js';
 import type { TaskRow } from './task-data.js';
+import { createMysqlUploadStore } from './uploads.js';
 import { normalizeEmail } from './users.js';
 
 /** 压测只提交这四类任务（与 scripts/stress 的 --mix 一致）。 */
@@ -138,6 +139,9 @@ async function submit(env: NodeJS.ProcessEnv, args: Args): Promise<void> {
       llm: config.llm,
       dailyTokenBudget: config.dailyTokenBudget,
       dailyTokenBudgetPerUser: config.dailyTokenBudgetPerUser,
+      // 压测直接建任务（submitMessage），不跑对话回合；附件链按「未配置 S3」传，
+      // 只是满足必填参数，不会触发任何签名。
+      uploads: { store: createMysqlUploadStore(mysql), signer: null },
     };
     const { task } = await submitMessage(
       options,

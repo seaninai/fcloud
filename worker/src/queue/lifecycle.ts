@@ -66,6 +66,11 @@ export interface LifecycleDeps {
   filesBaseUrl: string;
   agent: { maxTurns: number; maxTokens: number; maxDurationMs: number; contextWindow: number; maxOutputTokens: number };
   /**
+   * web_search 后端策略（WEB_SEARCH_360 / WEB_SEARCH_TOTAL_TIMEOUT_MS）。
+   * 不传就走安全默认：360 关闭、40s 硬上限（单测 / 老调用方）。
+   */
+  webSearch?: { thirdPartyFallback: boolean; totalTimeoutMs: number };
+  /**
    * 单个用户每日 token 额度（issue #77）。不传则不检查（老调用方 / 单测）。
    * 超额时只把**这个用户**的任务写 failed，不暂停消费者。
    */
@@ -261,6 +266,27 @@ export function createLifecycle(deps: LifecycleDeps) {
     await progress.status('running');
 
     let sandbox: Sandbox | null = null;
+    /** 用户取消的即时信号：打断正在进行的 LLM 请求 / 工具，不只是等下一轮检查。 */
+    const cancelCtl = new AbortController();
+    let cancelDestroyStarted = false;
+    let cancelWatch: ReturnType<typeof setInterval> | undefined;
+    const startCancelWatch = (): void => {
+      cancelWatch = setInterval(() => {
+        void deps.redis.isCanceled(taskId).then((canceled) => {
+          if (!canceled || cancelCtl.signal.aborted) return;
+          cancelCtl.abort();
+          if (sandbox && !cancelDestroyStarted) {
+            cancelDestroyStarted = true;
+            // 正在跑的 exec 只有把沙箱销毁才会真正断开（kubectl exec 本身不杀远端进程）。
+            void sandbox.destroy().catch((e: unknown) => {
+              logger.warn(`任务 ${taskId} 取消时销毁沙箱失败：${(e as Error).message}`);
+            });
+          }
+        }).catch(() => {
+          // Redis 抖动不影响任务；下一轮 agent 检查还会再查一次
+        });
+      }, 1000);
+    };
     let result: RunAgentResult | null = null;
     /** issue #110：三个采样点（agent 前 / 验收前 / 结束前），读不到就是 null。 */
     let usageStart: SandboxSample | null = null;
@@ -321,6 +347,7 @@ export function createLifecycle(deps: LifecycleDeps) {
     /** issue #141：排水只提示一次，避免每轮退避都刷一条进度。 */
     let drainedNotified = false;
     try {
+      startCancelWatch();
       // 3. 建沙箱（issue #109：容量不足时**原地等**，不 ack、不退回队尾）
       //    onProgress 只在慢启动时被调用（issue #66：线上首次拉沙箱镜像要几分钟）。
       //    用 step 发出去，前端时间线上就是一行「首次准备运行环境，正在下载沙箱镜像…」，
@@ -452,8 +479,10 @@ export function createLifecycle(deps: LifecycleDeps) {
         maxDurationMs: deps.agent.maxDurationMs,
         contextWindow: deps.agent.contextWindow,
         maxOutputTokens: deps.agent.maxOutputTokens,
+        webSearch: deps.webSearch,
         artifactDir: ARTIFACT_DIR,
         signal,
+        cancelSignal: cancelCtl.signal,
         onEvent: (e) => void progress.fromAgent(e),
         isCanceled: () => deps.redis.isCanceled(taskId),
         // issue #115：exec 工具耗时 >5s 时补记一行 exec_heavy（recordOp 内部不抛）
@@ -560,6 +589,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           maxOutputTokens: deps.agent.maxOutputTokens,
           artifactDir: ARTIFACT_DIR,
           signal,
+          cancelSignal: cancelCtl.signal,
           onEvent: (e) => void progress.fromAgent(e),
           isCanceled: () => deps.redis.isCanceled(taskId),
           recordOp: (op) => ops.recordOp({ ...op, taskId }),
@@ -781,6 +811,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       ack();
       return { outcome: 'failed', reason: human };
     } finally {
+      if (cancelWatch) clearInterval(cancelWatch);
       if (sandbox) {
         try {
           await sandbox.destroy();
