@@ -183,10 +183,11 @@ describe('runChatWebTool：次数与结果', () => {
 
   it('60 秒回合预算到期后不再请求，并保留单次搜索已收集结果', async () => {
     const bing = '<li class="b_algo"><h2><a href="https://example.com/alpha">alpha only</a></h2><p>alpha data</p></li>';
-    const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string) => {
       if (url.includes('bing.com')) return html(bing);
       return new Promise<Response>(() => {});
     });
+    const fetchImpl: FetchLike = fetchMock;
     const usage = createChatWebUsage(100);
     const first = await runChatWebTool(
       { name: 'web_search', call: { query: 'alpha beta gamma', count: 1 } },
@@ -195,7 +196,7 @@ describe('runChatWebTool：次数与结果', () => {
     );
     expect(first.text).toContain('https://example.com/alpha');
     expect(first.text).toContain('搜索总超时');
-    const backendCalls = fetchImpl.mock.calls.length;
+    const backendCalls = fetchMock.mock.calls.length;
 
     const afterBudget = await runChatWebTool(
       { name: 'web_search', call: { query: 'alpha beta gamma followup', count: 1 } },
@@ -203,7 +204,7 @@ describe('runChatWebTool：次数与结果', () => {
       { fetchImpl, thirdPartyFallback: false },
     );
     expect(afterBudget.text).toContain('搜索预算已用完');
-    expect(fetchImpl).toHaveBeenCalledTimes(backendCalls);
+    expect(fetchMock).toHaveBeenCalledTimes(backendCalls);
     expect(usage.searches).toBe(1);
   });
 

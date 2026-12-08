@@ -18,6 +18,7 @@ import { assertUploadsOwned } from './uploads.js';
 import { forgetTurnActive, markTurnActive, readActiveTurnId } from './turn-active.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import type { EffectiveUserLimits } from './user-limits.js';
+import type { FetchLike } from '@fcloud/web-tools';
 import { safeId } from './users.js';
 
 export interface ConversationOptions {
@@ -44,8 +45,8 @@ export interface ConversationOptions {
   context?: { contextWindow?: number; historyBudgetRatio?: number };
   /** e2e：脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
-  /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
-  webSearch?: { thirdPartyFallback?: boolean };
+  /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）；fetchImpl 仅供显式启用的压测替身。 */
+  webSearch?: { thirdPartyFallback?: boolean; fetchImpl?: FetchLike };
   /**
    * 聊天视觉输入（2026-12）：上传元数据仓储 + 预签名 GET 签名器。
    * **必填**（#97 的教训：可选项漏传会静默退化）。没配 S3 时传 `{ ...store, signer: null }`，
@@ -505,6 +506,7 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
         dailyTokenBudget: options.dailyTokenBudget,
         ...(options.context ? { context: options.context } : {}),
         ...(options.fakeLlm !== undefined ? { fakeLlm: options.fakeLlm } : {}),
+        ...(options.webSearch ? { webSearch: options.webSearch } : {}),
       },
       request.log,
       {

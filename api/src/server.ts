@@ -17,6 +17,7 @@ import { registerOpsRoutes } from './admin-ops.js';
 import { registerHeavyTokenRoutes } from './admin-heavy-tokens.js';
 import { registerAuthRoutes } from './auth.js';
 import type { ApiConfig } from './config.js';
+import type { FetchLike } from '@fcloud/web-tools';
 import { registerConversationTaskRoutes } from './conversations.js';
 import { registerMemoryRoutes } from './memory-routes.js';
 import { registerProgressRoutes } from './progress.js';
@@ -30,6 +31,11 @@ export interface ServerDeps {
   redis: Redis;
   /** e2e：脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
+  /**
+   * 压测专用假搜索（只有 NODE_ENV=test 且 CHAT_WEB_FAKE=1 时才由 main() 注入）。
+   * 不传时完全沿用 config.webSearch（生产路径不变）。
+   */
+  webSearch?: { thirdPartyFallback?: boolean; fetchImpl?: FetchLike };
   /**
    * readyz 的 RabbitMQ 探针。生产传 checkRabbitmq(amqpUrl)；单测不传时用 no-op，
    * 这样接线测试不需要真 broker 也能把整个应用装起来。
@@ -79,7 +85,7 @@ export function buildServer(
     dailyTokenBudgetPerUser: config.dailyTokenBudgetPerUser,
     ...(config.context ? { context: config.context } : {}),
     ...(deps.fakeLlm ? { fakeLlm: true } : {}),
-    webSearch: config.webSearch,
+    webSearch: deps.webSearch ?? config.webSearch,
     // 2026-12 视觉输入：uploadIds → uploads 表 → 预签名 GET → image_url
     uploads: { store: uploadStore, signer: uploadSigner },
   });

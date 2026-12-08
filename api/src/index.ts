@@ -1,6 +1,7 @@
 import { ConfigurationError, loadLocalEnvironment, parseApiConfig } from './config.js';
 import { createMysqlPool } from './mysql.js';
 import { assertProviderAllowed, isFakeChatEnabled } from './fake-chat.js';
+import { createFakeSearchFetch, isChatWebFakeEnabled } from './chat-web-fake.js';
 import { checkRabbitmq, closeRabbitmq } from './rabbitmq.js';
 import { closeRedis, getRedis } from './redis.js';
 import { buildServer } from './server.js';
@@ -12,6 +13,11 @@ async function main(): Promise<void> {
   // review 意见 4：LLM_PROVIDER=fake 只在 NODE_ENV=test 生效；拼错或生产误用直接拒绝启动
   assertProviderAllowed(process.env);
   const fakeLlm = isFakeChatEnabled(process.env);
+  // 压测专用：只有 NODE_ENV=test 且 CHAT_WEB_FAKE=1 才注入假搜索 fetch，绝不访问网络。
+  const fakeWebSearch = isChatWebFakeEnabled(process.env);
+  const webSearch = fakeWebSearch
+    ? { ...config.webSearch, fetchImpl: createFakeSearchFetch() }
+    : config.webSearch;
   const mysql = createMysqlPool(config.mysqlUrl);
   const redis = getRedis(config.redisUrl);
   // 路由装配在 server.ts 的 buildServer() 里（issue #97：注册逻辑必须能被接线测试覆盖）。
@@ -23,6 +29,7 @@ async function main(): Promise<void> {
       redis,
       rabbitmqCheck: () => checkRabbitmq(config.amqpUrl),
       ...(fakeLlm ? { fakeLlm: true } : {}),
+      ...(fakeWebSearch ? { webSearch } : {}),
     },
     true,
   );

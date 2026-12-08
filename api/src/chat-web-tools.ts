@@ -34,7 +34,7 @@ export interface ChatWebUsage {
   searchBudgetExpired?: boolean;
 }
 
-export function createChatWebUsage(searchBudgetMs = CHAT_WEB_LIMITS.searchTurnTimeoutMs): ChatWebUsage {
+export function createChatWebUsage(searchBudgetMs: number = CHAT_WEB_LIMITS.searchTurnTimeoutMs): ChatWebUsage {
   return { searches: 0, fetches: 0, searchBudgetMs };
 }
 

@@ -33,6 +33,7 @@ import {
 import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
+import type { FetchLike } from '@fcloud/web-tools';
 import { clearTurnActive } from './turn-active.js';
 
 export interface TurnJob {
@@ -70,7 +71,7 @@ export interface TurnRunnerOptions {
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
   /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
-  webSearch?: { thirdPartyFallback?: boolean };
+  webSearch?: { thirdPartyFallback?: boolean; fetchImpl?: FetchLike };
   /**
    * 聊天视觉输入（2026-12）：按 uploadIds 查 uploads 表 + 签预签名 GET。
    * 不传 / signer=null（没配 S3）时只走文字，不崩。
@@ -416,6 +417,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
             return runChatWebTool(call, webUsage, {
               log,
               thirdPartyFallback: opts.webSearch?.thirdPartyFallback === true,
+              ...(opts.webSearch?.fetchImpl ? { fetchImpl: opts.webSearch.fetchImpl } : {}),
               onActivity: (text) => void emitter.thought({ ms: Date.now() - startedAt, text, live: true }),
             });
           }
