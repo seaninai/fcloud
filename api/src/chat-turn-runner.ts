@@ -14,6 +14,7 @@ import type { Redis } from 'ioredis';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { ulid } from 'ulid';
 import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
+import { resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
 import { buildAnnouncement, createTurnEmitter, historyEntries, runTurn, type ToolSource } from './chat-turn.js';
 import { budgetHistory, historyBudget } from './history-budget.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
@@ -40,6 +41,8 @@ export interface TurnJob {
   messageId: string;
   userId: number;
   text: string;
+  /** 这条用户消息附带的附件 id（2026-12 视觉输入）。消息库里只存 id，回合里再查表签名。 */
+  uploadIds?: string[];
   taskTypeHint?: BuildType;
 }
 
@@ -68,6 +71,11 @@ export interface TurnRunnerOptions {
   fakeLlm?: boolean;
   /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
   webSearch?: { thirdPartyFallback?: boolean };
+  /**
+   * 聊天视觉输入（2026-12）：按 uploadIds 查 uploads 表 + 签预签名 GET。
+   * 不传 / signer=null（没配 S3）时只走文字，不崩。
+   */
+  uploads?: ChatUploadsDeps | null;
   /** 兼容旧调用；线上保护由 chat-llm 的静默看门狗（CHAT_SILENCE_TIMEOUT_MS，默认 180s）负责。 */
   timeoutMs?: number;
 }
@@ -359,7 +367,17 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     });
     // issue #74：历史按预算裁剪（较早轮次换成确定性摘要），不再全量发给模型。
     // 注意本轮用户消息在提交时已落库，readHistoryForTurn 里会先去掉它，避免重复。
-    const historyResult = await readHistoryForTurn(opts, job);
+    // 2026-12 视觉输入：同时解析本轮的 uploadIds（查 uploads 表 → 签预签名 GET）。
+    // 两件事互不依赖，并行做；附件失败不影响文字回合。
+    const [historyResult, attachments] = await Promise.all([
+      readHistoryForTurn(opts, job),
+      resolveChatAttachments({
+        uploads: opts.uploads ?? null,
+        userId: job.userId,
+        uploadIds: job.uploadIds ?? [],
+        log,
+      }),
+    ]);
     if (historyResult.dropped > 0) {
       log.info(
         {
@@ -371,6 +389,13 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         'Chat history trimmed to budget',
       );
     }
+    // 只记张数，不记 URL / 文件名（预签名 URL 等同临时凭据）
+    if ((job.uploadIds?.length ?? 0) > 0) {
+      log.info(
+        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, skipped: attachments.skippedCount },
+        'Chat turn attachments',
+      );
+    }
     let sources: ToolSource[] = [];
     const webUsage: ChatWebUsage = { searches: 0, fetches: 0 };
     const outcome = await runTurn(
@@ -379,6 +404,9 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         turnId: job.turnId,
         history: historyResult.history,
         userText: job.text,
+        ...(attachments.imageCount > 0 || attachments.note
+          ? { userAttachments: { images: attachments.images, ...(attachments.note ? { note: attachments.note } : {}) } }
+          : {}),
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
         tools: chatToolsFor(memoryContext),

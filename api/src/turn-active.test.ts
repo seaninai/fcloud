@@ -144,6 +144,8 @@ function appWith(mysql: Pool, redis: Redis): FastifyInstance {
     llm: { baseUrl: 'http://unused', apiKey: 'unused', model: 'unused', maxOutputTokens: 1 },
     dailyTokenBudget: 1,
     dailyTokenBudgetPerUser: 1,
+    // 本文件只验证 turn-active 指针，不跑真实对话回合；附件链按「无 S3」挂载。
+    uploads: { store: { list: async () => [] }, signer: null },
   });
   return app;
 }

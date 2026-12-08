@@ -93,6 +93,69 @@ describe('runChatTurn：纯文字（不调 build）', () => {
   });
 });
 
+describe('runChatTurn：多模态 content（2026-12 视觉输入）', () => {
+  it('无图时 content 仍是字符串（旧格式不变）', async () => {
+    stubFetch(sse([delta('ok')]));
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runChatTurn({
+      ...base,
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: '你好' },
+      ],
+    });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    expect(body.messages.map((m) => m.content)).toEqual(['sys', '你好']);
+    expect(typeof body.messages[1]!.content).toBe('string');
+    vi.unstubAllGlobals();
+  });
+
+  it('有图时 content 是数组，包含 text + image_url 且原样序列化', async () => {
+    stubFetch(sse([delta('图里是一只猫')]));
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runChatTurn({
+      ...base,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '这是什么？' },
+            { type: 'image_url', image_url: { url: 'https://files.example.test/a.png?sig=x' } },
+          ],
+        },
+      ],
+    });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: Array<{ type: string; image_url?: { url: string } }> }>;
+    };
+    expect(Array.isArray(body.messages[0]!.content)).toBe(true);
+    expect(body.messages[0]!.content[0]).toEqual({ type: 'text', text: '这是什么？' });
+    expect(body.messages[0]!.content[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'https://files.example.test/a.png?sig=x' },
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('请求失败时 errored 响应 / 日志不包含图片 URL', async () => {
+    const url = 'https://files.example.test/private.png?sig=secret';
+    stubFetch('boom', { status: 400 });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    await expect(
+      runChatTurn({ ...base, messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }, { type: 'image_url', image_url: { url } }] }] }),
+    ).rejects.toBeInstanceOf(ChatLlmError);
+    // chat-llm 本身不打印请求体；这条断言防的是以后有人加 debug 日志把 URL 带出去。
+    expect(JSON.stringify(log.mock.calls)).not.toContain(url);
+    expect(JSON.stringify(info.mock.calls)).not.toContain(url);
+    log.mockRestore();
+    info.mockRestore();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('runChatTurn：调用 build', () => {
   it('解析出 type + brief', async () => {
     stubFetch(

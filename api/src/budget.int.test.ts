@@ -20,6 +20,7 @@ import { loadLocalEnvironment, parseMysqlConfig, parseRedisConfig } from './conf
 import { DAILY_QUOTA_MESSAGE, registerConversationTaskRoutes } from './conversations.js';
 import { createMysqlPool } from './mysql.js';
 import { closeRabbitmq, getRabbitmq } from './rabbitmq.js';
+import { createMysqlUploadStore } from './uploads.js';
 
 interface FixtureUser {
   id: number;
@@ -78,6 +79,8 @@ beforeAll(async () => {
     dailyTokenBudget: 1_000_000, // 全站总闸：本文件里不触发
     dailyTokenBudgetPerUser: USER_LIMIT, // 用户额度：调小，方便一次就用满
     context: { contextWindow: 8_000, historyBudgetRatio: 0.5 },
+    // 视觉输入不参与本文件；S3 未配置 → 对话回合只走文字
+    uploads: { store: createMysqlUploadStore(mysql), signer: null },
   });
 });
 

@@ -12,6 +12,7 @@ import { publishTask } from './task-publisher.js';
 import { scheduleTurn } from './chat-turn-runner.js';
 import { overBudgetFor } from './chat-turn-runner.js';
 import { createTurnEmitter } from './chat-turn.js';
+import type { ChatUploadsDeps } from './chat-attachments.js';
 import { recordTurnOwner } from './turn-events.js';
 import { assertUploadsOwned } from './uploads.js';
 import { forgetTurnActive, markTurnActive, readActiveTurnId } from './turn-active.js';
@@ -45,6 +46,12 @@ export interface ConversationOptions {
   fakeLlm?: boolean;
   /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
   webSearch?: { thirdPartyFallback?: boolean };
+  /**
+   * 聊天视觉输入（2026-12）：上传元数据仓储 + 预签名 GET 签名器。
+   * **必填**（#97 的教训：可选项漏传会静默退化）。没配 S3 时传 `{ ...store, signer: null }`，
+   * 回合只走文字；不要让 runner 自己临时读环境变量。
+   */
+  uploads: ChatUploadsDeps;
 }
 
 interface ConversationRow extends RowDataPacket {
@@ -506,6 +513,7 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
         messageId: String(message.id),
         userId,
         text: data.text,
+        uploadIds: data.uploadIds,
       },
     );
     return reply.code(202).send({ message, turn });

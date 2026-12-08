@@ -65,6 +65,10 @@ export function buildServer(
   );
 
   registerAuthRoutes(app, { mysql, redis, cookieSecure: config.cookieSecure });
+  // 上传与聊天视觉输入共用同一个存储仓储 / 签名器：
+  // 没配 S3 时 signer=null，上传端点返回 503，聊天回合只走文字（不伪造「已看图」）。
+  const uploadStore = createMysqlUploadStore(mysql);
+  const uploadSigner = config.s3 ? createUploadSigner(config.s3) : null;
   registerConversationTaskRoutes(app, {
     mysql,
     redis,
@@ -76,6 +80,8 @@ export function buildServer(
     ...(config.context ? { context: config.context } : {}),
     ...(deps.fakeLlm ? { fakeLlm: true } : {}),
     webSearch: config.webSearch,
+    // 2026-12 视觉输入：uploadIds → uploads 表 → 预签名 GET → image_url
+    uploads: { store: uploadStore, signer: uploadSigner },
   });
   registerProgressRoutes(app, { mysql, redis });
   registerQueuePositionRoutes(app, { mysql, redis });
@@ -84,8 +90,8 @@ export function buildServer(
   registerUploadRoutes(app, {
     mysql,
     redis,
-    store: createMysqlUploadStore(mysql),
-    signer: config.s3 ? createUploadSigner(config.s3) : null,
+    store: uploadStore,
+    signer: uploadSigner,
   });
   registerMemoryRoutes(app, { mysql, redis });
   registerAdminTaskRoutes(app, { mysql, redis });

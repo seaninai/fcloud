@@ -212,6 +212,35 @@ type MessageContent =
 （LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里分别有 `verify.docx.*` / `verify.xlsx.*` / `verify.slides.*`。
 `slides` 新任务的 `task_result.files` 同时给出 `.pptx` 与 `.pdf`；老任务没有 `files`，前端保留旧的网页预览回退。
 
+### 6.2 聊天多模态输入（2026-12，聊天侧视觉）
+
+对话回合发给模型的 `ChatMessage.content` 可以是纯字符串，也可以是 OpenAI 兼容的内容片段数组：
+
+```ts
+type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string | ChatContentPart[] }
+```
+
+约定：
+
+- **只有带图的消息用数组**；没有图仍然是字符串（旧网关 / 历史 / 假模型保持兼容）。
+- 图片只出现在**当前回合最后一条 user 消息**里，是用户这一条消息附带的 `uploadIds`
+  对应的附件；历史消息只放文字，不回传旧图。
+- `image_url.url` 是 api 在回合开始时用 `UploadSigner.getUrl(..., 'inline', ...)` 签的
+  **预签名 GET**（有效期 1 小时，与消息气泡同一个签名器）。URL 不写进 `messages` 表、
+  不写日志、不回给前端。消息库里仍然只有 `{ type: 'uploads', uploadIds }`。
+- 一次最多 **8 张**（`LIMITS.maxUploadsPerMessage`）；只接受 `image/png` / `image/jpeg` /
+  `image/gif` / `image/webp`。AVIF / BMP 等格式、PDF / Word / 视频等文件**不传内容**，
+  改为在用户消息文字后追加一句说明（不静默丢附件）。
+- 不属于当前用户的 uploadId、不存在的 uploadId：一律跳过（提交时 `assertUploadsOwned` 已挡第一道）。
+- 没配对象存储（`signer = null`）时回合不失败：只走文字，并告诉模型附件内容没有提供。
+- 图片 token 由 provider 按实际 usage 回报；历史预算（§7.1 / `history-budget`）只估算文字，
+  不会因为图片把历史里的文字裁掉，也不会把用户的图丢掉（当前回合最多 8 张）。
+- **范围**：这里只覆盖聊天回合。worker / 任务 agent 读取附件（把图片 / 文档放进沙箱）仍是后续工作，不在本约定内。
+
 ---
 
 ## 7. HTTP API（api 服务）

@@ -1,7 +1,8 @@
 // 对话回合编排的单测（issue #43）。
 // 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
 import { describe, expect, it, vi } from 'vitest';
-import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn } from './chat-turn.js';
+import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn, userMessageContent } from './chat-turn.js';
+import { chatMessageText, type ChatContentPart } from './chat-llm.js';
 
 describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () => {
   it('明确写了「默认就是聊天」「不要自作主张做东西」', () => {
@@ -250,6 +251,85 @@ describe('runTurn：三条验收路径的决策（假 LLM）', () => {
   });
 });
 
+describe('视觉输入（2026-12）：本轮用户消息带图', () => {
+  const llmDeps = { redis: {} as never, llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 800 } };
+  const stubText = (text: string) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+
+  it('系统提示只有带图时才出现「不要声称看不到附件」', () => {
+    expect(chatSystemPrompt(undefined, { images: true })).toContain('不要');
+    expect(chatSystemPrompt(undefined, { images: true })).toContain('看不到附件');
+    expect(chatSystemPrompt(undefined, { images: false })).not.toContain('# 图片输入');
+  });
+
+  it('userMessageContent：无图是字符串；有图是 text + image_url，文字只出现一次', () => {
+    expect(userMessageContent('这是什么？')).toBe('这是什么？');
+    expect(userMessageContent('这是什么？', { images: [] })).toBe('这是什么？');
+    expect(userMessageContent('这是什么？', { images: ['https://files.example.test/a.png?sig=x'] })).toEqual([
+      { type: 'text', text: '这是什么？' },
+      { type: 'image_url', image_url: { url: 'https://files.example.test/a.png?sig=x' } },
+    ]);
+    // 非图片附件说明并在同一条 text 里
+    expect(userMessageContent('看看', { images: ['https://x.test/a.png'], note: '（报告.pdf 不是图片）' })).toEqual([
+      { type: 'text', text: '看看\n\n（报告.pdf 不是图片）' },
+      { type: 'image_url', image_url: { url: 'https://x.test/a.png' } },
+    ]);
+  });
+
+  it('runTurn：最后一条 user 消息带图，历史里不重复本轮文字', async () => {
+    stubText('这是一只猫。');
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const out = await runTurn(llmDeps, {
+      turnId: 't-img',
+      history: [
+        { role: 'user', content: '上一句' },
+        { role: 'assistant', content: '上一句回答' },
+      ],
+      userText: '这是什么？',
+      userAttachments: { images: ['https://files.example.test/cat.png?sig=abc'] },
+      onDelta: () => {},
+    });
+    expect(out.text).toBe('这是一只猫。');
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: string | ChatContentPart[] }>;
+    };
+    // system 里写清图片已经随消息提供
+    expect(chatMessageText(body.messages[0]!.content)).toContain('图片输入');
+    expect(chatMessageText(body.messages[0]!.content)).toContain('看不到附件');
+    // 最后一条 user 是数组：text + image_url
+    const last = body.messages.at(-1)!;
+    expect(last.role).toBe('user');
+    expect(last.content).toEqual([
+      { type: 'text', text: '这是什么？' },
+      { type: 'image_url', image_url: { url: 'https://files.example.test/cat.png?sig=abc' } },
+    ]);
+    // 本轮文字只出现一次（历史里没有同一条）
+    const texts = body.messages.map((m) => chatMessageText(m.content));
+    expect(texts.filter((t) => t === '这是什么？')).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('runTurn：没有图时本轮 user 仍是字符串（兼容旧网关）', async () => {
+    stubText('ok');
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runTurn(llmDeps, { turnId: 't-noimg', history: [], userText: '你好', onDelta: () => {} });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: string | ChatContentPart[] }>;
+    };
+    expect(body.messages.at(-1)!.content).toBe('你好');
+    expect(chatMessageText(body.messages[0]!.content)).not.toContain('# 图片输入');
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('buildAnnouncement', () => {
   it('给人话，说清要做什么且会自动验收', () => {
     const s = buildAnnouncement('site', '做一个咖啡馆介绍页');
@@ -464,7 +544,7 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
   });
 
   it('web_search 即使有正文也回灌结果，并在下一轮不再提供 web_search', async () => {
-    const bodies: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: string }> }> = [];
+    const bodies: Array<{ tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: string | ChatContentPart[] }> }> = [];
     const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
       const body = JSON.parse(init.body) as (typeof bodies)[number];
       bodies.push(body);
@@ -494,7 +574,7 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
     expect(out.text).toBe('查到了：……');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(bodies[1]!.tools.map((t) => t.function.name)).not.toContain('web_search');
-    expect(bodies[1]!.messages.some((m) => m.content.includes('https://example.com/a'))).toBe(true);
+    expect(bodies[1]!.messages.some((m) => chatMessageText(m.content).includes('https://example.com/a'))).toBe(true);
     vi.unstubAllGlobals();
   });
 });

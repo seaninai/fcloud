@@ -7,9 +7,35 @@
 //   - 单条回复有 max tokens 上限（配置项），避免一条消息烧掉预算。
 import { BUILD_TYPES, type BuildType } from '@fcloud/shared';
 
+/**
+ * OpenAI 兼容的多模态内容片段（2026-12 聊天视觉输入）。
+ *
+ * 只有**带图**的消息才用数组；没有图仍然用字符串，历史 / 假模型 / 旧网关零改动。
+ * `image_url` 的 URL 是 api 用 `UploadSigner` 签出来的短有效期预签名 GET（1 小时），
+ * **不要**把它写进日志或消息库（消息库只存 `{type:'uploads', uploadIds}`）。
+ */
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+/** 一条消息的内容：纯文字或文字 + 图片片段数组。 */
+export type ChatContent = string | ChatContentPart[];
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: ChatContent;
+}
+
+/**
+ * 取出消息里的纯文本（数组只拼 `text` 片段）。
+ * 假模型、历史 token 估算、测试断言共用；图片片段不产生文本。
+ */
+export function chatMessageText(content: ChatContent): string {
+  if (typeof content === 'string') return content;
+  return content
+    .filter((part): part is Extract<ChatContentPart, { type: 'text' }> => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n');
 }
 
 export interface BuildCall {

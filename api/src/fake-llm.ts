@@ -2,6 +2,7 @@
 // 不碰真网关、不烧 token，让 api 的对话回合走完整的 HTTP + 流式路径。
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { ChatContentPart } from './chat-llm.js';
 
 export interface FakeReply {
   /** 流式文本增量。 */
@@ -26,7 +27,9 @@ export interface FakeLlm {
   baseUrl: string;
   /** 记录每次收到的请求体（测「历史有没有带上」「注入了什么」「给了哪些工具」）。 */
   requests: Array<{
-    messages: Array<{ role: string; content: string }>;
+    // 2026-12 视觉输入：带图消息的 content 是 [{type:'text'},{type:'image_url'}]，
+    // 没有图仍是字符串；测试断言文字时用 chatMessageText() 归一化。
+    messages: Array<{ role: string; content: string | ChatContentPart[] }>;
     tools?: Array<{ type?: string; function?: { name?: string } }>;
   }>;
   close(): Promise<void>;

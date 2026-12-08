@@ -8,7 +8,7 @@
 // 只有 **NODE_ENV=test 且 LLM_PROVIDER=fake** 才启用；生产环境（或 NODE_ENV 未设置）
 // 一律拒绝，否则用户任务会凭空「成功」，产物是测试内容。
 import type { BuildType } from '@fcloud/shared';
-import type { ChatMessage } from './chat-llm.js';
+import { chatMessageText, type ChatMessage } from './chat-llm.js';
 
 export const FAKE_CHAT_MODEL = 'fake-scripted';
 
@@ -55,7 +55,8 @@ const DOCX_INTENT = /文档|周报|月报|方案书|计划书|通知|公文|报�
  * 确定性：同一段输入永远同样回复，e2e 每一步都可靠。
  */
 export function fakeChatOutcome(messages: ChatMessage[]): FakeChatTurn {
-  const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+  // 2026-12 视觉输入：带图消息的 content 是数组，假模型只按文字部分做关键词匹配。
+  const lastUser = chatMessageText([...messages].reverse().find((m) => m.role === 'user')?.content ?? '');
   const briefFor = (kind: string): string =>
     `按需求生成${kind}：${lastUser.replace(/\s+/g, ' ').slice(0, 200)}`;
 
