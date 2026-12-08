@@ -63,8 +63,15 @@ export interface Db {
    *   这里不用 attempt 判断：CONTRACTS 里 attempt 从 1 开始，`attempt > 0` 恒成立，会把普通重试也当成接管。
    * - attempt（issue #26）：传了就把当前 attempt 写回 tasks.attempt，让库里的值与消息一致、能看出跑了几次。
    *   只在抢占成功时写，抢不到（别的消费者已接手）不改库。
+   * - bumpOnTakeover（2026-12-06 崩溃实验）：重投接管时把 attempt **加一**，让崩溃重跑也消耗重试额度。
+   *   不加的话：worker 被 SIGKILL → broker 重投 → attempt 仍是 1 → `attempt < MAX_TASK_ATTEMPTS`
+   *   永远成立 → 反复崩可以无限重跑、无限烧 token（线上实测复现）。
+   *   加一之后，每次「接管并重新执行」都算一次尝试，`attempt > MAX_TASK_ATTEMPTS` 时由 lifecycle 判 failed。
    */
-  markRunning(taskId: string, opts?: { allowTakeover?: boolean; attempt?: number }): Promise<boolean>;
+  markRunning(
+    taskId: string,
+    opts?: { allowTakeover?: boolean; attempt?: number; bumpOnTakeover?: boolean },
+  ): Promise<boolean>;
   /** verifying。 */
   markVerifying(taskId: string): Promise<void>;
   /** 写终态 + url + error + token 用量；终态不可再改，所以带 status <> 终态 的条件。 */
@@ -199,6 +206,18 @@ export function markRunningWhere(allowTakeover: boolean): string {
     : `status = 'queued'`;
 }
 
+/**
+ * markRunning 的 attempt 片段（导出便于单测）。
+ *
+ * `bumpOnTakeover` = 重投接管时 `GREATEST(attempt, ?) + 1`：
+ * 用 GREATEST 是因为崩溃重投的消息 attempt 可能还是 1（同一轮重做），而库里已经被上一次接管推高过；
+ * 加一是让「又一次接管并重新执行」也算一次尝试。
+ */
+export function markRunningAttemptClause(opts?: { attempt?: number; bumpOnTakeover?: boolean }): string {
+  if (opts?.attempt == null) return '';
+  return opts.bumpOnTakeover === true ? ', attempt = GREATEST(attempt, ?) + 1' : ', attempt = GREATEST(attempt, ?)';
+}
+
 export function createDb(url: string): Db {
   const pool = mysql.createPool({
     uri: url,
@@ -234,8 +253,9 @@ export function createDb(url: string): Db {
       // （本地压测 kill worker 复现）。接管后从这一轮开头重做（CONTRACTS §3）。
       // attempt（issue #26）：把这条消息的 attempt 写回库里，任务跑了几次一眼能看出来。
       // 用 GREATEST 不让它回退：崩溃重投时消息里的 attempt 可能比库里的小（那是同一轮重做，不是新一轮）。
+      // bumpOnTakeover（2026-12-06）：重投接管时 +1，见 Db.markRunning 的说明。
       const where = markRunningWhere(opts?.allowTakeover === true);
-      const attemptClause = opts?.attempt != null ? ', attempt = GREATEST(attempt, ?)' : '';
+      const attemptClause = markRunningAttemptClause(opts);
       const params = opts?.attempt != null ? [opts.attempt, taskId] : [taskId];
       const [res] = await pool.query<mysql.ResultSetHeader>(
         `UPDATE tasks SET status = 'running', started_at = CURRENT_TIMESTAMP(3)${attemptClause}
