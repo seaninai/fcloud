@@ -105,9 +105,9 @@ describe('lifecycle 按任务类型传工具清单（issue #114 审查意见）'
     expect(await toolsSeenByModel('video')).toContain('render_video');
   });
 
-  it.each(['site', 'slides', 'review', 'docx', 'xlsx'] as const)('%s 任务：请求里没有 render_video，仍是 6 个通用工具', async (type) => {
+  it.each(['site', 'slides', 'review', 'docx', 'xlsx'] as const)('%s 任务：请求里没有 render_video，带 8 个通用工具（含联网）', async (type) => {
     const names = await toolsSeenByModel(type);
-    expect(names).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec']);
+    expect(names).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search']);
     expect(names).not.toContain('render_video');
   });
 });

@@ -102,7 +102,7 @@ describe('设置 → 记忆：说明、开关、条目增删（issue #82 第 6 �
     mockMemory();
 
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
 
     expect(host.textContent).toContain(MEMORY_EXPLAIN.what);
     expect(host.textContent).toContain(MEMORY_EXPLAIN.notWhat);
@@ -122,7 +122,7 @@ describe('设置 → 记忆：说明、开关、条目增删（issue #82 第 6 �
     const del = vi.spyOn(api, 'deleteMemory').mockResolvedValue();
 
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
 
     // 分组标题
     expect(host.textContent).toContain('工作');
@@ -142,7 +142,7 @@ describe('设置 → 记忆：说明、开关、条目增删（issue #82 第 6 �
     const clear = vi.spyOn(api, 'clearMemories').mockResolvedValue();
 
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
 
     await click(byText('清空全部记忆'));
     // 还没确认：还没调接口
@@ -163,7 +163,7 @@ describe('设置 → 记忆：说明、开关、条目增删（issue #82 第 6 �
     });
 
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
 
     await act(async () => {
       byLabel('生成并使用记忆').dispatchEvent(new Event('change', { bubbles: true }));
@@ -183,7 +183,7 @@ describe('设置 → 记忆：说明、开关、条目增删（issue #82 第 6 �
     vi.spyOn(api, 'conversation').mockResolvedValue({ conversation, messages: [], tasks: [] });
     mockMemory();
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     expect(host.textContent).toContain('还没有记忆');
   });
 });
@@ -247,12 +247,12 @@ describe('设置页的出口与 401（PR #89 预审第 1、2 条）', () => {
     vi.spyOn(api, 'conversation').mockResolvedValue({ conversation, messages: [], tasks: [] });
   };
 
-  it('打开记忆设置后，点侧栏会话或「新对话」都退出设置页', async () => {
+  it('打开设置后，点侧栏会话或「新对话」都退出设置页', async () => {
     mockConversation();
     mockMemory();
 
     await render();
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     expect(host.textContent).toContain(MEMORY_EXPLAIN.what);
 
     // 点侧栏里的会话 → 主区回到会话，不再是设置页
@@ -262,14 +262,14 @@ describe('设置页的出口与 401（PR #89 预审第 1、2 条）', () => {
     expect(host.querySelector('.wb-memory')).toBeNull();
 
     // 再打开设置，点「新对话」→ 同样退出设置页
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     expect(host.textContent).toContain(MEMORY_EXPLAIN.what);
     await click(byText('新对话'));
     expect(host.textContent).not.toContain(MEMORY_EXPLAIN.what);
     expect(host.querySelector('.wb-memory')).toBeNull();
   });
 
-  it('手机抽屉里点「记忆设置」→ 抽屉收起、主区显示设置页（线上窄屏反馈）', async () => {
+  it('手机抽屉里点「设置」→ 抽屉收起、主区显示设置页（线上窄屏反馈）', async () => {
     mockConversation();
     mockMemory();
 
@@ -279,14 +279,14 @@ describe('设置页的出口与 401（PR #89 预审第 1、2 条）', () => {
     const shell = host.querySelector<HTMLElement>('.wb')!;
     expect(shell.className).toContain('drawer');
 
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     // 抽屉要收起，否则挡住设置页
     expect(host.querySelector<HTMLElement>('.wb')!.className).not.toContain('drawer');
     expect(host.textContent).toContain(MEMORY_EXPLAIN.what);
     expect(host.querySelector('.wb-memory')).not.toBeNull();
 
     // 再点一次回到会话：抽屉同样保持收起
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     expect(host.querySelector<HTMLElement>('.wb')!.className).not.toContain('drawer');
     expect(host.querySelector('.wb-memory')).toBeNull();
   });
@@ -297,7 +297,7 @@ describe('设置页的出口与 401（PR #89 预审第 1、2 条）', () => {
     const onUnauthorized = vi.fn();
 
     await render(onUnauthorized);
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
 
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain('登录已过期');
@@ -310,7 +310,7 @@ describe('设置页的出口与 401（PR #89 预审第 1、2 条）', () => {
     const onUnauthorized = vi.fn();
 
     await render(onUnauthorized);
-    await click(byLabel('记忆设置'));
+    await click(byLabel('设置'));
     await click(byLabel('删除记忆「做跨境电商」'));
 
     expect(onUnauthorized).toHaveBeenCalledTimes(1);

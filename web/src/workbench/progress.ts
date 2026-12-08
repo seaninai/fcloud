@@ -1,6 +1,7 @@
 import { ARTIFACT_KINDS, LIMITS, TASK_STATUSES, isTerminal } from '@fcloud/shared';
 import type { ProgressEvent, Task } from '@fcloud/shared';
 import { api, ApiRequestError } from '../api.js';
+import { translate, type Lang } from '../i18n.js';
 
 export type ProgressConnection = 'live' | 'reconnecting' | 'unavailable';
 
@@ -51,15 +52,15 @@ export function artifactUrl(value: string | null | undefined): string | null {
   }
 }
 
-export function submissionError(error: unknown): string {
+export function submissionError(error: unknown, lang: Lang = 'zh'): string {
   if (error instanceof ApiRequestError) {
     if (error.status === 429 && error.code === 'TOO_MANY_RUNNING') {
-      return `同时最多 ${LIMITS.maxRunningPerUser} 个任务，请等其中一个结束后再提交。`;
+      return translate(lang, 'conv.tooManyRunning', { n: LIMITS.maxRunningPerUser });
     }
-    if (error.status === 429) return '提交太频繁，请稍后再试。';
+    if (error.status === 429) return translate(lang, 'conv.tooFrequent');
     return error.message;
   }
-  return '无法发送消息，请重试。';
+  return translate(lang, 'conv.sendFailed');
 }
 
 export function taskView(task: Task, events: ProgressEvent[], fetchedAt?: number): { status: Task['status']; url: string | null } {
@@ -197,8 +198,10 @@ export interface TurnHandlers {
   done: (result: { status: 'done' | 'failed'; taskId: string | null; error?: string }) => void;
 }
 
-/** 回合超过这么久还没收到 done，就当它结束了（api 重启等情况下不让界面一直转圈）。 */
-const turnDeadline = 120_000;
+/** 回合超过这么久还没收到 done，就当它结束了（api 重启等情况下不让界面一直转圈）。
+ *  真正的超时由 api 的静默看门狗（默认 180s 无数据）发 failed done；这里只做 10 分钟的兜底，
+ *  不能比它短，否则长提示词的正常回合会被前端先关掉。 */
+const turnDeadline = 10 * 60_000;
 
 export function subscribeToTurn(turnId: string, conversationId: string, handlers: TurnHandlers): () => void {
   let latestSequence = 0;

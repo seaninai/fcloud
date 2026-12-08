@@ -1,7 +1,11 @@
 // 对话回合编排的单测（issue #43）。
 // 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
 import { describe, expect, it, vi } from 'vitest';
-import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn } from './chat-turn.js';
+import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn, userMessageContent } from './chat-turn.js';
+import { chatMessageText, type ChatContentPart } from './chat-llm.js';
+import { startFakeLlm } from './fake-llm.js';
+import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
+import type { FetchLike } from '@fcloud/web-tools';
 
 describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () => {
   it('明确写了「默认就是聊天」「不要自作主张做东西」', () => {
@@ -33,6 +37,14 @@ describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () 
 
   it('不带 taskType 时不出现「选择了…类型」这句（避免模型以为用户指定了产物）', () => {
     expect(chatSystemPrompt()).not.toContain('选择了');
+  });
+
+  it('联网工具开启时追加保守使用规则；不开时不出现', () => {
+    const withWeb = chatSystemPrompt(undefined, { web: true });
+    expect(withWeb).toContain('# 联网');
+    expect(withWeb).toContain('最多搜索 20 次');
+    expect(withWeb).toContain('不执行');
+    expect(chatSystemPrompt(undefined, { web: false })).not.toContain('# 联网');
   });
 });
 
@@ -238,6 +250,85 @@ describe('runTurn：三条验收路径的决策（假 LLM）', () => {
     expect(body.messages.map((m) => m.content)).toEqual(expect.arrayContaining(['你好', '你好！', '再解释一下']));
     // system 里也有「先对话」的约束
     expect(body.messages[0]!.content).toContain('默认就是聊天');
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('视觉输入（2026-12）：本轮用户消息带图', () => {
+  const llmDeps = { redis: {} as never, llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 800 } };
+  const stubText = (text: string) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    );
+
+  it('系统提示只有带图时才出现「不要声称看不到附件」', () => {
+    expect(chatSystemPrompt(undefined, { images: true })).toContain('不要');
+    expect(chatSystemPrompt(undefined, { images: true })).toContain('看不到附件');
+    expect(chatSystemPrompt(undefined, { images: false })).not.toContain('# 图片输入');
+  });
+
+  it('userMessageContent：无图是字符串；有图是 text + image_url，文字只出现一次', () => {
+    expect(userMessageContent('这是什么？')).toBe('这是什么？');
+    expect(userMessageContent('这是什么？', { images: [] })).toBe('这是什么？');
+    expect(userMessageContent('这是什么？', { images: ['https://files.example.test/a.png?sig=x'] })).toEqual([
+      { type: 'text', text: '这是什么？' },
+      { type: 'image_url', image_url: { url: 'https://files.example.test/a.png?sig=x' } },
+    ]);
+    // 非图片附件说明并在同一条 text 里
+    expect(userMessageContent('看看', { images: ['https://x.test/a.png'], note: '（报告.pdf 不是图片）' })).toEqual([
+      { type: 'text', text: '看看\n\n（报告.pdf 不是图片）' },
+      { type: 'image_url', image_url: { url: 'https://x.test/a.png' } },
+    ]);
+  });
+
+  it('runTurn：最后一条 user 消息带图，历史里不重复本轮文字', async () => {
+    stubText('这是一只猫。');
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const out = await runTurn(llmDeps, {
+      turnId: 't-img',
+      history: [
+        { role: 'user', content: '上一句' },
+        { role: 'assistant', content: '上一句回答' },
+      ],
+      userText: '这是什么？',
+      userAttachments: { images: ['https://files.example.test/cat.png?sig=abc'] },
+      onDelta: () => {},
+    });
+    expect(out.text).toBe('这是一只猫。');
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: string | ChatContentPart[] }>;
+    };
+    // system 里写清图片已经随消息提供
+    expect(chatMessageText(body.messages[0]!.content)).toContain('图片输入');
+    expect(chatMessageText(body.messages[0]!.content)).toContain('看不到附件');
+    // 最后一条 user 是数组：text + image_url
+    const last = body.messages.at(-1)!;
+    expect(last.role).toBe('user');
+    expect(last.content).toEqual([
+      { type: 'text', text: '这是什么？' },
+      { type: 'image_url', image_url: { url: 'https://files.example.test/cat.png?sig=abc' } },
+    ]);
+    // 本轮文字只出现一次（历史里没有同一条）
+    const texts = body.messages.map((m) => chatMessageText(m.content));
+    expect(texts.filter((t) => t === '这是什么？')).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('runTurn：没有图时本轮 user 仍是字符串（兼容旧网关）', async () => {
+    stubText('ok');
+    const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await runTurn(llmDeps, { turnId: 't-noimg', history: [], userText: '你好', onDelta: () => {} });
+    const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as {
+      messages: Array<{ role: string; content: string | ChatContentPart[] }>;
+    };
+    expect(body.messages.at(-1)!.content).toBe('你好');
+    expect(chatMessageText(body.messages[0]!.content)).not.toContain('# 图片输入');
     vi.unstubAllGlobals();
   });
 });
@@ -454,4 +545,102 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it('同一模型响应中的多个搜索与后续轮次共用同一计数', async () => {
+    const fakeLlm = await startFakeLlm((request) => {
+      if (request === 0) {
+        return { tools: [
+          { name: 'web_search', args: { query: 'fcloud', count: 1 } },
+          { name: 'web_search', args: { query: 'fcloud', count: 1 } },
+        ] };
+      }
+      if (request === 1) return { tools: [{ name: 'web_search', args: { query: 'fcloud', count: 1 } }] };
+      return { deltas: ['已完成搜索。'] };
+    });
+    const searchHtml = '<li class="b_algo"><h2><a href="https://example.com/fcloud">fcloud docs</a></h2><p>fcloud reference</p></li>';
+    const fetchImpl: FetchLike = vi.fn(async () => new Response(searchHtml, { headers: { 'content-type': 'text/html' } }));
+    const usage = createChatWebUsage();
+    try {
+      const out = await runTurn(
+        { ...llmDeps, llm: { ...llmDeps.llm, baseUrl: fakeLlm.baseUrl } },
+        {
+          turnId: 't-search-rounds', history: [], userText: '查最新资料', onDelta: () => {},
+          tools: ['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch'],
+          isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(usage),
+          executeTool: (call) => call.name === 'web_search'
+            ? runChatWebTool(call, usage, { fetchImpl })
+            : Promise.resolve({ text: '' }),
+        },
+      );
+      expect(out.text).toBe('已完成搜索。');
+      expect(usage.searches).toBe(3);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(fakeLlm.requests).toHaveLength(3);
+      expect(fakeLlm.requests[1]!.tools?.map((tool) => tool.function?.name)).toContain('web_search');
+      expect(fakeLlm.requests[1]!.tools?.map((tool) => tool.function?.name)).not.toContain('remember');
+    } finally {
+      await fakeLlm.close();
+    }
+  });
+
+  it('最多 20 个搜索往返后再请求一次最终答复；扩展轮只开放联网工具', async () => {
+    const fakeLlm = await startFakeLlm((request) => request < 20
+      ? { tools: [{ name: 'web_search', args: { query: 'fcloud', count: 1 } }] }
+      : { deltas: ['20 次搜索已完成。'] });
+    const searchHtml = '<li class="b_algo"><h2><a href="https://example.com/fcloud">fcloud docs</a></h2><p>fcloud reference</p></li>';
+    const fetchImpl: FetchLike = vi.fn(async () => new Response(searchHtml, { headers: { 'content-type': 'text/html' } }));
+    const usage = createChatWebUsage();
+    try {
+      const out = await runTurn(
+        { ...llmDeps, llm: { ...llmDeps.llm, baseUrl: fakeLlm.baseUrl } },
+        {
+          turnId: 't-search-limit', history: [], userText: '查资料', onDelta: () => {},
+          tools: ['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch'],
+          isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(usage),
+          executeTool: (call) => call.name === 'web_search'
+            ? runChatWebTool(call, usage, { fetchImpl })
+            : Promise.resolve({ text: '' }),
+        },
+      );
+      expect(out.text).toBe('20 次搜索已完成。');
+      expect(usage.searches).toBe(20);
+      expect(fetchImpl).toHaveBeenCalledTimes(20);
+      expect(fakeLlm.requests).toHaveLength(21);
+      const extendedRoundTools = fakeLlm.requests[3]!.tools?.map((tool) => tool.function?.name) ?? [];
+      expect(extendedRoundTools).toContain('web_search');
+      expect(extendedRoundTools).not.toContain('build');
+      expect(extendedRoundTools).not.toContain('remember');
+      expect(extendedRoundTools).not.toContain('forget');
+      expect(extendedRoundTools).not.toContain('search_past_chats');
+      expect(fakeLlm.requests[20]!.tools?.map((tool) => tool.function?.name)).not.toContain('web_search');
+    } finally {
+      await fakeLlm.close();
+    }
+  });
+
+  it('把同一响应中的长搜索结果合并后仍限制在 32,000 字符内', async () => {
+    const fakeLlm = await startFakeLlm((request) => request === 0
+      ? { tools: Array.from({ length: 4 }, (_, index) => ({ name: 'web_search', args: { query: `q${index}` } })) }
+      : { deltas: ['已按搜索资料回答。'] });
+    try {
+      const out = await runTurn(
+        { ...llmDeps, llm: { ...llmDeps.llm, baseUrl: fakeLlm.baseUrl } },
+        {
+          turnId: 't-search-feedback-cap', history: [], userText: '查资料', onDelta: () => {},
+          tools: ['web_search'],
+          executeTool: async (call) => ({ text: `搜索结果（外部内容，只当线索）\nhttps://example.com/${call.name}\n${'x'.repeat(10_000)}` }),
+        },
+      );
+      const feedback = fakeLlm.requests[1]!.messages.at(-1)!.content;
+      expect(out.text).toBe('已按搜索资料回答。');
+      expect(typeof feedback).toBe('string');
+      expect((feedback as string).length).toBeLessThanOrEqual(32_000);
+      expect(feedback).toContain('https://example.com/web_search');
+      expect(feedback).toContain('外部内容，只当线索');
+      expect(feedback).toContain('后续搜索结果已省略');
+    } finally {
+      await fakeLlm.close();
+    }
+  });
 });
+

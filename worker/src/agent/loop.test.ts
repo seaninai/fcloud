@@ -119,6 +119,29 @@ describe('runAgent 取消', () => {
     expect(result.stopReason).toBe('aborted');
     expect(llm.requests).toHaveLength(0);
   });
+
+  it('cancelSignal 在模型请求中 abort：立刻打断 LLM，按 canceled 收尾', async () => {
+    const sandbox = createFakeSandbox();
+    const cancel = new AbortController();
+    let requested = false;
+    const llm = {
+      requests: [] as unknown[],
+      async complete(req: { signal?: AbortSignal }) {
+        requested = true;
+        return await new Promise((_resolve, reject) => {
+          req.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+          setTimeout(() => cancel.abort(), 0);
+        });
+      },
+    };
+    const result = await runAgent({
+      taskId: 't6b', taskType: 'site', prompt: 'p', sandbox,
+      llm: llm as never, cancelSignal: cancel.signal,
+    });
+    expect(requested).toBe(true);
+    expect(result.stopReason).toBe('canceled');
+    expect(result.summary).toBe('任务已取消。');
+  });
 });
 
 describe('runAgent 空回复与非法参数', () => {

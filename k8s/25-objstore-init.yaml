@@ -1,0 +1,45 @@
+# 对象存储初始化（幂等）：建桶 + 给 uploads 配浏览器直传需要的 CORS。
+#
+# 为什么不是 api 启动时做：桶初始化需要 S3 管理凭证，api 只有对象读写权限；
+# 而且 Job 失败不应阻止 api 启动。部署时 apply 一次即可，重复 apply 不会清数据。
+#
+# 依赖：k8s/12-objstore.yaml 的 s3 Service 和 s3-credentials Secret 已存在。
+# 用法：kubectl -n fcloud apply -f k8s/25-objstore-init.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: objstore-init
+  namespace: fcloud
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: objstore-init
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: aws
+          image: amazon/aws-cli:2.22.35
+          env:
+            - { name: AWS_DEFAULT_REGION, value: us-east-1 }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              E="--endpoint-url http://s3:9000"
+              for b in sites src uploads; do aws $E s3 mb "s3://$b" 2>/dev/null || true; done
+              # uploads 桶始终私有；CORS 仅控制浏览器跨域请求，读写仍必须有预签名。
+              cat > /tmp/cors.json <<'JSON'
+              {"CORSRules":[{"AllowedOrigins":["*"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}
+              JSON
+              aws $E s3api put-bucket-cors --bucket uploads --cors-configuration file:///tmp/cors.json
+              echo "objstore-init done"
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }

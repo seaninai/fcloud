@@ -16,6 +16,11 @@ export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   tasks: Task[];
+  /**
+   * 刷新续接：该会话当前仍在跑的对话回合（服务端 Redis `turn-active:<id>`）。
+   * 没有 / 老 api 没这个字段时是 null/undefined，前端按「没有活动回合」处理。
+   */
+  activeTurnId?: string | null;
   fetchedAt?: number;
 }
 
@@ -185,6 +190,11 @@ export const api = {
       method: 'POST',
       body: incognito ? { title, incognito: true } : { title },
     }),
+  renameConversation: (id: string, title: string) =>
+    request<{ conversation: Conversation }>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { title },
+    }),
   /** issue #82：记忆列表 + 两个开关。 */
   memory: () => request<MemoryResponse>('/api/memory'),
   updateMemorySettings: (patch: { memoryEnabled?: boolean; chatSearchEnabled?: boolean }) =>
@@ -205,9 +215,15 @@ export const api = {
   deleteConversation: (id: string) =>
     request<void>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // taskType 可选：不传 = 普通对话，由模型决定要不要动手（#43）；传了 = 用户明确要这类产物。
-  submitMessage: (id: string, text: string, taskType?: TaskType) =>
+  // uploadIds（2026-12）：先经 POST /api/uploads 预签名直传，发送时只带 id；没有附件时不带这个字段。
+  submitMessage: (id: string, text: string, taskType?: TaskType, uploadIds?: string[]) =>
     request<{ message: Message; task?: Task; turn?: ChatTurnRef }>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
-      method: 'POST', body: taskType ? { text, taskType } : { text },
+      method: 'POST',
+      body: {
+        text,
+        ...(taskType ? { taskType } : {}),
+        ...(uploadIds && uploadIds.length ? { uploadIds } : {}),
+      },
     }),
   task: (id: string, signal?: AbortSignal) =>
     request<{ task: Task }>(`/api/tasks/${encodeURIComponent(id)}`, { signal }),

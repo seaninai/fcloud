@@ -12,7 +12,7 @@
 //
 // token 估算口径与 worker `agent/compact.ts` 的 `estimateTokens` 一致：CJK 1 字符 ≈ 1 token，
 // 其余 4 字符 ≈ 1 token。本文件不 import worker（api 不依赖 worker），所以这里是同一份实现。
-import type { ChatMessage } from './chat-llm.js';
+import { chatMessageText, type ChatMessage } from './chat-llm.js';
 
 /** 摘要消息的开头（与 worker compact.ts 的 BOUNDARY_HEAD 同形，模型一看就知道是程序生成的）。 */
 export const HISTORY_SUMMARY_HEAD = '[历史摘要]';
@@ -49,9 +49,15 @@ export function estimateTokens(text: string): number {
   return cjk + Math.ceil((s.length - cjk) / 4);
 }
 
-/** 列表的估算 token 合计。 */
-export function estimateMessagesTokens(list: Array<{ content: string }>): number {
-  return list.reduce((n, m) => n + estimateTokens(m.content), 0);
+/**
+ * 列表的估算 token 合计。
+ *
+ * 2026-12 视觉输入：这里只估算**文字**。图片 token 由 provider 按实际尺寸计费，
+ * 模型会按真实 usage 回报；历史预算不因此丢图（图片只出现在**当前**用户消息里，
+ * 不进历史），8 张图的上限见 `CHAT_MAX_IMAGES`（chat-attachments.ts）与 CONTRACTS §6.2。
+ */
+export function estimateMessagesTokens(list: Array<{ content: ChatMessage['content'] }>): number {
+  return list.reduce((n, m) => n + estimateTokens(chatMessageText(m.content)), 0);
 }
 
 /** 历史预算：上下文窗口的 ratio（默认一半）。 */

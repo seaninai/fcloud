@@ -84,6 +84,75 @@ export function parseRedisConfig(env: Environment): { redisUrl: string } {
 }
 
 /**
+ * 对象存储配置（api 只用来签预签名 URL，不搬文件）。
+ *
+ * `publicEndpoint` 是**浏览器**访问用的地址（S3_PUBLIC_ENDPOINT）；没配时从 `FILES_BASE_URL`
+ * 取 origin（本地 / 生产都已有这个地址）。如果文件访问和上传走不同域名，再显式设置 S3_PUBLIC_ENDPOINT。
+ */
+export interface S3Config {
+  endpoint: string;
+  publicEndpoint: string;
+  accessKey: string;
+  secretKey: string;
+  region: string;
+}
+
+/** 校验 http(s) 端点；返回去掉尾部斜杠的地址。 */
+function httpEndpoint(value: string, name: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Invalid protocol');
+    if (!url.hostname || url.hash || url.search) throw new Error('Invalid endpoint');
+    return url.href.replace(/\/+$/, '');
+  } catch {
+    throw new ConfigurationError(`${name} must be a valid http or https URL.`);
+  }
+}
+
+/**
+ * 解析 S3 配置。四项都没配 → null（上传功能关闭，端点返回 503，不会伪造成功）；
+ * 只配了一部分 / 地址非法 → 直接报错（与 worker 的口径一致，部署时缺配置应当立刻发现）。
+ */
+export function parseS3Config(env: Environment): S3Config | null {
+  const endpoint = (env.S3_ENDPOINT ?? '').trim();
+  const publicEndpoint = (env.S3_PUBLIC_ENDPOINT ?? '').trim();
+  const accessKey = (env.S3_ACCESS_KEY ?? '').trim();
+  const secretKey = (env.S3_SECRET_KEY ?? '').trim();
+  const region = (env.S3_REGION ?? '').trim() || 'us-east-1';
+  if (!endpoint && !publicEndpoint && !accessKey && !secretKey) return null;
+  if (!endpoint || !accessKey || !secretKey) {
+    throw new ConfigurationError('S3_ENDPOINT, S3_ACCESS_KEY and S3_SECRET_KEY must be configured together.');
+  }
+  // 生产环境不能把集群内地址签进浏览器 URL（s3:9000 既解析不到，HTTPS 页面还会被 mixed content 拦）。
+  // 优先显式 public endpoint；否则从 FILES_BASE_URL 取 origin；只有本地/e2e 缺 FILES_BASE_URL 时才回落 S3_ENDPOINT。
+  const parsedEndpoint = httpEndpoint(endpoint, 'S3_ENDPOINT');
+  let parsedPublic: string;
+  if (publicEndpoint) {
+    parsedPublic = httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT');
+    // 预签名 URL 的 path 会变成 /uploads/...；显式 public endpoint 只能是 origin。
+    if (new URL(parsedPublic).pathname !== '/') {
+      throw new ConfigurationError('S3_PUBLIC_ENDPOINT must be an origin without a path.');
+    }
+  } else {
+    const filesBaseUrl = (env.FILES_BASE_URL ?? '').trim();
+    if (filesBaseUrl) {
+      parsedPublic = new URL(httpEndpoint(filesBaseUrl, 'FILES_BASE_URL')).origin;
+    } else if ((env.NODE_ENV ?? '').trim() === 'production') {
+      throw new ConfigurationError('S3_PUBLIC_ENDPOINT or FILES_BASE_URL is required in production.');
+    } else {
+      parsedPublic = parsedEndpoint;
+    }
+  }
+  return {
+    endpoint: parsedEndpoint,
+    publicEndpoint: parsedPublic,
+    accessKey,
+    secretKey,
+    region,
+  };
+}
+
+/**
  * 解析后的 api 配置（parseApiConfig 的返回类型）。
  *
  * 显式导出类型（而不是靠 ReturnType 推断）是为了让 `buildServer(config)` 有一个
@@ -96,12 +165,26 @@ export interface ApiConfig {
   port: number;
   cookieSecure: boolean;
   trustProxy: string[];
-  llm: { baseUrl: string; apiKey: string; model: string; maxOutputTokens: number };
+  /** 对象存储（上传用）。null = 没配，上传端点 503。 */
+  s3: S3Config | null;
+  llm: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    maxOutputTokens: number;
+    /** 对话回合的静默超时（毫秒）：连续这么久无数据才 abort；0 = 不设。 */
+    silenceTimeoutMs: number;
+  };
   /** 全站每日 token 总闸。 */
   dailyTokenBudget: number;
   /** 单个用户每日 token 额度（issue #77）。 */
   dailyTokenBudgetPerUser: number;
   context: { contextWindow: number; historyBudgetRatio: number };
+  /**
+   * 联网搜索的第三方兜底（360 资讯/网页）。**默认关闭**：只有显式设置
+   * WEB_SEARCH_360=true 才开启；合规要求严格时保持关闭，或换付费搜索 API。
+   */
+  webSearch: { thirdPartyFallback: boolean };
   /**
    * 重活令牌面板（与 worker 同一个 ConfigMap 注入的开关）。
    * 未启用时后台显示「未启用」，api 不会去读 Redis 里那几个 heavy:* 键。
@@ -166,6 +249,17 @@ export function parseApiConfig(env: Environment): ApiConfig {
   if (!/^\d*\.\d+|\d+$/u.test(historyBudgetRatio) || !(Number(historyBudgetRatio) > 0) || !(Number(historyBudgetRatio) <= 1)) {
     throw new ConfigurationError('CHAT_HISTORY_BUDGET_RATIO must be a number greater than 0 and at most 1.');
   }
+  // 对话回合静默超时（对齐 FinalCheck）：不设总时长，只看「连续多久无任何数据」。
+  // 默认 180s；0 = 关闭这个保护（不建议）。上限 1h，避免误配成天。
+  const chatSilenceTimeoutMs = env.CHAT_SILENCE_TIMEOUT_MS ?? '180000';
+  if (!/^\d+$/.test(chatSilenceTimeoutMs) || Number(chatSilenceTimeoutMs) > 3_600_000) {
+    throw new ConfigurationError('CHAT_SILENCE_TIMEOUT_MS must be an integer from 0 to 3600000.');
+  }
+  // 360 兜底默认关闭：只认显式 true（与 HEAVY_TOKEN_ENABLED 同口径，'1'/'yes' 都当关）。
+  const webSearch360 = env.WEB_SEARCH_360 ?? 'false';
+  if (webSearch360 !== 'true' && webSearch360 !== 'false') {
+    throw new ConfigurationError('WEB_SEARCH_360 must be true or false.');
+  }
 
   return {
     mysqlUrl,
@@ -174,10 +268,18 @@ export function parseApiConfig(env: Environment): ApiConfig {
     port: Number(port),
     cookieSecure: cookieSecure === 'true',
     trustProxy: parseTrustProxy(env.TRUST_PROXY),
-    llm: { baseUrl: llmBaseUrl, apiKey: llmApiKey, model: llmModel, maxOutputTokens: Number(chatMaxOutputTokens) },
+    s3: parseS3Config(env),
+    llm: {
+      baseUrl: llmBaseUrl,
+      apiKey: llmApiKey,
+      model: llmModel,
+      maxOutputTokens: Number(chatMaxOutputTokens),
+      silenceTimeoutMs: Number(chatSilenceTimeoutMs),
+    },
     dailyTokenBudget: Number(dailyTokenBudget),
     dailyTokenBudgetPerUser: Number(dailyTokenBudgetPerUser),
     context: { contextWindow: Number(contextWindow), historyBudgetRatio: Number(historyBudgetRatio) },
+    webSearch: { thirdPartyFallback: webSearch360 === 'true' },
     // 重活令牌面板：与 worker 读同一个 HEAVY_TOKEN_ENABLED（同一个 ConfigMap 注入）。
     // 没设就是 false → 后台显示「未启用」。
     heavyTokens: { enabled: parseHeavyEnabled(env), total: parseHeavyTotal(env) },

@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { Redis } from 'ioredis';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ulid } from 'ulid';
 import { buildApp } from './app.js';
 import { registerAuthRoutes } from './auth.js';
 import { loadLocalEnvironment, parseMysqlConfig, parseRedisConfig } from './config.js';
@@ -15,6 +16,8 @@ import { registerTurnRoutes } from './turn-events.js';
 import { createMysqlPool } from './mysql.js';
 import { closeRabbitmq, getRabbitmq } from './rabbitmq.js';
 import { startFakeLlm, type FakeLlm, type FakeReply } from './fake-llm.js';
+import { chatMessageText } from './chat-llm.js';
+import { createMysqlUploadStore } from './uploads.js';
 
 interface FixtureUser {
   id: number;
@@ -77,6 +80,8 @@ beforeAll(async () => {
     // issue #74：把上下文窗口调小，长会话用例才能在不插 200 轮数据的情况下触发裁剪
     // （8_000 × 0.5 = 4_000 估算 token 的历史预算）
     context: { contextWindow: 8_000, historyBudgetRatio: 0.5 },
+    // 视觉输入：本文件不测图片，S3 未配置时按「只走文字」挂载（不伪造上传可用）
+    uploads: { store: createMysqlUploadStore(mysql), signer: null },
   });
   registerTurnRoutes(app, { mysql, redis });
 });
@@ -119,6 +124,16 @@ async function createConversation(user: FixtureUser): Promise<Conversation> {
   return response.json<{ conversation: Conversation }>().conversation;
 }
 
+/** 发消息带附件前要有 uploads 行；这里直接落一条，模拟浏览器已经 POST /api/uploads。 */
+async function seedUpload(user: FixtureUser, name = 'a.txt'): Promise<string> {
+  const id = ulid().toLowerCase();
+  await mysql.execute(
+    'INSERT INTO uploads (id, user_id, name, size, content_type, object_key) VALUES (?, ?, ?, ?, ?, ?)',
+    [id, user.id, name, 7, 'text/plain', `${id}/${name}`],
+  );
+  return id;
+}
+
 function cookies(user: FixtureUser) {
   return { fc_sess: user.token };
 }
@@ -155,7 +170,8 @@ it('persists linked messages and a queued task before sending a persistent TaskM
   const owner = await seedUser();
   const { id } = await createConversation(owner);
   expect(id).toMatch(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/);
-  const sent = await submit(owner, id, { text: 'Build an example', taskType: 'site', uploadIds: ['upload-1'] });
+  const uploadId = await seedUpload(owner);
+  const sent = await submit(owner, id, { text: 'Build an example', taskType: 'site', uploadIds: [uploadId] });
   expect(sent.statusCode).toBe(202);
   const { message, task } = sent.json<{ message: Message; task: Task }>();
   expect(task.id).toMatch(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/);
@@ -174,8 +190,18 @@ it('persists linked messages and a queued task before sending a persistent TaskM
   const detail = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
   expect(detail.statusCode).toBe(200);
   expect(detail.json()).toMatchObject({ tasks: [task], messages: [message, {
-    taskId: task.id, role: 'user', content: { type: 'uploads', uploadIds: ['upload-1'] },
+    taskId: task.id, role: 'user', content: { type: 'uploads', uploadIds: [uploadId] },
   }] });
+});
+
+it('拒绝引用别的用户的 uploadId（避免 worker 按 id 下载时跨用户读取）', async () => {
+  const owner = await seedUser();
+  const other = await seedUser();
+  const { id } = await createConversation(owner);
+  const otherUpload = await seedUpload(other);
+  const rejected = await submit(owner, id, { text: 'Steal this', uploadIds: [otherUpload] });
+  expect(rejected.statusCode).toBe(400);
+  expect(rejected.json()).toMatchObject({ error: { code: 'BAD_REQUEST' } });
 });
 
 it('rejects a third active task and releases exactly one slot across concurrent queued cancellations', async () => {
@@ -400,6 +426,29 @@ it('「你好」只回文字：不建 task、不起沙箱、不占 running 配�
   expect(assistant?.content).toEqual({ type: 'text', text: '你好！有什么可以帮你？' });
 });
 
+it('刷新续接：详情返回 activeTurnId，回合结束后自动清掉', async () => {
+  // 假网关晚 1s 回包，保证「回合仍在跑」的窗口足够稳定地读到指针（不是靠运气抢跑）
+  setScript([{ deltas: ['好的'], delayMs: 1000 }]);
+  const owner = await seedUser();
+  const { id } = await createConversation(owner);
+
+  const sent = await submit(owner, id, { text: '在吗' });
+  expect(sent.statusCode).toBe(202);
+  const turnId = sent.json<{ turn: { id: string } }>().turn.id;
+
+  // 指针在 202 返回前就写好了（刷新后的前端靠它接上回合）
+  expect(await redis.get(REDIS_KEYS.turnActive(id))).toBe(turnId);
+  const active = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+  expect(active.statusCode).toBe(200);
+  expect(active.json()).toMatchObject({ activeTurnId: turnId, conversation: { id } });
+
+  // 回合结束后 key 被 compare-and-delete 清掉，第二次加载不会再订阅旧回合
+  await waitTurnDone(turnId);
+  expect(await redis.get(REDIS_KEYS.turnActive(id))).toBeNull();
+  const idle = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+  expect(idle.json()).toMatchObject({ activeTurnId: null });
+});
+
 it('「帮我做一个咖啡馆网站」：模型调用 build → 建 task 并入队，done 事件带 taskId', async () => {
   setScript([
     {
@@ -493,7 +542,7 @@ it('对话回合带上历史（多轮上下文不丢）', async () => {
 
   // 第二次请求里应该能看到第一轮的问答
   const last = fakeLlm.requests.at(-1)!;
-  const contents = last.messages.map((m) => m.content);
+  const contents = last.messages.map((m) => chatMessageText(m.content));
   expect(contents).toContain('第一句');
   expect(contents).toContain('第一句的回答');
   expect(contents).toContain('第二句');
@@ -809,10 +858,10 @@ it('issue #74：长会话的历史被裁到预算，较早轮次换成确定性�
   await waitTurnDone(sent.json<{ turn: { id: string } }>().turn.id);
 
   const req = fakeLlm.requests.at(-1)!;
-  const contents = req.messages.map((m) => m.content);
+  const contents = req.messages.map((m) => chatMessageText(m.content));
 
   // 1) 有一条确定性摘要，角色是 user
-  const historyStart = req.messages.findIndex((m) => m.content.startsWith('[历史摘要]'));
+  const historyStart = req.messages.findIndex((m) => chatMessageText(m.content).startsWith('[历史摘要]'));
   expect(historyStart).toBeGreaterThanOrEqual(0);
   expect(req.messages[historyStart]!.role).toBe('user');
   expect(contents[historyStart]).toContain('较早的用户消息');
@@ -841,7 +890,7 @@ it('issue #74：短会话原样保留，不产生摘要消息', async () => {
   await waitTurnDone(sent.json<{ turn: { id: string } }>().turn.id);
 
   const req = fakeLlm.requests.at(-1)!;
-  const contents = req.messages.map((m) => m.content);
+  const contents = req.messages.map((m) => chatMessageText(m.content));
   expect(contents.some((c) => c.startsWith('[历史摘要]'))).toBe(false);
   expect(contents).toContain(roundMessages(1).user);
   expect(contents).toContain(roundMessages(1).assistant);
@@ -860,4 +909,26 @@ it('issue #74：裁剪后历史不会以孤立的 assistant 开头（system 之�
   const req = fakeLlm.requests.at(-1)!;
   expect(req.messages[0]!.role).toBe('system');
   expect(req.messages[1]!.role).toBe('user');
+});
+
+it('重命名会话：本人可改、空标题拒绝、别人的会话 404', async () => {
+  const owner = await seedUser();
+  const outsider = await seedUser();
+  const { id } = await createConversation(owner);
+
+  const renamed = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(owner), payload: { title: '新名字' },
+  });
+  expect(renamed.statusCode).toBe(200);
+  expect(renamed.json<{ conversation: Conversation }>().conversation.title).toBe('新名字');
+
+  const empty = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(owner), payload: { title: '   ' },
+  });
+  expect(empty.statusCode).toBe(400);
+
+  const other = await app.inject({
+    method: 'PATCH', url: `/api/conversations/${id}`, cookies: cookies(outsider), payload: { title: '偷改' },
+  });
+  expect(other.statusCode).toBe(404);
 });

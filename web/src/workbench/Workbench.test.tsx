@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Message, ProgressEvent, Task } from '@fcloud/shared';
-import { api, type ConversationDetail } from '../api.js';
+import { api, ApiRequestError, type ConversationDetail } from '../api.js';
 import { Workbench } from './Workbench.js';
 
 const createdAt = '2026-01-01T12:00:00Z';
@@ -63,6 +63,20 @@ async function type(text: string): Promise<void> {
   });
 }
 
+async function fill(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function key(input: HTMLInputElement, name: string, init: KeyboardEventInit = {}): Promise<void> {
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+    await Promise.resolve();
+  });
+}
+
 async function click(name: string): Promise<void> {
   await act(async () => button(name).click());
 }
@@ -85,6 +99,160 @@ afterEach(async () => {
 });
 
 describe('工作台', () => {
+
+  it('会话重命名：铅笔 → 输入 → 保存，侧栏与标题同步更新', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const renamed = { ...first, title: '新的会话名', updatedAt: '2026-01-02T00:00:00Z' };
+    const rename = vi.spyOn(api, 'renameConversation').mockResolvedValue({ conversation: renamed });
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '新的会话名');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('保存会话名称');
+
+    expect(rename).toHaveBeenCalledWith('one', '新的会话名');
+    expect(host.querySelector('h1')?.textContent).toBe('新的会话名');
+    expect(host.textContent).toContain('新的会话名');
+    expect(host.querySelector('input[aria-label="会话名称"]')).toBeNull();
+  });
+
+  it('重命名弹窗：预填全选、200 字计数、空值校验、Enter 保存、Esc 取消', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const renamed = { ...first, title: '改好的名字' };
+    const rename = vi.spyOn(api, 'renameConversation').mockResolvedValue({ conversation: renamed });
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    expect(input.maxLength).toBe(200);
+    expect(input.value).toBe('项目一');
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(input.value.length);
+    expect(host.textContent).toContain('3/200');
+
+    await fill(input, '   ');
+    await click('保存会话名称');
+    expect(rename).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('标题不能为空');
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await fill(input, '改好的名字');
+    expect(host.textContent).toContain('5/200');
+    await key(input, 'Enter');
+    expect(rename).toHaveBeenCalledWith('one', '改好的名字');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('改好的名字');
+  });
+
+  it('重命名弹窗：Esc 取消、IME 组字时 Enter 不提交、失败留在弹窗里给提示', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const rename = vi.spyOn(api, 'renameConversation').mockRejectedValue(new ApiRequestError('FAILED', '这个名字不行', 422));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+
+    await fill(input, '组字中');
+    await key(input, 'Enter', { isComposing: true });
+    expect(rename).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await key(input, 'Escape');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(rename).not.toHaveBeenCalled();
+
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await fill(input, '失败的名字');
+    await key(input, 'Enter');
+    expect(rename).toHaveBeenCalledWith('one', '失败的名字');
+    expect(host.textContent).toContain('这个名字不行');
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+  });
+
+  it('重命名保存中禁用输入和保存按钮，成功后侧栏与标题即时更新', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    let finish!: (value: { conversation: Conversation }) => void;
+    const rename = vi.spyOn(api, 'renameConversation').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await fill(input, '保存中的名字');
+    await key(input, 'Enter');
+
+    expect(rename).toHaveBeenCalledWith('one', '保存中的名字');
+    expect(input.disabled).toBe(true);
+    expect(button('保存会话名称').disabled).toBe(true);
+
+    await act(async () => finish({ conversation: { ...first, title: '保存中的名字' } }));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('保存中的名字');
+  });
+
+  it('删除弹窗：取消 / Esc / 点遮罩都不调接口，确认后才删', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue();
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await click('取消');
+    expect(remove).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(remove).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await act(async () => {
+      host.querySelector('.wb-modal-layer')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(remove).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('删除失败留在弹窗里给提示；删最后一个会话退回新对话草稿', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const remove = vi.spyOn(api, 'deleteConversation').mockRejectedValue(new ApiRequestError('FAILED', '删不掉这个会话', 500));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await click('删除');
+    expect(host.textContent).toContain('删不掉这个会话');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+
+    remove.mockResolvedValue();
+    await click('删除');
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('新对话');
+    expect(host.textContent).toContain('有什么可以帮你');
+  });
 
   it('对话优先：新建会话说「你好」只流式回复、不建任务（#43）', async () => {
     const fresh = { ...first, id: 'chat', title: '你好' };
@@ -154,7 +322,7 @@ describe('工作台', () => {
     vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
     const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: newConversation });
     const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, 'confirm');
     const submit = vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: { ...message, conversationId: 'three' }, task: { ...task, conversationId: 'three' } });
     let firstResponse: ((detail: ConversationDetail) => void) | undefined;
     vi.spyOn(api, 'conversation').mockImplementation((id) => {
@@ -176,8 +344,14 @@ describe('工作台', () => {
     expect(create).toHaveBeenCalledWith('做一个咖啡馆网站');
     expect(submit).toHaveBeenCalledWith('three', '做一个咖啡馆网站', undefined);
     expect(host.querySelector('h1')?.textContent).toBe('新会话 1');
+    await click('更多操作：「新会话 1」');
     await click('删除会话「新会话 1」');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(host.textContent).toContain('删除后无法恢复');
+    await click('删除');
     expect(remove).toHaveBeenCalledWith('three');
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
     expect(host.querySelector('h1')?.textContent).toBe('项目一');
   });
 
@@ -439,5 +613,67 @@ describe('工作台', () => {
     expect(reply.textContent).toContain('我先帮你做一版');
     expect(region).not.toBeNull();
     expect(reply.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('刷新后按详情里的 activeTurnId 接上正在跑的回合，回放 text/done 后收尾', async () => {
+    const active = '01jf3k8m2q7v9w0x4y5z6a7b8e';
+    const userMessage: Message = { id: 11, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '在吗' } };
+    const reply: Message = { id: 12, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '在的，慢慢说。' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, messages: [userMessage], tasks: [], activeTurnId: active,
+    });
+
+    await render('/app?conversation=one');
+    const source = EventSourceStub.instances.find((item) => item.url.includes(`/api/turns/${active}/events`));
+    expect(source?.url).toContain('conversationId=one');
+    expect(host.querySelector('[aria-label="正在回复"]')).not.toBeNull();
+    // 只订阅这一个回合（不会因为 detail + 内存指针各来一次而重复订阅）
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(1);
+
+    // 回放已发生的事件：text 拼接，done 收尾；收尾后的刷新里 activeTurnId 已经清掉
+    load.mockResolvedValue({ conversation: first, messages: [userMessage, reply], tasks: [], activeTurnId: null });
+    const base = { v: 1, turnId: active, ts: createdAt };
+    await act(async () => {
+      source!.emit({ ...base, seq: 1, kind: 'text', data: { delta: '在的，' } });
+      source!.emit({ ...base, seq: 2, kind: 'text', data: { delta: '慢慢说。' } });
+      source!.emit({ ...base, seq: 3, kind: 'done', data: { status: 'done', taskId: null } });
+    });
+    expect(source!.close).toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="正在回复"]')).toBeNull();
+    // 落库的助手消息只显示一次（流式文本没有残留成第二条）
+    expect(host.textContent?.match(/在的，慢慢说。/g)).toHaveLength(1);
+    // done 之后刷新拿到的 activeTurnId 是 null → 不会再开一个 turn 订阅
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(1);
+  });
+
+  it('详情里没有 activeTurnId 时不订阅任何对话回合', async () => {
+    const userMessage: Message = { id: 13, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '在吗' } };
+    const reply: Message = { id: 14, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '在的。' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, messages: [userMessage, reply], tasks: [], activeTurnId: null,
+    });
+    await render('/app?conversation=one');
+    expect(host.textContent).toContain('在的。');
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(0);
+  });
+
+  it('内存里的 claimTurn 优先于 detail.activeTurnId，不会订阅服务端记录的另一条回合', async () => {
+    const fresh = { ...first, id: 'chat', title: '你好' };
+    const userMessage: Message = { id: 15, conversationId: 'chat', role: 'user', taskId: null, createdAt, content: { type: 'text', text: '你好' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] });
+    vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: fresh });
+    vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: userMessage, turn: { id: 'turn-new', conversationId: 'chat' } });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: fresh, messages: [userMessage], tasks: [], activeTurnId: 'turn-other',
+    });
+
+    await render('/app');
+    await type('你好');
+    await click('发送');
+    const turnSources = EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'));
+    expect(turnSources.map((item) => item.url)).toEqual(['/api/turns/turn-new/events?conversationId=chat']);
+    expect(EventSourceStub.instances.some((item) => item.url.includes('/api/turns/turn-other/events'))).toBe(false);
   });
 });

@@ -18,6 +18,26 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseApiConfig } from './config.js';
 import { buildServer } from './server.js';
 
+/**
+ * 接线捕获：只包一层真实的 registerConversationTaskRoutes，额外把 options 记下来。
+ * 用来证明 buildServer 真的把 `config.s3` 构造的签名器交给了聊天路由
+ * （2026-12 视觉输入；#97 的教训就是「参数躺在 config 里但没传进去」）。
+ */
+const captured = vi.hoisted(() => ({
+  conversationOptions: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('./conversations.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./conversations.js')>();
+  return {
+    ...actual,
+    registerConversationTaskRoutes: (app: FastifyInstance, options: Record<string, unknown>) => {
+      captured.conversationOptions.push(options);
+      return actual.registerConversationTaskRoutes(app, options as never);
+    },
+  };
+});
+
 /** 一份能通过校验的最小环境变量（其余用 parseApiConfig 的默认值）。 */
 function baseEnv(over: Record<string, string> = {}): Record<string, string> {
   return {
@@ -295,6 +315,25 @@ describe('api 启动接线（#97）：配置值必须真的到达路由', () => 
     expect(config.llm.baseUrl).toBe('http://gateway.internal/v1');
     expect(config.llm.model).toBe('test-model');
     expect(config.llm.maxOutputTokens).toBe(4096);
+  });
+
+  it('视觉输入接线：S3 配置 → UploadSigner → 聊天回合；未配置时 signer=null（只走文字）', async () => {
+    await startServer(
+      {
+        S3_ENDPOINT: 'http://s3.example.test',
+        S3_PUBLIC_ENDPOINT: 'http://files.example.test',
+        S3_ACCESS_KEY: 'test-access-key',
+        S3_SECRET_KEY: 'test-secret-key',
+      },
+      { ownerId: 7 },
+    );
+    const withS3 = captured.conversationOptions.at(-1)!;
+    expect(withS3.uploads).toMatchObject({ signer: expect.anything() });
+    expect(withS3.uploads).toMatchObject({ store: expect.anything() });
+
+    await startServer({}, { ownerId: 7 });
+    const withoutS3 = captured.conversationOptions.at(-1)!;
+    expect(withoutS3.uploads).toEqual({ store: expect.anything(), signer: null });
   });
 
   it('cookieSecure 与 trustProxy：解析进 config（trustProxy 影响 X-Forwarded-For 的信任）', async () => {

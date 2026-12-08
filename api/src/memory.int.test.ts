@@ -25,6 +25,8 @@ import { registerMemoryRoutes } from './memory-routes.js';
 import { registerTurnRoutes } from './turn-events.js';
 import { createMysqlPool } from './mysql.js';
 import { startFakeLlm, type FakeLlm, type FakeReply } from './fake-llm.js';
+import { chatMessageText } from './chat-llm.js';
+import { createMysqlUploadStore } from './uploads.js';
 import { USER_PROFILE_MAX_TOKENS } from './memory-profile.js';
 import { estimateTokens } from './history-budget.js';
 
@@ -76,6 +78,8 @@ beforeAll(async () => {
     llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'test-key', model: 'test-model', maxOutputTokens: 800 },
     dailyTokenBudget: 2_000_000,
     dailyTokenBudgetPerUser: 2_000_000,
+    // 视觉输入不参与本文件；S3 未配置 → 对话回合只走文字
+    uploads: { store: createMysqlUploadStore(mysql), signer: null },
   });
   registerTurnRoutes(app, { mysql, redis });
   registerMemoryRoutes(app, { mysql, redis });
@@ -191,7 +195,7 @@ describe('记住 / 忘掉（走真实对话回合的工具调用）', () => {
     // 新会话：注入「关于这个用户」
     const other = await createConversation(user);
     await runTurn(user, other, { deltas: ['好的。'] }, '帮我做个店铺首页');
-    const profileMessages = lastRequest().messages.filter((m) => m.content.startsWith('# 关于这个用户'));
+    const profileMessages = lastRequest().messages.filter((m) => chatMessageText(m.content).startsWith('# 关于这个用户'));
     expect(profileMessages).toHaveLength(1);
     expect(profileMessages[0]!.content).toContain('[工作] 做跨境电商，主营母婴');
   });
@@ -241,7 +245,7 @@ describe('敏感信息：写入被拒，库里一条都不多', () => {
 
     expect((await memoryList(user)).memories).toHaveLength(0);
     // 工具结果里明确说了不记（模型拿到的反馈）
-    const toolFeedback = lastRequest().messages.map((m) => m.content).join('\n');
+    const toolFeedback = lastRequest().messages.map((m) => chatMessageText(m.content)).join('\n');
     expect(toolFeedback).not.toContain('已记住');
   });
 });
@@ -318,7 +322,7 @@ describe('开关与无痕（issue #82 第 1 条 + 第 6 条）', () => {
     const body = (fakeLlm as unknown as { requests: Array<{ tools?: Array<{ function?: { name?: string } }> }> }).requests.at(-1)!;
     expect((body.tools ?? []).map((t) => t.function?.name)).toEqual(['build', 'remember', 'forget']);
     // 记忆仍然注入（「关于这个用户」是单独一条 system 消息）
-    expect(lastRequest().messages.some((m) => m.content.includes('做跨境电商'))).toBe(true);
+    expect(lastRequest().messages.some((m) => chatMessageText(m.content).includes('做跨境电商'))).toBe(true);
   });
 });
 
@@ -338,7 +342,7 @@ describe('search_past_chats：只搜本人的非无痕会话', () => {
     }, '你还记得我上次说的咖啡馆吗');
 
     // 模型拿到的检索结果里不能出现 Bob 的内容
-    const feedback = lastRequest().messages.map((m) => m.content).join('\n');
+    const feedback = lastRequest().messages.map((m) => chatMessageText(m.content)).join('\n');
     expect(feedback).toContain('过去的对话里没有找到相关内容');
     expect(feedback).not.toContain('冬夜咖啡馆');
     // Alice 的 assistant 消息也不该带 chat 来源
@@ -358,7 +362,7 @@ describe('search_past_chats：只搜本人的非无痕会话', () => {
       tools: [{ name: 'search_past_chats', args: { query: '冬夜咖啡馆' } }],
     }, '还记得冬夜咖啡馆吗');
 
-    const feedback = lastRequest().messages.map((m) => m.content).join('\n');
+    const feedback = lastRequest().messages.map((m) => chatMessageText(m.content)).join('\n');
     expect(feedback).toContain('冬夜咖啡馆');
 
     const detail = await app.inject({ url: `/api/conversations/${second}`, cookies: cookies(user) });
@@ -379,7 +383,7 @@ describe('search_past_chats：只搜本人的非无痕会话', () => {
       tools: [{ name: 'search_past_chats', args: { query: '秘密项目名' } }],
     }, '你记得那个秘密项目吗');
 
-    const feedback = lastRequest().messages.map((m) => m.content).join('\n');
+    const feedback = lastRequest().messages.map((m) => chatMessageText(m.content)).join('\n');
     expect(feedback).not.toContain('秘密项目名');
   });
 });
@@ -398,9 +402,9 @@ describe('注入预算与删改接口', () => {
     const conversationId = await createConversation(user);
     await runTurn(user, conversationId, { deltas: ['好。'] }, '你好');
 
-    const profile = lastRequest().messages.find((m) => m.content.startsWith('# 关于这个用户'))!;
+    const profile = lastRequest().messages.find((m) => chatMessageText(m.content).startsWith('# 关于这个用户'))!;
     expect(profile).toBeDefined();
-    expect(estimateTokens(profile.content)).toBeLessThanOrEqual(USER_PROFILE_MAX_TOKENS);
+    expect(estimateTokens(chatMessageText(profile.content))).toBeLessThanOrEqual(USER_PROFILE_MAX_TOKENS);
   });
 
   it('DELETE /api/memory/:id 删一条；DELETE /api/memory 清空；别人的 id 删不掉', async () => {

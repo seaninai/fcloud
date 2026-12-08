@@ -24,7 +24,10 @@ const VIDEO_IDS = ['video-promo-vertical', 'video-intro-title', 'video-data-stor
 
 describe('模板库的视频标签（#79）', () => {
   it('KIND_META 里有「视频」，且已就绪', () => {
-    expect(KIND_META.video).toEqual({ label: '视频', action: '做视频', hint: '可播放的 .mp4', ready: true });
+    expect(KIND_META.video).toEqual({
+      label: '视频', action: '做视频', hint: '可播放的 .mp4', ready: true,
+      labelEn: 'Video', actionEn: 'Make a video', hintEn: 'Playable .mp4',
+    });
     // 标签顺序里「视频」排在 PPT 后面、文档前面，用户扫一眼就能看到
     expect(Object.keys(KIND_META)).toEqual(['site', 'slides', 'video', 'docx', 'xlsx']);
   });

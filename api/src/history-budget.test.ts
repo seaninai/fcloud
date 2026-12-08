@@ -17,6 +17,7 @@ import {
     historyBudget,
     type BudgetedInput,
 } from './history-budget.js';
+import { chatMessageText } from './chat-llm.js';
 
 /** 造一段会话：每轮 user + assistant，可指定每句字数。 */
 function conversation(rounds: number, charsPerMessage = 20): BudgetedInput[] {
@@ -160,10 +161,11 @@ describe('超长单条用户消息被截短而不是整条丢掉（测试要求 
     const result = budgetHistory(entries, { budgetTokens: 500 });
 
     // 超长消息被保留下来（截短版），不是整条消失
-    const longMsg = result.messages.find((m) => m.content.includes('很长很长需求'));
+    const longMsg = result.messages.find((m) => chatMessageText(m.content).includes('很长很长需求'));
     expect(longMsg).toBeDefined();
-    expect(longMsg!.content.length).toBeLessThanOrEqual(MAX_USER_MESSAGE_CHARS);
-    expect(longMsg!.content).toContain('中间省略'); // 中间被截
+    const longText = chatMessageText(longMsg!.content);
+    expect(longText.length).toBeLessThanOrEqual(MAX_USER_MESSAGE_CHARS);
+    expect(longText).toContain('中间省略'); // 中间被截
     // 最近的回复也还在
     expect(result.messages.at(-1)).toEqual({ role: 'assistant', content: '收到，按你说的改。' });
     // 整体确实变小了（不是把超长原文原样发出去）

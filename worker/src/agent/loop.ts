@@ -57,6 +57,8 @@ export interface RunAgentOptions {
   withOp?: ToolContext['withOp'];
   /** worker 日志（issue #114：渲染的耗时 / CPU 进日志）。不传就静默。 */
   log?: ToolContext['log'];
+  /** web_search 后端策略（WEB_SEARCH_360 等，由 lifecycle 从配置透传）。 */
+  webSearch?: ToolContext['webSearch'];
   systemPrompt?: string;
   /** 最大轮数，默认 60。 */
   maxTurns?: number;
@@ -82,6 +84,11 @@ export interface RunAgentOptions {
   onEvent?: (event: ProgressEvent) => void;
   /** 每轮检查一次：true = 用户已取消。 */
   isCanceled?: () => boolean | Promise<boolean>;
+  /**
+   * 用户取消的即时信号（与 signal 区分）：lifecycle 每秒查一次 Redis cancel 键，
+   * 命中后 abort 它并销毁沙箱。它只用来打断正在进行的 LLM / 工具，最终 stopReason 仍是 canceled。
+   */
+  cancelSignal?: AbortSignal;
   signal?: AbortSignal;
 }
 
@@ -207,7 +214,7 @@ const THOUGHT_LIVE_CHARS = 240;
 /** 工具的关键参数：前端显示成「Write index.html」「Terminal npm run build」。 */
 export function toolTarget(args: unknown): { target?: string } {
   const a = (args ?? {}) as Record<string, unknown>;
-  const pick = [a.path, a.file, a.command, a.cmd, a.url].find((v) => typeof v === 'string' && v.trim() !== '');
+  const pick = [a.path, a.file, a.command, a.cmd, a.url, a.query].find((v) => typeof v === 'string' && v.trim() !== '');
   return typeof pick === 'string' ? { target: pick.replace(/\s+/g, ' ').trim().slice(0, 300) } : {};
 }
 
@@ -225,6 +232,8 @@ async function runToolCall(
     withOp?: ToolContext['withOp'];
     /** issue #114：worker 日志（渲染耗时 / CPU）。 */
     log?: ToolContext['log'];
+    /** web_search 后端策略（WEB_SEARCH_360 等）。 */
+    webSearch?: ToolContext['webSearch'];
     /** 当前任务类型：exec 用它拦截 xlsx 的重复自检（转 PDF）。 */
     taskType?: TaskType;
   },
@@ -248,6 +257,7 @@ async function runToolCall(
       recordOp: opts.recordOp,
       withOp: opts.withOp,
       log: opts.log,
+      webSearch: opts.webSearch,
       taskType: opts.taskType,
     });
     opts.emit('tool', {
@@ -341,6 +351,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   };
   /** worker 自己中止（AbortSignal）。 */
   const aborted = (): boolean => options.signal?.aborted === true;
+  /** 用户取消的即时信号：给 LLM / 工具用；不会改变 aborted 的语义。 */
+  const canceledNow = (): boolean => options.cancelSignal?.aborted === true;
+  const toolSignal = options.signal && options.cancelSignal
+    ? AbortSignal.any([options.signal, options.cancelSignal])
+    : options.signal ?? options.cancelSignal;
 
   /** 预算检查：时长优先（挂死比烧 token 更常见），其次按「成本」而非裸 token。 */
   const budgetStop = (): StopReason | null => {
@@ -356,7 +371,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       summary = 'worker 已中止（连接断开或正在退出），任务留给 broker 重投后重做。';
       break;
     }
-    if (await userCanceled()) {
+    if (canceledNow() || await userCanceled()) {
       stopReason = 'canceled';
       summary = '任务已取消。';
       break;
@@ -381,7 +396,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           summarize: async (instruction) => {
             const res = await llm.complete({
               messages: [...pinned, ...zone, { role: 'user', content: instruction }],
-              signal: options.signal,
+              signal: toolSignal,
               maxOutputTokens,
             });
             usage.promptTokens += res.usage.promptTokens;
@@ -428,12 +443,13 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       lastLive = now;
       emit('thought', { ms: now - thinkStarted, text: reasoning.trim().slice(-THOUGHT_LIVE_CHARS), live: true });
     };
-    let res: Awaited<ReturnType<typeof llm.complete>>;
+    let res!: Awaited<ReturnType<typeof llm.complete>>;
+    let canceledRequest = false;
     try {
       res = await llm.complete({
         messages,
         tools: schemas,
-        signal: options.signal,
+        signal: toolSignal,
         maxOutputTokens,
         onReasoning,
         // 正文或工具调用开始输出 = 思考结束
@@ -443,8 +459,17 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           emit('step', { title: `生成工具调用 ${name}` });
         },
       });
+    } catch (error) {
+      // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。
+      if (!canceledNow()) throw error;
+      canceledRequest = true;
     } finally {
       if (reasoning) sendThought();
+    }
+    if (canceledRequest) {
+      stopReason = 'canceled';
+      summary = '任务已取消。';
+      break;
     }
     if (reasoning) sendThought();
     usage.promptTokens += res.usage.promptTokens;
@@ -466,12 +491,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         stopReason = 'aborted';
         break;
       }
-      if (await userCanceled()) {
+      if (canceledNow() || await userCanceled()) {
         stopReason = 'canceled';
         break;
       }
       emit('step', { title: `调用工具 ${call.function.name}` });
-      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: options.signal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, taskType: options.taskType });
+      const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, webSearch: options.webSearch, taskType: options.taskType });
       if (out.ok) allFailed = false;
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });
       handled += 1;
@@ -509,7 +534,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (overDeadline) {
         summary = `${BUDGET_STOP_TEXT}（已到总时长上限，跳过收尾请求）`;
       } else {
-        const res = await llm.complete({ messages, signal: options.signal, maxOutputTokens });
+        const res = await llm.complete({ messages, signal: toolSignal, maxOutputTokens });
         usage.promptTokens += res.usage.promptTokens;
         usage.cachedTokens = (usage.cachedTokens ?? 0) + (res.usage.cachedTokens ?? 0);
         usage.completionTokens += res.usage.completionTokens;
