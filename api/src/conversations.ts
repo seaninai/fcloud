@@ -14,6 +14,7 @@ import { overBudgetFor } from './chat-turn-runner.js';
 import { createTurnEmitter } from './chat-turn.js';
 import { recordTurnOwner } from './turn-events.js';
 import { assertUploadsOwned } from './uploads.js';
+import { forgetTurnActive, markTurnActive, readActiveTurnId } from './turn-active.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import type { EffectiveUserLimits } from './user-limits.js';
 import { safeId } from './users.js';
@@ -304,6 +305,9 @@ async function submitChatMessage(
   // review 意见 1：**返回 202 之前**先发一条 status 事件。
   // 否则 progress-log 为空，前端拿到 turn.id 立刻订阅会 404（第一条 text 要等模型首个 token）。
   await createTurnEmitter(turnId, redis).status('running');
+  // 刷新续接：在 202 返回前把「这个会话正在跑的回合」写进 Redis。
+  // 放在 status 之后，别的标签页此时读详情能拿到 activeTurnId 并立刻订阅（日志里已有 status）。
+  await markTurnActive(redis, conversationId, turnId);
   return { message: inserted, turn };
 }
 
@@ -430,7 +434,7 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
     const { id } = request.params;
     if (!isResourceId(id)) throw conversationNotFound();
     const userId = authenticatedUser(request).id;
-    return inTransaction(mysql, async (connection) => {
+    const detail = await inTransaction(mysql, async (connection) => {
       const [conversations] = await connection.execute<ConversationRow[]>(`
         SELECT ${conversationColumns} FROM conversations WHERE ${visibleConversation}
       `, [id, userId]);
@@ -444,6 +448,10 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
       `, [id, userId]);
       return { conversation: toConversation(conversations[0]), messages: messages.map(toMessage), tasks: tasks.map(toTask) };
     });
+    // 刷新续接：把正在跑的对话回合 id 一起回给前端（没有就是 null）。
+    // 事务里不读 Redis：数据库连接不占着等 Redis 往返；归属已在上面的查询校验过。
+    const activeTurnId = await readActiveTurnId(redis, id);
+    return { ...detail, activeTurnId };
   });
 
   app.delete<{ Params: { id: string } }>('/api/conversations/:id', auth, async (request, reply) => {
@@ -454,6 +462,13 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
       WHERE ${visibleConversation}
     `, [id, authenticatedUser(request).id]);
     if (result.affectedRows !== 1) throw conversationNotFound();
+    // 会话已删：它的活动回合指针也一并清掉（清理失败不改变「删除已成功」的结果，
+    // 指针本身有 TTL 兜底）。
+    try {
+      await forgetTurnActive(redis, id);
+    } catch {
+      request.log.warn({ conversationId: id }, 'Could not clear the active turn pointer for a deleted conversation');
+    }
     return reply.code(204).send();
   });
 

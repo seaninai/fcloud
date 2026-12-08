@@ -48,6 +48,7 @@ describe('shared contracts', () => {
 
   it('builds redis keys', () => {
     expect(REDIS_KEYS.progressChannel('abc')).toBe('progress:abc');
+    expect(REDIS_KEYS.turnActive('abc')).toBe('turn-active:abc');
   });
 
   // ---------- 任务消息（issue #67：api 构造、worker 解析共用同一份） ----------

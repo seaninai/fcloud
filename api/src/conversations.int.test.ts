@@ -422,6 +422,29 @@ it('「你好」只回文字：不建 task、不起沙箱、不占 running 配�
   expect(assistant?.content).toEqual({ type: 'text', text: '你好！有什么可以帮你？' });
 });
 
+it('刷新续接：详情返回 activeTurnId，回合结束后自动清掉', async () => {
+  // 假网关晚 1s 回包，保证「回合仍在跑」的窗口足够稳定地读到指针（不是靠运气抢跑）
+  setScript([{ deltas: ['好的'], delayMs: 1000 }]);
+  const owner = await seedUser();
+  const { id } = await createConversation(owner);
+
+  const sent = await submit(owner, id, { text: '在吗' });
+  expect(sent.statusCode).toBe(202);
+  const turnId = sent.json<{ turn: { id: string } }>().turn.id;
+
+  // 指针在 202 返回前就写好了（刷新后的前端靠它接上回合）
+  expect(await redis.get(REDIS_KEYS.turnActive(id))).toBe(turnId);
+  const active = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+  expect(active.statusCode).toBe(200);
+  expect(active.json()).toMatchObject({ activeTurnId: turnId, conversation: { id } });
+
+  // 回合结束后 key 被 compare-and-delete 清掉，第二次加载不会再订阅旧回合
+  await waitTurnDone(turnId);
+  expect(await redis.get(REDIS_KEYS.turnActive(id))).toBeNull();
+  const idle = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+  expect(idle.json()).toMatchObject({ activeTurnId: null });
+});
+
 it('「帮我做一个咖啡馆网站」：模型调用 build → 建 task 并入队，done 事件带 taskId', async () => {
   setScript([
     {

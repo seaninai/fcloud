@@ -114,19 +114,31 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     return error instanceof ApiRequestError ? error.message : tRef.current(fallbackKey);
   }, [onUnauthorized]);
 
-  const refresh = useCallback(async (signal: AbortSignal) => {
+  const refresh = useCallback(async (signal: AbortSignal): Promise<ConversationDetail> => {
     const next = await load(id, signal);
     if (!signal.aborted) setDetail((current) => mergeDetail(current, next));
+    return next;
   }, [id, load]);
 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
     setLoadError(undefined);
-    void refresh(controller.signal).then(() => {
-      // 新建会话的第一条消息若走了对话回合，载入后接着订阅它的流式回复
-      const first = controller.signal.aborted ? undefined : claimTurn?.(id);
-      if (first) setTurn({ id: first.id, text: '' });
+    void refresh(controller.signal).then((loaded) => {
+      if (controller.signal.aborted) return;
+      // 新建会话的第一条消息若走了对话回合，载入后接着订阅它的流式回复（优先级最高：
+      // 这条 turn 就是本次提交产生的，detail 里的 activeTurnId 正常情况下也是它）。
+      const first = claimTurn?.(id);
+      if (first) {
+        setTurn((current) => current?.id === first.id ? current : { id: first.id, text: '' });
+        return;
+      }
+      // 刷新续接：turnId 原本只存在内存 Map 里，刷新后就丢了；服务端把仍在跑的回合
+      // 记在 activeTurnId 里，这里接上它。SSE 会从 Redis 回放已发生的 text/thought，
+      // 如果回合其实已经结束，回放里的 done 会直接收尾并刷新会话。
+      // 已有 turn 时不覆盖，也不会对同一个 turn 重复订阅（turnId 不变 → effect 不重跑）。
+      const activeTurnId = loaded.activeTurnId;
+      if (activeTurnId) setTurn((current) => current ?? { id: activeTurnId, text: '' });
     }, (error: unknown) => {
       if (!controller.signal.aborted) setLoadError(handleError(error, 'conv.loadFailed'));
     });

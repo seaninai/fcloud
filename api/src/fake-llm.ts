@@ -18,6 +18,8 @@ export interface FakeReply {
   usage?: { promptTokens: number; completionTokens: number };
   /** 返回非 2xx（测错误路径）。 */
   status?: number;
+  /** 延迟多少毫秒才开始回包（测「回合仍在跑」的中间状态；默认立即）。 */
+  delayMs?: number;
 }
 
 export interface FakeLlm {
@@ -44,7 +46,7 @@ export async function startFakeLlm(replyFor: (n: number) => FakeReply): Promise<
     req.on('data', (c: Buffer) => {
       body += c.toString();
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       try {
         requests.push(JSON.parse(body) as FakeLlm['requests'][number]);
       } catch {
@@ -52,6 +54,11 @@ export async function startFakeLlm(replyFor: (n: number) => FakeReply): Promise<
       }
       const reply = replyFor(calls);
       calls += 1;
+
+      // delayMs：测试可以制造「回合还在跑」的确定窗口（刷新续接的 activeTurnId）
+      if (reply.delayMs && reply.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, reply.delayMs));
+      }
 
       if (reply.status && reply.status !== 200) {
         res.statusCode = reply.status;

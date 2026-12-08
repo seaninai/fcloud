@@ -614,4 +614,66 @@ describe('工作台', () => {
     expect(region).not.toBeNull();
     expect(reply.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it('刷新后按详情里的 activeTurnId 接上正在跑的回合，回放 text/done 后收尾', async () => {
+    const active = '01jf3k8m2q7v9w0x4y5z6a7b8e';
+    const userMessage: Message = { id: 11, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '在吗' } };
+    const reply: Message = { id: 12, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '在的，慢慢说。' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, messages: [userMessage], tasks: [], activeTurnId: active,
+    });
+
+    await render('/app?conversation=one');
+    const source = EventSourceStub.instances.find((item) => item.url.includes(`/api/turns/${active}/events`));
+    expect(source?.url).toContain('conversationId=one');
+    expect(host.querySelector('[aria-label="正在回复"]')).not.toBeNull();
+    // 只订阅这一个回合（不会因为 detail + 内存指针各来一次而重复订阅）
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(1);
+
+    // 回放已发生的事件：text 拼接，done 收尾；收尾后的刷新里 activeTurnId 已经清掉
+    load.mockResolvedValue({ conversation: first, messages: [userMessage, reply], tasks: [], activeTurnId: null });
+    const base = { v: 1, turnId: active, ts: createdAt };
+    await act(async () => {
+      source!.emit({ ...base, seq: 1, kind: 'text', data: { delta: '在的，' } });
+      source!.emit({ ...base, seq: 2, kind: 'text', data: { delta: '慢慢说。' } });
+      source!.emit({ ...base, seq: 3, kind: 'done', data: { status: 'done', taskId: null } });
+    });
+    expect(source!.close).toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="正在回复"]')).toBeNull();
+    // 落库的助手消息只显示一次（流式文本没有残留成第二条）
+    expect(host.textContent?.match(/在的，慢慢说。/g)).toHaveLength(1);
+    // done 之后刷新拿到的 activeTurnId 是 null → 不会再开一个 turn 订阅
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(1);
+  });
+
+  it('详情里没有 activeTurnId 时不订阅任何对话回合', async () => {
+    const userMessage: Message = { id: 13, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '在吗' } };
+    const reply: Message = { id: 14, conversationId: first.id, role: 'assistant', taskId: null, createdAt, content: { type: 'text', text: '在的。' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: first, messages: [userMessage, reply], tasks: [], activeTurnId: null,
+    });
+    await render('/app?conversation=one');
+    expect(host.textContent).toContain('在的。');
+    expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(0);
+  });
+
+  it('内存里的 claimTurn 优先于 detail.activeTurnId，不会订阅服务端记录的另一条回合', async () => {
+    const fresh = { ...first, id: 'chat', title: '你好' };
+    const userMessage: Message = { id: 15, conversationId: 'chat', role: 'user', taskId: null, createdAt, content: { type: 'text', text: '你好' } };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] });
+    vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: fresh });
+    vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: userMessage, turn: { id: 'turn-new', conversationId: 'chat' } });
+    vi.spyOn(api, 'conversation').mockResolvedValue({
+      conversation: fresh, messages: [userMessage], tasks: [], activeTurnId: 'turn-other',
+    });
+
+    await render('/app');
+    await type('你好');
+    await click('发送');
+    const turnSources = EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'));
+    expect(turnSources.map((item) => item.url)).toEqual(['/api/turns/turn-new/events?conversationId=chat']);
+    expect(EventSourceStub.instances.some((item) => item.url.includes('/api/turns/turn-other/events'))).toBe(false);
+  });
 });
