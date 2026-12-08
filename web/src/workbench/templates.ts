@@ -29,8 +29,7 @@ export interface Template {
   /** 真实渲染的预览截图（web/public/templates/<id>.webp） */
   image?: string;
   /**
-   * 演示站地址：我们自己的静态演示，上传到对象存储 sites bucket 的 `tpl-<id>/`，
-   * 经 fcloud-files 只读域名展示（和前面模板的「看演示」一样新窗口打开）。
+   * 演示站地址：我们自己的静态演示，随 web 镜像发布在 `/templates/<id>/`，同域新窗口打开。
    */
   demoUrl?: string;
   /** 视频模板的画幅（issue #79）：竖屏封面在 16:10 的方格里要按 contain 显示 */
