@@ -32,7 +32,7 @@ import {
 } from './memory-store.js';
 import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
-import { runChatWebTool, type ChatWebUsage } from './chat-web-tools.js';
+import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
 import { clearTurnActive } from './turn-active.js';
 
 export interface TurnJob {
@@ -324,6 +324,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
   let usage = { promptTokens: 0, completionTokens: 0 };
   let taskId: string | null = null;
   let error: string | null = null;
+  const webUsage = createChatWebUsage();
 
   try {
     // review 小项 4：每日 token 上限对对话回合也生效（同一个 tokens:<date> key）
@@ -397,7 +398,6 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       );
     }
     let sources: ToolSource[] = [];
-    const webUsage: ChatWebUsage = { searches: 0, fetches: 0 };
     const outcome = await runTurn(
       { redis: opts.redis, llm: opts.llm, ...(opts.fakeLlm ? { fake: true } : {}) },
       {
@@ -410,6 +410,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
         tools: chatToolsFor(memoryContext),
+        isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(webUsage),
         executeTool: async (call) => {
           if (call.name === 'web_search' || call.name === 'web_fetch') {
             return runChatWebTool(call, webUsage, {

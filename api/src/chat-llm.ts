@@ -255,7 +255,7 @@ export function webSearchToolSchema(): unknown {
       description:
         '联网搜索，返回最多 5 条 {title,url,snippet,source,date}。只在用户明确问「最近 / 最新 / 现在」的外部信息，' +
         '或你确实不知道且答案可能过时时调用；普通聊天、常识、用户自己的历史不要用它。' +
-        '一次对话最多调用 1 次；摘要只是线索，需要细节再用 web_fetch 打开原文。回答引用搜到的内容要附 URL。',
+        '每回合累计最多调用 20 次，可用新的具体关键词补查；摘要只是线索，需要细节再用 web_fetch 打开原文。回答引用搜到的内容要附 URL。',
       parameters: {
         type: 'object',
         properties: {

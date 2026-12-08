@@ -2,8 +2,8 @@
 //
 // 与 worker 任务 agent 的 web_fetch/web_search 的区别：
 //   - 跑在 api 进程里，服务所有用户，所以限额更紧
-//   - 每回合最多 1 次搜索 + 1 次抓取（不提供 offset 续读）
-//   - 搜索 5 条 / 单后端 10s / 整次硬上限 15s；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向
+//   - 每回合最多 20 次搜索 + 1 次抓取（累计搜索反馈最多 32,000 字符）
+//   - 搜索 5 条 / 单后端 10s / 单次最多 15s / 整回合搜索预算 60s；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向
 //   - 进程内 4 个并发名额，队列 8 个、最多等 8s；满了就让模型跳过联网
 //   - 外部内容一律当数据，不当指令；返回文本里明确告诉模型要附来源 URL
 import type { FastifyBaseLogger } from 'fastify';
@@ -15,17 +15,107 @@ export const CHAT_WEB_LIMITS = {
   searchCount: 5,
   searchTimeoutMs: 10_000,
   searchTotalTimeoutMs: 15_000,
+  searchTurnTimeoutMs: 60_000,
+  searchFeedbackMaxChars: 32_000,
   fetchMaxBytes: 1024 * 1024,
   fetchMaxChars: 8_000,
   fetchTimeoutMs: 10_000,
   fetchMaxRedirects: 3,
-  maxSearchesPerTurn: 1,
+  maxSearchesPerTurn: 20,
   maxFetchesPerTurn: 1,
 } as const;
 
 export interface ChatWebUsage {
   searches: number;
   fetches: number;
+  /** 仅供确定性测试缩短预算；生产默认由 CHAT_WEB_LIMITS 控制。 */
+  searchBudgetMs?: number;
+  searchDeadlineAt?: number;
+  searchBudgetExpired?: boolean;
+}
+
+export function createChatWebUsage(searchBudgetMs = CHAT_WEB_LIMITS.searchTurnTimeoutMs): ChatWebUsage {
+  return { searches: 0, fetches: 0, searchBudgetMs };
+}
+
+export function canUseChatSearch(usage: ChatWebUsage): boolean {
+  if (usage.searchDeadlineAt !== undefined && usage.searchDeadlineAt <= Date.now()) {
+    usage.searchBudgetExpired = true;
+  }
+  return usage.searches < CHAT_WEB_LIMITS.maxSearchesPerTurn && usage.searchBudgetExpired !== true;
+}
+
+function startOrCheckSearchBudget(usage: ChatWebUsage): number {
+  const now = Date.now();
+  usage.searchDeadlineAt ??= now + Math.max(0, usage.searchBudgetMs ?? CHAT_WEB_LIMITS.searchTurnTimeoutMs);
+  const remainingMs = usage.searchDeadlineAt - now;
+  if (remainingMs <= 0) usage.searchBudgetExpired = true;
+  return Math.max(0, remainingMs);
+}
+
+function searchBudgetNote(usage: ChatWebUsage): string {
+  const seconds = Math.max(1, Math.ceil((usage.searchBudgetMs ?? CHAT_WEB_LIMITS.searchTurnTimeoutMs) / 1000));
+  return `（本轮 ${seconds} 秒搜索预算已用完，已停止后续联网请求；请基于已收集结果回答，或说明未能继续核实。）`;
+}
+
+class SearchTurnBudgetError extends Error {
+  constructor() {
+    super('本轮搜索预算已用完');
+    this.name = 'SearchTurnBudgetError';
+  }
+}
+
+const SEARCH_FEEDBACK_TRUNCATION_NOTE = '（本轮搜索反馈已达到 32000 字符上限，后续搜索结果已省略。）';
+
+function truncateSearchFeedback(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const lines = text.split('\n');
+  const kept: string[] = [];
+  let length = 0;
+  const append = (line: string): boolean => {
+    const nextLength = length + (kept.length === 0 ? 0 : 1) + line.length;
+    if (nextLength > maxChars) return false;
+    kept.push(line);
+    length = nextLength;
+    return true;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const next = lines[index + 1];
+    if (/^\d+\. /.test(line) && next && /^\s+https?:\/\//i.test(next)) {
+      const combinedLength = length + (kept.length === 0 ? 0 : 1) + line.length + 1 + next.length;
+      if (combinedLength <= maxChars) {
+        append(line);
+        append(next);
+        index += 1;
+        continue;
+      }
+      // 标题太长时仍优先留下完整 URL，而不是把 URL 切成无法使用的片段。
+      if (append(next)) {
+        index += 1;
+        continue;
+      }
+      break;
+    }
+    if (!append(line)) break;
+  }
+  return kept.join('\n').replace(/\s+$/, '');
+}
+
+/** 把回合内的所有搜索结果限制在单一字符预算内，截断只发生在完整行边界。 */
+export function capSearchFeedback(text: string, alreadyUsedChars: number): { text: string; chars: number; truncated: boolean } {
+  const remaining = Math.max(0, CHAT_WEB_LIMITS.searchFeedbackMaxChars - alreadyUsedChars);
+  if (remaining < SEARCH_FEEDBACK_TRUNCATION_NOTE.length) {
+    return { text: '', chars: 0, truncated: true };
+  }
+  if (text.length <= remaining - SEARCH_FEEDBACK_TRUNCATION_NOTE.length) {
+    return { text, chars: text.length, truncated: false };
+  }
+  const bodyBudget = Math.max(0, remaining - SEARCH_FEEDBACK_TRUNCATION_NOTE.length - 1);
+  const body = truncateSearchFeedback(text, bodyBudget);
+  const bounded = body === '' ? SEARCH_FEEDBACK_TRUNCATION_NOTE : `${body}\n${SEARCH_FEEDBACK_TRUNCATION_NOTE}`;
+  return { text: bounded, chars: bounded.length, truncated: true };
 }
 
 export interface ChatWebToolOptions {
@@ -52,6 +142,7 @@ function clip(text: string, max: number): string {
 
 export function formatWebSearch(result: WebSearchResult): string {
   if ('error' in result) {
+    if (result.cancelled) return '（联网搜索已取消；不要编造实时事实，基于已有信息回答。）';
     return `（联网搜索失败：${result.error}。不要编造实时事实；可以基于已有知识回答，并说明没能联网核实。）`;
   }
   const lines: string[] = [
@@ -100,33 +191,61 @@ export async function runChatWebTool(
   opts: ChatWebToolOptions = {},
 ): Promise<{ text: string }> {
   if (call.name === 'web_search') {
-    if (usage.searches >= CHAT_WEB_LIMITS.maxSearchesPerTurn) {
-      return { text: '（这一轮已经搜过一次了，不再重复搜索；请基于已有结果或已有知识回答。）' };
-    }
-    usage.searches += 1;
     const query = call.call.query.trim().slice(0, 200);
-    if (query === '') return { text: '（搜索关键词为空，没有联网。）' };
+    if (query === '') return { text: '（搜索关键词为空，没有联网；空查询不计入搜索次数。）' };
+    if (usage.searches >= CHAT_WEB_LIMITS.maxSearchesPerTurn) {
+      return { text: '（这一轮已达到 20 次搜索上限；不再发起搜索，请基于已收集结果回答。）' };
+    }
+    if (startOrCheckSearchBudget(usage) <= 0) {
+      return { text: searchBudgetNote(usage) };
+    }
+
+    // 有效的非空搜索在 dispatch 时记一次。失败、无结果、繁忙和取消都不能重试绕过次数上限。
+    usage.searches += 1;
     await opts.onActivity?.('正在联网搜索…');
+    const remainingBeforeWait = startOrCheckSearchBudget(usage);
+    if (remainingBeforeWait <= 0) return { text: searchBudgetNote(usage) };
+
+    const budgetWaitController = new AbortController();
+    let budgetWaitExpired = false;
+    const budgetWaitTimer = setTimeout(() => {
+      budgetWaitExpired = true;
+      usage.searchBudgetExpired = true;
+      budgetWaitController.abort();
+    }, remainingBeforeWait);
+    const waitSignal = opts.signal
+      ? AbortSignal.any([opts.signal, budgetWaitController.signal])
+      : budgetWaitController.signal;
+
     try {
-      const result = await withWebSlot(() => webSearch({
-        query,
-        count: Math.max(1, Math.min(CHAT_WEB_LIMITS.searchCount, call.call.count)),
-        timeoutMs: CHAT_WEB_LIMITS.searchTimeoutMs,
-        totalTimeoutMs: CHAT_WEB_LIMITS.searchTotalTimeoutMs,
-        thirdPartyFallback: opts.thirdPartyFallback === true,
-        ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
-        // 这里只传调用方的取消信号；15s 硬上限由 totalTimeoutMs 控制，避免把
-        // 「预算到期」误判成「用户取消」而丢掉已拿到的结果。
-        ...(opts.signal ? { signal: opts.signal } : {}),
-      }), opts.signal);
+      const result = await withWebSlot(async () => {
+        clearTimeout(budgetWaitTimer);
+        const remainingMs = startOrCheckSearchBudget(usage);
+        if (remainingMs <= 0) throw new SearchTurnBudgetError();
+        return webSearch({
+          query,
+          count: Math.max(1, Math.min(CHAT_WEB_LIMITS.searchCount, call.call.count)),
+          timeoutMs: CHAT_WEB_LIMITS.searchTimeoutMs,
+          // 全回合预算缩短最后一次搜索的内层 deadline；web-tools 会返回此前收集的结果和超时备注。
+          totalTimeoutMs: Math.max(1, Math.min(CHAT_WEB_LIMITS.searchTotalTimeoutMs, remainingMs)),
+          thirdPartyFallback: opts.thirdPartyFallback === true,
+          ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+      }, waitSignal);
       opts.log?.info({ tool: 'web_search', results: 'error' in result ? 0 : result.results.length }, 'Chat web tool');
       return { text: formatWebSearch(result) };
     } catch (error) {
+      const budgetExpired = budgetWaitExpired || error instanceof SearchTurnBudgetError || startOrCheckSearchBudget(usage) <= 0;
+      if (budgetExpired) return { text: searchBudgetNote(usage) };
       if (error instanceof WebBusyError) {
-        return { text: '（联网工具当前繁忙，这次没有搜索；先基于已有信息回答，并说明没能联网核实。）' };
+        if (opts.signal?.aborted) return { text: '（联网搜索已取消；本次搜索次数已计入，请基于已有信息回答。）' };
+        return { text: '（联网工具当前繁忙，这次搜索次数已计入；先基于已有信息回答，并说明没能联网核实。）' };
       }
       opts.log?.warn({ tool: 'web_search' }, 'Chat web search failed');
-      return { text: '（联网搜索失败，请基于已有知识回答，不要编造实时事实。）' };
+      return { text: '（联网搜索失败，本次搜索次数已计入；请基于已有知识回答，不要编造实时事实。）' };
+    } finally {
+      clearTimeout(budgetWaitTimer);
     }
   }
 

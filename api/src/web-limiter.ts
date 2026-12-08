@@ -34,14 +34,18 @@ function removeWaiter(waiter: Waiter): void {
   if (index >= 0) waiters.splice(index, 1);
 }
 
+function cleanupWaiter(waiter: Waiter): void {
+  clearTimeout(waiter.timer);
+  if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+}
+
 function release(): void {
   const next = waiters.shift();
   if (!next) {
     active = Math.max(0, active - 1);
     return;
   }
-  clearTimeout(next.timer);
-  if (next.signal && next.onAbort) next.signal.removeEventListener('abort', next.onAbort);
+  cleanupWaiter(next);
   // 名额直接转给下一个等待者，active 不变
   next.resolve();
 }
@@ -55,24 +59,32 @@ export async function acquireWebSlot(signal?: AbortSignal): Promise<void> {
   }
   if (waiters.length >= WEB_MAX_QUEUE) throw new WebBusyError();
   await new Promise<void>((resolve, reject) => {
-    const waiter: Waiter = {
+    let waiter!: Waiter;
+    const timer = setTimeout(() => {
+      removeWaiter(waiter);
+      if (waiter.signal && waiter.onAbort) waiter.signal.removeEventListener('abort', waiter.onAbort);
+      reject(new WebBusyError());
+    }, WEB_QUEUE_WAIT_MS);
+    waiter = {
       resolve,
       reject,
-      timer: setTimeout(() => {
-        removeWaiter(waiter);
-        reject(new WebBusyError());
-      }, WEB_QUEUE_WAIT_MS),
+      timer,
       ...(signal ? { signal } : {}),
       onAbort: signal
         ? () => {
           removeWaiter(waiter);
           clearTimeout(waiter.timer);
+          signal.removeEventListener('abort', waiter.onAbort!);
           reject(new WebBusyError('已取消'));
         }
         : undefined,
     };
-    if (waiter.onAbort) signal?.addEventListener('abort', waiter.onAbort, { once: true });
     waiters.push(waiter);
+    if (waiter.onAbort) {
+      signal?.addEventListener('abort', waiter.onAbort, { once: true });
+      // 处理「初始检查之后、监听器注册之前」发生的取消，避免孤儿 waiter。
+      if (signal?.aborted) waiter.onAbort();
+    }
   });
 }
 
