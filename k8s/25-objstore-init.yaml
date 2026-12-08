@@ -34,8 +34,9 @@ spec:
               set -e
               E="--endpoint-url http://s3:9000"
               for b in sites src uploads; do aws $E s3 mb "s3://$b" 2>/dev/null || true; done
+              # uploads 桶始终私有；CORS 仅控制浏览器跨域请求，读写仍必须有预签名。
               cat > /tmp/cors.json <<'JSON'
-              {"CORSRules":[{"AllowedOrigins":["https://fcloud.cncloud.uk"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}
+              {"CORSRules":[{"AllowedOrigins":["*"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}
               JSON
               aws $E s3api put-bucket-cors --bucket uploads --cors-configuration file:///tmp/cors.json
               echo "objstore-init done"

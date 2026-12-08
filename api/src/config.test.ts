@@ -173,8 +173,16 @@ describe('S3 配置（上传预签名用，2026-12）', () => {
       .toBe('https://files.example.invalid');
   });
 
-  it('生产环境缺 S3_PUBLIC_ENDPOINT → 启动失败，不静默回落集群内地址', () => {
-    expect(() => parseS3Config({ ...s3, NODE_ENV: 'production' })).toThrow(/S3_PUBLIC_ENDPOINT/);
+  it('生产环境可从 FILES_BASE_URL 推导浏览器可达的 S3 origin', () => {
+    expect(parseS3Config({
+      ...s3,
+      NODE_ENV: 'production',
+      FILES_BASE_URL: 'https://files.example.invalid/p',
+    })?.publicEndpoint).toBe('https://files.example.invalid');
+  });
+
+  it('生产环境缺 S3_PUBLIC_ENDPOINT 与 FILES_BASE_URL → 启动失败', () => {
+    expect(() => parseS3Config({ ...s3, NODE_ENV: 'production' })).toThrow(/FILES_BASE_URL/);
     expect(parseS3Config({ ...s3, NODE_ENV: 'development' })?.publicEndpoint).toBe('http://127.0.0.1:9000');
   });
 

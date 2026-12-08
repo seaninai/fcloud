@@ -86,8 +86,8 @@ export function parseRedisConfig(env: Environment): { redisUrl: string } {
 /**
  * 对象存储配置（api 只用来签预签名 URL，不搬文件）。
  *
- * `publicEndpoint` 是**浏览器**访问用的地址（S3_PUBLIC_ENDPOINT）；没配时回落 S3_ENDPOINT
- * （本地开发 / e2e 两者相同）。线上 S3_ENDPOINT 是集群内地址，必须单独配一个浏览器可达的入口。
+ * `publicEndpoint` 是**浏览器**访问用的地址（S3_PUBLIC_ENDPOINT）；没配时从 `FILES_BASE_URL`
+ * 取 origin（本地 / 生产都已有这个地址）。如果文件访问和上传走不同域名，再显式设置 S3_PUBLIC_ENDPOINT。
  */
 export interface S3Config {
   endpoint: string;
@@ -124,15 +124,24 @@ export function parseS3Config(env: Environment): S3Config | null {
     throw new ConfigurationError('S3_ENDPOINT, S3_ACCESS_KEY and S3_SECRET_KEY must be configured together.');
   }
   // 生产环境不能把集群内地址签进浏览器 URL（s3:9000 既解析不到，HTTPS 页面还会被 mixed content 拦）。
-  // 本地 / e2e 两者相同，允许回落；生产缺 public endpoint 直接启动失败，部署时立刻发现。
-  if (!publicEndpoint && (env.NODE_ENV ?? '').trim() === 'production') {
-    throw new ConfigurationError('S3_PUBLIC_ENDPOINT is required in production (must be reachable by the browser).');
-  }
+  // 优先显式 public endpoint；否则从 FILES_BASE_URL 取 origin；只有本地/e2e 缺 FILES_BASE_URL 时才回落 S3_ENDPOINT。
   const parsedEndpoint = httpEndpoint(endpoint, 'S3_ENDPOINT');
-  const parsedPublic = publicEndpoint ? httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT') : parsedEndpoint;
-  // 预签名 URL 的 path 会变成 /uploads/...；public endpoint 只能是 origin，不能带前缀。
-  if (publicEndpoint && new URL(parsedPublic).pathname !== '/') {
-    throw new ConfigurationError('S3_PUBLIC_ENDPOINT must be an origin without a path.');
+  let parsedPublic: string;
+  if (publicEndpoint) {
+    parsedPublic = httpEndpoint(publicEndpoint, 'S3_PUBLIC_ENDPOINT');
+    // 预签名 URL 的 path 会变成 /uploads/...；显式 public endpoint 只能是 origin。
+    if (new URL(parsedPublic).pathname !== '/') {
+      throw new ConfigurationError('S3_PUBLIC_ENDPOINT must be an origin without a path.');
+    }
+  } else {
+    const filesBaseUrl = (env.FILES_BASE_URL ?? '').trim();
+    if (filesBaseUrl) {
+      parsedPublic = new URL(httpEndpoint(filesBaseUrl, 'FILES_BASE_URL')).origin;
+    } else if ((env.NODE_ENV ?? '').trim() === 'production') {
+      throw new ConfigurationError('S3_PUBLIC_ENDPOINT or FILES_BASE_URL is required in production.');
+    } else {
+      parsedPublic = parsedEndpoint;
+    }
   }
   return {
     endpoint: parsedEndpoint,

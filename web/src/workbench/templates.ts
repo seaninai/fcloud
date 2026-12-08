@@ -104,7 +104,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'perfume-product-page', kind: 'site', name: '香水单品页', desc: '腮红与琥珀的香氛页：香调金字塔、尺寸选择、体验装', nameEn: 'Perfume Product Page', descEn: 'Blush and amber fragrance page: scent pyramid, sizes, discovery set',
     palette: ['#f7e4e0', '#fdf8f5', '#c9863b', '#4a3833'], layout: 'hero', image: '/templates/perfume-product-page.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-perfume-product-page/',
+    demoUrl: '/templates/perfume-product-page/',
     prompt: `帮我做一个香水单品官网（单页）。
 
 品牌：[品牌]
@@ -136,7 +136,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'sushi-omakase-restaurant-website', kind: 'site', name: '寿司 Omakase', desc: '暗色静谧的板前寿司：当季八贯、主厨故事、选座预订', nameEn: 'Sushi Omakase', descEn: 'Quiet, dark omakase counter: seasonal eight pieces, chef story, seat booking',
     palette: ['#0d0b09', '#171310', '#c8873a', '#ede6db'], layout: 'hero', image: '/templates/sushi-omakase-restaurant-website.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-sushi-omakase-restaurant-website/',
+    demoUrl: '/templates/sushi-omakase-restaurant-website/',
     prompt: `帮我做一个高端板前寿司（omakase）的预约型官网（单页）。
 
 店名：[店名]
@@ -163,7 +163,7 @@ export const TEMPLATES: Template[] = [
   {
     id: '3d-photo-gallery', kind: 'site', name: '3D 摄影走廊', desc: '无尽走廊里的 24 幅老照片：四间展厅、索引、灯箱', nameEn: '3D Photo Gallery', descEn: '24 vintage photos in an endless corridor: four rooms, index, lightbox',
     palette: ['#0b0a09', '#15130f', '#c99a5b', '#ece4d6'], layout: 'grid', image: '/templates/3d-photo-gallery.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-photo-gallery/',
+    demoUrl: '/templates/3d-photo-gallery/',
     prompt: `帮我做一个沉浸式线上摄影展（单页）。
 
 档案馆名：[档案馆名]
@@ -195,7 +195,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'techno-club-night-event-page', kind: 'site', name: 'Techno 酸性之夜', desc: '酸性绿与电紫的 techno 之夜：合成试听、阵容、票务与入场须知', nameEn: 'Techno Acid Night', descEn: 'Acid green and electric violet techno night: synth preview, lineup, tickets, entry rules',
     palette: ['#080808', '#c6ff00', '#8b00ff', '#ffffff'], layout: 'hero', image: '/templates/techno-club-night-event-page.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-techno-club-night-event-page/',
+    demoUrl: '/templates/techno-club-night-event-page/',
     prompt: `帮我做一个虚构的 techno 周五夜店活动页（单页，不卖真票）。
 
 活动名：[活动名]
@@ -222,7 +222,7 @@ export const TEMPLATES: Template[] = [
   {
     id: '3d-cathedral-light-tour', kind: 'site', name: '哥特教堂光之旅', desc: '第一人称走进哥特中殿，六个建筑站点随日光改变', nameEn: 'Gothic Cathedral Light Tour', descEn: 'First-person walk through a gothic nave, six stops shifting with daylight',
     palette: ['#12110f', '#1b1916', '#d8b26e', '#f2ece1'], layout: 'split', image: '/templates/3d-cathedral-light-tour.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-cathedral-light-tour/',
+    demoUrl: '/templates/3d-cathedral-light-tour/',
     prompt: `帮我做一个第一人称的哥特教堂建筑导览（单页）。
 
 品牌 / 项目名：[品牌]
@@ -253,7 +253,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'snow-globe-toy', kind: 'site', name: '雪景球玩具', desc: '拖拽摇晃的雪景球：三座小世界、黄铜铭牌留言', nameEn: 'Snow Globe Toy', descEn: 'A drag-to-shake snow globe: three tiny worlds and a brass nameplate',
     palette: ['#0b1917', '#132b26', '#d2a85f', '#f3efe3'], layout: 'split', image: '/templates/snow-globe-toy.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-snow-globe-toy/',
+    demoUrl: '/templates/snow-globe-toy/',
     prompt: `帮我做一个可以在浏览器里摇的雪景球玩具（单页）。
 
 品牌：[品牌]
@@ -286,7 +286,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'hot-air-balloon-rides-website', kind: 'site', name: '黎明热气球', desc: '黎明热气球：飞行时间线、套餐、礼券与预约表单', nameEn: 'Dawn Balloon Rides', descEn: 'Dawn hot-air balloon rides: flight timeline, packages, gift cards, booking form',
     palette: ['#ffc9b3', '#fff9f3', '#ee8a63', '#46365b'], layout: 'hero', image: '/templates/hot-air-balloon-rides-website.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-hot-air-balloon-rides-website/',
+    demoUrl: '/templates/hot-air-balloon-rides-website/',
     prompt: `帮我做一个热气球黎明飞行的预约型官网（单页）。
 
 品牌：[品牌]
@@ -316,7 +316,7 @@ export const TEMPLATES: Template[] = [
   {
     id: 'y2k-chrome-fashion-drop-page', kind: 'site', name: 'Y2K 铬色发售', desc: '液态金属字标与倒计时：限量四款、尺码、等待名单', nameEn: 'Y2K Chrome Drop', descEn: 'Liquid-metal wordmark and countdown: four limited pieces, sizes, waitlist',
     palette: ['#07060d', '#160b36', '#27f2ff', '#f2f5fc'], layout: 'hero', image: '/templates/y2k-chrome-fashion-drop-page.webp',
-    demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-y2k-chrome-fashion-drop-page/',
+    demoUrl: '/templates/y2k-chrome-fashion-drop-page/',
     prompt: `帮我做一个 Y2K 风格的限量服装发售页（单页，纯前端演示）。
 
 品牌：[品牌]

@@ -31,7 +31,7 @@ worker 的 agent 循环、文件工具、提示词（`worker/src/agent/`、`work
   - Y2K 铬色发售 — https://vibefather.ai/templates/y2k-chrome-fashion-drop-page
 - 许可证：https://creativecommons.org/licenses/by-nc/4.0/
 - 改动说明：提示词全部重写为中文；照片 / 3D 素材改为纯 CSS、SVG、Canvas 代码绘制（交付纯静态，不依赖构建链或外部 CDN）。
-- 演示站：由本仓库自行实现的单文件静态页（`web/public/templates/<id>/index.html`），上传到对象存储 `sites` bucket 的 `tpl-<id>/`，卡片「看演示」指向 `https://fcloud-files.cncloud.uk/p/tpl-<id>/`；预览图也是这些演示站的真实截图。
+- 演示站：由本仓库自行实现的单文件静态页（`web/public/templates/<id>/index.html`），随 web 镜像发布在 `/templates/<id>/`；预览图也是这些自建演示页的真实截图。
 - 商用限制：当前仓库未记录 VibeFather Pro 授权，按 CC BY-NC 4.0 仅可用于非商业展示；若 fcloud 作为商业产品分发这些模板，必须先取得 VibeFather Pro 授权（https://vibefather.ai/pricing）。演示源码属于 VibeFather Pro，本仓库没有复制。
 
 ## 沙箱运行时依赖

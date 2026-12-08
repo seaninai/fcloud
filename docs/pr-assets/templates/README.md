@@ -4,7 +4,7 @@
 
 | 文件 | 尺寸 | 说明 |
 |---|---|---|
-| `desktop-1440.webp` | 1440px 宽 | 前两行正好是 8 个置顶模板；每张预览图都是我们自己演示站的真实截图，「看演示」指向 S3 上的演示站 |
+| `desktop-1440.webp` | 1440px 宽 | 前两行正好是 8 个置顶模板；每张预览图都是我们自建演示页的真实截图，「看演示」打开同域静态演示页 |
 | `mobile-375.webp` | 375px 宽 | 两列布局，8 个模板连续排列；卡片、描述、演示链接均未溢出 |
 
-演示站是我们自己实现的单文件静态页，上传到对象存储 `sites` bucket 的 `tpl-<id>/`，通过 `https://fcloud-files.cncloud.uk/p/tpl-<id>/` 展示。模板版式参考 VibeFather 的免费模板（CC BY-NC 4.0），提示词已中文重写、素材改为纯 CSS/SVG/Canvas；商用需另行取得 VibeFather Pro 授权，详见 `docs/THIRD_PARTY.md`。
+演示站是我们自己实现的单文件静态页，随 web 镜像发布在 `/templates/<id>/`，不依赖第三方模板站。模板版式参考 VibeFather 的免费模板（CC BY-NC 4.0），提示词已中文重写、素材改为纯 CSS/SVG/Canvas；商用需另行取得 VibeFather Pro 授权，详见 `docs/THIRD_PARTY.md`。

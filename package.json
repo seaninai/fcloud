@@ -1,5 +1,6 @@
 {
   "name": "fcloud",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "workspaces": ["packages/*", "api", "worker", "web"],

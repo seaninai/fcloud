@@ -44,13 +44,13 @@ describe('置顶的 VibeFather 免费模板', () => {
     }
   });
 
-  it('「看演示」指向我们自己放到 S3 的演示站，点它不会误选模板', () => {
+  it('「看演示」打开我们自建并随 web 发布的演示页，不会误选模板', () => {
     const onChoose = vi.fn();
     render(<TemplatePicker kind="site" onKind={vi.fn()} onChoose={onChoose} onClose={vi.fn()} />);
     for (const id of IDS) {
       const template = byId(id);
       const link = screen.getByRole('link', { name: `看演示：${template.name}（新窗口）` });
-      expect(template.demoUrl).toBe(`https://fcloud-files.cncloud.uk/p/tpl-${id}/`);
+      expect(template.demoUrl).toBe(`/templates/${id}/`);
       expect(link.getAttribute('href')).toBe(template.demoUrl);
       expect(link.getAttribute('target')).toBe('_blank');
       expect(link.getAttribute('rel')).toBe('noopener noreferrer');
