@@ -11,14 +11,15 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23111113'/%3E%3Cg transform='translate(-6.9 8.4) scale(0.088)' fill='none' stroke='%23d6a85c' stroke-width='30' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M140 362 V196 q0 -44 44 -44 H226'/%3E%3Cpath d='M140 258 H208'/%3E%3Cpath d='M392 200 A88 88 0 1 0 374 338'/%3E%3Cpath d='M356 272 L384 300 L436 240'/%3E%3C/g%3E%3C/svg%3E"
     />
-    <!-- 首屏跟着系统主题，避免亮/暗切换闪一下 -->
+    <!-- 默认浅色：只有用户明确存过 dark 才在第一帧加 .dark，避免首屏先黑再白。
+         旧版本 key 会被首屏自动写进系统深色，这里一并忽略并清掉，升级后先回到浅色。 -->
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('fcloud-theme');
-          var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var dark = saved === 'dark' || (saved === null && prefersDark);
+          var dark = localStorage.getItem('fcloud-theme-v2') === 'dark';
           document.documentElement.classList.toggle('dark', dark);
+          localStorage.removeItem('fcloud-theme');
+          if (localStorage.getItem('fcloud-lang') === 'en') document.documentElement.lang = 'en';
         } catch (e) {}
       })();
     </script>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigurationError, parseApiConfig, parseMysqlConfig } from './config.js';
+import { ConfigurationError, parseApiConfig, parseMysqlConfig, parseS3Config } from './config.js';
 
 const valid = {
   MYSQL_URL: 'mysql://example.invalid/fcloud',
@@ -16,6 +16,8 @@ describe('API configuration', () => {
       port: 8000,
       cookieSecure: true,
       trustProxy: [],
+      // 上传（2026-12）：S3 四项都没配 → null（上传端点 503）
+      s3: null,
       // issue #43：对话回合的 LLM 配置（没配时是空串，不阻止启动）
       llm: { baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000 },
       // issue #77：全站总闸 10 亿 + 每用户 3 亿
@@ -131,5 +133,60 @@ describe('API configuration', () => {
   it('accepts an explicit public key retrieval setting for local MySQL', () => {
     const mysqlUrl = `${valid.MYSQL_URL}?allowPublicKeyRetrieval=true`;
     expect(parseMysqlConfig({ MYSQL_URL: mysqlUrl })).toEqual({ mysqlUrl });
+  });
+});
+
+describe('S3 配置（上传预签名用，2026-12）', () => {
+  const s3 = {
+    S3_ENDPOINT: 'http://127.0.0.1:9000/',
+    S3_ACCESS_KEY: 'local-access',
+    S3_SECRET_KEY: 'local-secret',
+    S3_REGION: 'us-east-1',
+  };
+
+  it('没配任何 S3 变量 → null（api 照常启动，上传端点 503）', () => {
+    expect(parseS3Config({})).toBeNull();
+  });
+
+  it('配齐时读进 endpoint / publicEndpoint / region（去掉尾部斜杠）', () => {
+    expect(parseS3Config(s3)).toEqual({
+      endpoint: 'http://127.0.0.1:9000',
+      publicEndpoint: 'http://127.0.0.1:9000',
+      accessKey: 'local-access',
+      secretKey: 'local-secret',
+      region: 'us-east-1',
+    });
+  });
+
+  it('S3_PUBLIC_ENDPOINT 优先（线上 S3_ENDPOINT 是集群内地址，浏览器连不到）', () => {
+    expect(parseS3Config({ ...s3, S3_PUBLIC_ENDPOINT: 'https://files.example.invalid' })?.publicEndpoint)
+      .toBe('https://files.example.invalid');
+  });
+
+  it('生产环境缺 S3_PUBLIC_ENDPOINT → 启动失败，不静默回落集群内地址', () => {
+    expect(() => parseS3Config({ ...s3, NODE_ENV: 'production' })).toThrow(/S3_PUBLIC_ENDPOINT/);
+    expect(parseS3Config({ ...s3, NODE_ENV: 'development' })?.publicEndpoint).toBe('http://127.0.0.1:9000');
+  });
+
+  it('S3_PUBLIC_ENDPOINT 不能带 path（预签名路径会变成 /uploads/...）', () => {
+    expect(() => parseS3Config({ ...s3, S3_PUBLIC_ENDPOINT: 'https://files.example.invalid/p' }))
+      .toThrow(/without a path/);
+  });
+
+  it('只配一部分 → 报错（缺 key 时不启动，而不是默默关掉上传）', () => {
+    expect(() => parseS3Config({ ...s3, S3_SECRET_KEY: '' })).toThrow(/S3_ENDPOINT/);
+    expect(() => parseS3Config({ S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 'b' })).toThrow(/S3_ENDPOINT/);
+  });
+
+  it('地址非法 / 协议不对 → 报错，且错误信息里不带密钥', () => {
+    const secret = 'sensitive-test-marker';
+    for (const bad of ['ftp://example.invalid', 'not a url', 'http://example.invalid/a?x=1']) {
+      expect(() => parseS3Config({ ...s3, S3_ENDPOINT: bad, S3_SECRET_KEY: secret })).toThrow(/S3_ENDPOINT/);
+    }
+    try {
+      parseS3Config({ ...s3, S3_ENDPOINT: 'ftp://example.invalid', S3_SECRET_KEY: secret });
+    } catch (error) {
+      expect((error as Error).message).not.toContain(secret);
+    }
   });
 });

@@ -16,6 +16,7 @@
 | `20-app-config.yaml` | api / worker 共用的非敏感配置 |
 | `21-api.yaml` | api（固定 ClusterIP `10.43.100.10`，宿主机 nginx 转发到这里） |
 | `22-worker.yaml` | worker（队列消费者，`SANDBOX_DRIVER=k8s`，无 Service） |
+| `25-objstore-init.yaml` | 建 `sites` / `src` / `uploads` 桶并给 `uploads` 配 CORS（上传预签名直传用；幂等，apply 一次） |
 
 ## 部署前替换占位符
 

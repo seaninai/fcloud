@@ -14,6 +14,7 @@
     "test:integration": "vitest run .int.test.ts"
   },
   "dependencies": {
+    "@aws-sdk/s3-request-presigner": "^3.1185.0",
     "@fastify/cookie": "^11.1.5",
     "@fcloud/shared": "*",
     "@fcloud/web-tools": "*",

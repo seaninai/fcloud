@@ -16,6 +16,9 @@ export interface Template {
   id: string;
   kind: TemplateKind;
   name: string;
+  /** 英文名 / 英文简介（语言切到 en 时展示；prompt 始终保留中文，避免破坏产物里的中文字体与文案要求）。 */
+  nameEn?: string;
+  descEn?: string;
   desc: string;
   /** 缩略图配色：背景、面板、强调色、文字 */
   palette: [string, string, string, string];
@@ -35,15 +38,40 @@ export interface Template {
   prompt: string;
 }
 
-export const KIND_META: Record<TemplateKind, { label: string; action: string; hint: string; ready: boolean }> = {
-  site: { label: '网页', action: '做网页', hint: '能直接访问的网站', ready: true },
-  slides: { label: 'PPT', action: '做 PPT', hint: '可下载的 .pptx（同时生成 PDF）', ready: true },
+export const KIND_META: Record<TemplateKind, {
+  label: string; action: string; hint: string; ready: boolean;
+  labelEn: string; actionEn: string; hintEn: string;
+}> = {
+  site: {
+    label: '网页', action: '做网页', hint: '能直接访问的网站', ready: true,
+    labelEn: 'Web', actionEn: 'Make a site', hintEn: 'A site you can visit',
+  },
+  slides: {
+    label: 'PPT', action: '做 PPT', hint: '可下载的 .pptx（同时生成 PDF）', ready: true,
+    labelEn: 'PPT', actionEn: 'Make slides', hintEn: 'Downloadable .pptx (plus PDF)',
+  },
   // issue #79：视频已上线（Remotion 渲染 mp4，页面可播放）
-  video: { label: '视频', action: '做视频', hint: '可播放的 .mp4', ready: true },
+  video: {
+    label: '视频', action: '做视频', hint: '可播放的 .mp4', ready: true,
+    labelEn: 'Video', actionEn: 'Make a video', hintEn: 'Playable .mp4',
+  },
   // issue #44 已落地：docx / xlsx 能真实生成、验收并下载，这里随之开放
-  docx: { label: '文档', action: '写文档', hint: '可下载的 .docx', ready: true },
-  xlsx: { label: '表格', action: '做表格', hint: '可下载的 .xlsx', ready: true },
+  docx: {
+    label: '文档', action: '写文档', hint: '可下载的 .docx', ready: true,
+    labelEn: 'Doc', actionEn: 'Write a doc', hintEn: 'Downloadable .docx',
+  },
+  xlsx: {
+    label: '表格', action: '做表格', hint: '可下载的 .xlsx', ready: true,
+    labelEn: 'Sheet', actionEn: 'Make a sheet', hintEn: 'Downloadable .xlsx',
+  },
 };
+
+/** 模板名的当前语言版本（英文缺失时回退中文，老模板不会变成空白）。 */
+export const templateName = (template: Template, lang: 'zh' | 'en'): string =>
+  lang === 'en' && template.nameEn ? template.nameEn : template.name;
+
+export const templateDesc = (template: Template, lang: 'zh' | 'en'): string =>
+  lang === 'en' && template.descEn ? template.descEn : template.desc;
 
 const COMMON_SITE = `
 通用要求：
@@ -74,7 +102,7 @@ const COMMON_VIDEO = `
 export const TEMPLATES: Template[] = [
   // ---- VibeFather 免费模板（置顶 8 个；CC BY-NC 4.0，中文重写 + 代码重绘素材） ----
   {
-    id: 'perfume-product-page', kind: 'site', name: '香水单品页', desc: '腮红与琥珀的香氛页：香调金字塔、尺寸选择、体验装',
+    id: 'perfume-product-page', kind: 'site', name: '香水单品页', desc: '腮红与琥珀的香氛页：香调金字塔、尺寸选择、体验装', nameEn: 'Perfume Product Page', descEn: 'Blush and amber fragrance page: scent pyramid, sizes, discovery set',
     palette: ['#f7e4e0', '#fdf8f5', '#c9863b', '#4a3833'], layout: 'hero', image: '/templates/perfume-product-page.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-perfume-product-page/',
     prompt: `帮我做一个香水单品官网（单页）。
@@ -106,7 +134,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 Perfume Product Page，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: 'sushi-omakase-restaurant-website', kind: 'site', name: '寿司 Omakase', desc: '暗色静谧的板前寿司：当季八贯、主厨故事、选座预订',
+    id: 'sushi-omakase-restaurant-website', kind: 'site', name: '寿司 Omakase', desc: '暗色静谧的板前寿司：当季八贯、主厨故事、选座预订', nameEn: 'Sushi Omakase', descEn: 'Quiet, dark omakase counter: seasonal eight pieces, chef story, seat booking',
     palette: ['#0d0b09', '#171310', '#c8873a', '#ede6db'], layout: 'hero', image: '/templates/sushi-omakase-restaurant-website.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-sushi-omakase-restaurant-website/',
     prompt: `帮我做一个高端板前寿司（omakase）的预约型官网（单页）。
@@ -133,7 +161,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 Sushi Omakase Restaurant Website，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: '3d-photo-gallery', kind: 'site', name: '3D 摄影走廊', desc: '无尽走廊里的 24 幅老照片：四间展厅、索引、灯箱',
+    id: '3d-photo-gallery', kind: 'site', name: '3D 摄影走廊', desc: '无尽走廊里的 24 幅老照片：四间展厅、索引、灯箱', nameEn: '3D Photo Gallery', descEn: '24 vintage photos in an endless corridor: four rooms, index, lightbox',
     palette: ['#0b0a09', '#15130f', '#c99a5b', '#ece4d6'], layout: 'grid', image: '/templates/3d-photo-gallery.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-photo-gallery/',
     prompt: `帮我做一个沉浸式线上摄影展（单页）。
@@ -165,7 +193,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 3D Photo Gallery，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: 'techno-club-night-event-page', kind: 'site', name: 'Techno 酸性之夜', desc: '酸性绿与电紫的 techno 之夜：合成试听、阵容、票务与入场须知',
+    id: 'techno-club-night-event-page', kind: 'site', name: 'Techno 酸性之夜', desc: '酸性绿与电紫的 techno 之夜：合成试听、阵容、票务与入场须知', nameEn: 'Techno Acid Night', descEn: 'Acid green and electric violet techno night: synth preview, lineup, tickets, entry rules',
     palette: ['#080808', '#c6ff00', '#8b00ff', '#ffffff'], layout: 'hero', image: '/templates/techno-club-night-event-page.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-techno-club-night-event-page/',
     prompt: `帮我做一个虚构的 techno 周五夜店活动页（单页，不卖真票）。
@@ -192,7 +220,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 Techno Club Night Event Page，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: '3d-cathedral-light-tour', kind: 'site', name: '哥特教堂光之旅', desc: '第一人称走进哥特中殿，六个建筑站点随日光改变',
+    id: '3d-cathedral-light-tour', kind: 'site', name: '哥特教堂光之旅', desc: '第一人称走进哥特中殿，六个建筑站点随日光改变', nameEn: 'Gothic Cathedral Light Tour', descEn: 'First-person walk through a gothic nave, six stops shifting with daylight',
     palette: ['#12110f', '#1b1916', '#d8b26e', '#f2ece1'], layout: 'split', image: '/templates/3d-cathedral-light-tour.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-3d-cathedral-light-tour/',
     prompt: `帮我做一个第一人称的哥特教堂建筑导览（单页）。
@@ -223,7 +251,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 3D Cathedral Light Tour，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: 'snow-globe-toy', kind: 'site', name: '雪景球玩具', desc: '拖拽摇晃的雪景球：三座小世界、黄铜铭牌留言',
+    id: 'snow-globe-toy', kind: 'site', name: '雪景球玩具', desc: '拖拽摇晃的雪景球：三座小世界、黄铜铭牌留言', nameEn: 'Snow Globe Toy', descEn: 'A drag-to-shake snow globe: three tiny worlds and a brass nameplate',
     palette: ['#0b1917', '#132b26', '#d2a85f', '#f3efe3'], layout: 'split', image: '/templates/snow-globe-toy.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-snow-globe-toy/',
     prompt: `帮我做一个可以在浏览器里摇的雪景球玩具（单页）。
@@ -256,7 +284,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 Snow Globe Toy，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: 'hot-air-balloon-rides-website', kind: 'site', name: '黎明热气球', desc: '黎明热气球：飞行时间线、套餐、礼券与预约表单',
+    id: 'hot-air-balloon-rides-website', kind: 'site', name: '黎明热气球', desc: '黎明热气球：飞行时间线、套餐、礼券与预约表单', nameEn: 'Dawn Balloon Rides', descEn: 'Dawn hot-air balloon rides: flight timeline, packages, gift cards, booking form',
     palette: ['#ffc9b3', '#fff9f3', '#ee8a63', '#46365b'], layout: 'hero', image: '/templates/hot-air-balloon-rides-website.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-hot-air-balloon-rides-website/',
     prompt: `帮我做一个热气球黎明飞行的预约型官网（单页）。
@@ -286,7 +314,7 @@ export const TEMPLATES: Template[] = [
 （版式参考 VibeFather 免费模板 Hot Air Balloon Rides Website，CC BY-NC 4.0（https://creativecommons.org/licenses/by-nc/4.0/）；已改写为中文并用代码重绘素材。）${COMMON_SITE}`,
   },
   {
-    id: 'y2k-chrome-fashion-drop-page', kind: 'site', name: 'Y2K 铬色发售', desc: '液态金属字标与倒计时：限量四款、尺码、等待名单',
+    id: 'y2k-chrome-fashion-drop-page', kind: 'site', name: 'Y2K 铬色发售', desc: '液态金属字标与倒计时：限量四款、尺码、等待名单', nameEn: 'Y2K Chrome Drop', descEn: 'Liquid-metal wordmark and countdown: four limited pieces, sizes, waitlist',
     palette: ['#07060d', '#160b36', '#27f2ff', '#f2f5fc'], layout: 'hero', image: '/templates/y2k-chrome-fashion-drop-page.webp',
     demoUrl: 'https://fcloud-files.cncloud.uk/p/tpl-y2k-chrome-fashion-drop-page/',
     prompt: `帮我做一个 Y2K 风格的限量服装发售页（单页，纯前端演示）。
@@ -317,7 +345,7 @@ export const TEMPLATES: Template[] = [
   },
   // ---------------- 网页 ----------------
   {
-    id: 'cafe-warm', kind: 'site', style: 'warm-editorial', name: '街角咖啡馆', desc: '门店故事、菜单、营业时间与到店路线',
+    id: 'cafe-warm', kind: 'site', style: 'warm-editorial', name: '街角咖啡馆', desc: '门店故事、菜单、营业时间与到店路线', nameEn: 'Corner Cafe', descEn: 'Store story, menu, opening hours, and directions',
     palette: ['#f4f3ee', '#eeede6', '#c96442', '#191817'], layout: 'hero', image: '/templates/cafe-warm.webp',
     prompt: `帮我做一个咖啡馆的介绍网站。
 
@@ -335,7 +363,7 @@ export const TEMPLATES: Template[] = [
 6. 页脚。${COMMON_SITE}`,
   },
   {
-    id: 'saas-swiss', kind: 'site', style: 'swiss-minimal', name: 'SaaS 产品官网', desc: '卖点、产品界面、功能网格、价格方案、FAQ',
+    id: 'saas-swiss', kind: 'site', style: 'swiss-minimal', name: 'SaaS 产品官网', desc: '卖点、产品界面、功能网格、价格方案、FAQ', nameEn: 'SaaS Product Site', descEn: 'Value props, product UI, feature grid, pricing, FAQ',
     palette: ['#ffffff', '#f4f4f5', '#5e6ad2', '#0f0f14'], layout: 'hero', image: '/templates/saas-swiss.webp',
     prompt: `帮我做一个 SaaS 产品官网。
 
@@ -354,7 +382,7 @@ export const TEMPLATES: Template[] = [
 7. 底部行动区 + 页脚（四列链接）。${COMMON_SITE}`,
   },
   {
-    id: 'ai-launch', kind: 'site', style: 'cinematic-dark', name: 'AI 产品发布', desc: '电影海报式首屏、能力展示、作品带、等候名单',
+    id: 'ai-launch', kind: 'site', style: 'cinematic-dark', name: 'AI 产品发布', desc: '电影海报式首屏、能力展示、作品带、等候名单', nameEn: 'AI Product Launch', descEn: 'Cinematic hero, capability showcase, work strip, waitlist',
     palette: ['#000000', '#141414', '#ff2d8e', '#f5f5f5'], layout: 'hero', image: '/templates/ai-launch.webp',
     prompt: `帮我做一个 AI 产品的发布页。
 
@@ -371,7 +399,7 @@ export const TEMPLATES: Template[] = [
 6. 页脚。${COMMON_SITE}`,
   },
   {
-    id: 'portfolio-brutal', kind: 'site', style: 'neon-brutalist', name: '设计师作品集', desc: '超大字号、粗线网格、作品编号列表',
+    id: 'portfolio-brutal', kind: 'site', style: 'neon-brutalist', name: '设计师作品集', desc: '超大字号、粗线网格、作品编号列表', nameEn: 'Designer Portfolio', descEn: 'Huge type, thick-line grid, numbered work list',
     palette: ['#ffffff', '#ffffff', '#ff6600', '#000000'], layout: 'grid', image: '/templates/portfolio-brutal.webp',
     prompt: `帮我做一个个人作品集网站。
 
@@ -388,7 +416,7 @@ export const TEMPLATES: Template[] = [
 5. 联系：超大号邮箱地址，点击复制。${COMMON_SITE}`,
   },
   {
-    id: 'devtool-terminal', kind: 'site', style: 'terminal-core', name: '开发者工具', desc: '终端演示、安装命令、功能对比、更新日志',
+    id: 'devtool-terminal', kind: 'site', style: 'terminal-core', name: '开发者工具', desc: '终端演示、安装命令、功能对比、更新日志', nameEn: 'Developer Tool', descEn: 'Terminal demo, install command, comparison, changelog',
     palette: ['#0b0d14', '#161a25', '#16d5e6', '#f1f1f4'], layout: 'split', image: '/templates/devtool-terminal.webp',
     prompt: `帮我做一个开发者工具的官网。
 
@@ -405,7 +433,7 @@ export const TEMPLATES: Template[] = [
 5. 页脚：GitHub、文档、社区链接。${COMMON_SITE}`,
   },
   {
-    id: 'dashboard-data', kind: 'site', style: 'data-dense', name: '数据仪表盘', desc: '指标卡、趋势图、构成图、可排序明细',
+    id: 'dashboard-data', kind: 'site', style: 'data-dense', name: '数据仪表盘', desc: '指标卡、趋势图、构成图、可排序明细', nameEn: 'Data Dashboard', descEn: 'Metric cards, trend and composition charts, sortable detail',
     palette: ['#ffffff', '#f3f4ef', '#1d4aff', '#000000'], layout: 'dash', image: '/templates/dashboard-data.webp',
     prompt: `帮我做一个数据仪表盘网页（用模拟数据）。
 
@@ -421,7 +449,7 @@ export const TEMPLATES: Template[] = [
 数据在 data.js 里用固定种子生成，保证每次打开一样；不引任何图表库。${COMMON_SITE}`,
   },
   {
-    id: 'blog-glass', kind: 'site', style: 'warm-glass', name: '个人主页 / 博客', desc: '自我介绍、文章列表、阅读页、订阅',
+    id: 'blog-glass', kind: 'site', style: 'warm-glass', name: '个人主页 / 博客', desc: '自我介绍、文章列表、阅读页、订阅', nameEn: 'Personal Site / Blog', descEn: 'Intro, article list, reading pages, subscribe',
     palette: ['#faf8f2', '#fff4e0', '#b45837', '#1a1814'], layout: 'list', image: '/templates/blog-glass.webp',
     prompt: `帮我做一个个人主页兼博客。
 
@@ -436,7 +464,7 @@ export const TEMPLATES: Template[] = [
 4. 订阅框：邮箱输入，提交后存 localStorage 并提示。${COMMON_SITE}`,
   },
   {
-    id: 'app-glass', kind: 'site', style: 'soft-glass', name: '手机 App 落地页', desc: '悬浮手机界面、功能亮点、用户评价、下载',
+    id: 'app-glass', kind: 'site', style: 'soft-glass', name: '手机 App 落地页', desc: '悬浮手机界面、功能亮点、用户评价、下载', nameEn: 'Mobile App Landing', descEn: 'Floating phone UI, highlights, reviews, downloads',
     palette: ['#fafaff', '#e0d4ff', '#8b5cf6', '#0f0f14'], layout: 'split', image: '/templates/app-glass.webp',
     prompt: `帮我做一个手机 App 的落地页。
 
@@ -453,7 +481,7 @@ App 名：[App 名]
 6. 下载区 + 页脚。${COMMON_SITE}`,
   },
   {
-    id: 'event-playful', kind: 'site', style: 'playful-color', name: '活动报名页', desc: '倒计时、亮点数字、日程、嘉宾、报名表',
+    id: 'event-playful', kind: 'site', style: 'playful-color', name: '活动报名页', desc: '倒计时、亮点数字、日程、嘉宾、报名表', nameEn: 'Event Signup', descEn: 'Countdown, highlight numbers, agenda, speakers, signup form',
     palette: ['#ffffff', '#fafafa', '#a259ff', '#0f0f14'], layout: 'hero', image: '/templates/event-playful.webp',
     prompt: `帮我做一个活动报名页。
 
@@ -470,7 +498,7 @@ App 名：[App 名]
 5. 报名表单：姓名、手机号、公司、身份（下拉），前端校验；提交后显示成功卡片并存 localStorage。${COMMON_SITE}`,
   },
   {
-    id: 'firm-paper', kind: 'site', style: 'trust-paper', name: '专业服务公司官网', desc: '业务介绍、案例数据、团队、预约咨询',
+    id: 'firm-paper', kind: 'site', style: 'trust-paper', name: '专业服务公司官网', desc: '业务介绍、案例数据、团队、预约咨询', nameEn: 'Professional Services', descEn: 'Services, case numbers, team, consultation booking',
     palette: ['#f6f5f2', '#ffffff', '#5266eb', '#2a2924'], layout: 'split', image: '/templates/firm-paper.webp',
     prompt: `帮我做一个专业服务公司的官网（例如 会计 / 法律 / 咨询 / 理财规划）。
 
@@ -488,7 +516,7 @@ App 名：[App 名]
 6. 预约表单：姓名、电话、需求类型、期望时间；提交后提示并存 localStorage。${COMMON_SITE}`,
   },
   {
-    id: 'shop-swiss', kind: 'site', style: 'swiss-minimal', name: '小店电商', desc: '商品网格、筛选排序、详情、购物车',
+    id: 'shop-swiss', kind: 'site', style: 'swiss-minimal', name: '小店电商', desc: '商品网格、筛选排序、详情、购物车', nameEn: 'Small Shop Store', descEn: 'Product grid, filters and sorting, details, cart',
     palette: ['#ffffff', '#f4f4f5', '#5e6ad2', '#0f0f14'], layout: 'grid', image: '/templates/shop-swiss.webp',
     prompt: `帮我做一个小店的电商网站（演示用，不接真实支付）。
 
@@ -504,7 +532,7 @@ App 名：[App 名]
 5. 结算页：收货信息表单 + 订单摘要，提交后显示「下单成功（演示）」。${COMMON_SITE}`,
   },
   {
-    id: 'explainer-cinema', kind: 'site', style: 'cinematic-dark', name: '互动科普页', desc: '滚动讲清一个概念，每章一个可动手的演示',
+    id: 'explainer-cinema', kind: 'site', style: 'cinematic-dark', name: '互动科普页', desc: '滚动讲清一个概念，每章一个可动手的演示', nameEn: 'Interactive Explainer', descEn: 'Scroll to learn a concept, one hands-on demo per chapter',
     palette: ['#000000', '#141414', '#00e5ff', '#f5f5f5'], layout: 'list', image: '/templates/explainer-cinema.webp',
     prompt: `帮我做一个互动科普网页，把一个概念讲清楚。
 
@@ -520,7 +548,7 @@ App 名：[App 名]
 
   // ---------------- PPT ----------------
   {
-    id: 'deck-report', kind: 'slides', style: 'swiss-minimal', name: '工作汇报', desc: '季度 / 月度复盘，10 页左右',
+    id: 'deck-report', kind: 'slides', style: 'swiss-minimal', name: '工作汇报', desc: '季度 / 月度复盘，10 页左右', nameEn: 'Work Report', descEn: 'Quarterly or monthly review, about 10 slides',
     palette: ['#ffffff', '#f4f4f5', '#5e6ad2', '#0f0f14'], layout: 'deck', image: '/templates/deck-report.webp',
     prompt: `帮我做一套工作汇报 PPT。
 
@@ -533,7 +561,7 @@ App 名：[App 名]
 页面：封面 → 目录 → 核心数据（表格）→ 成果 3 页（每页一条，配图表）→ 问题分析 → 下一步计划（时间轴用要点表达）→ 需要的支持 → 结束页。${COMMON_SLIDES}`,
   },
   {
-    id: 'deck-pitch', kind: 'slides', style: 'cinematic-dark', name: '创业路演', desc: '问题、方案、市场、商业模式、团队、融资',
+    id: 'deck-pitch', kind: 'slides', style: 'cinematic-dark', name: '创业路演', desc: '问题、方案、市场、商业模式、团队、融资', nameEn: 'Startup Pitch', descEn: 'Problem, solution, market, business model, team, fundraising',
     palette: ['#000000', '#141414', '#ff2d8e', '#f5f5f5'], layout: 'deck', image: '/templates/deck-pitch.webp',
     prompt: `帮我做一套创业路演 PPT。
 
@@ -548,7 +576,7 @@ App 名：[App 名]
 页面：封面 → 问题 → 解决方案 → 产品演示（要点 + 表格描述界面）→ 市场规模（图表）→ 商业模式 → 竞品对比（表格）→ 进展与数据 → 团队 → 融资计划 → 联系方式。${COMMON_SLIDES}`,
   },
   {
-    id: 'deck-lesson', kind: 'slides', style: 'warm-editorial', name: '课程课件', desc: '知识讲解 + 例题 + 课堂小测',
+    id: 'deck-lesson', kind: 'slides', style: 'warm-editorial', name: '课程课件', desc: '知识讲解 + 例题 + 课堂小测', nameEn: 'Lesson Deck', descEn: 'Knowledge walkthrough, worked examples, quick quiz',
     palette: ['#f4f3ee', '#eeede6', '#c96442', '#191817'], layout: 'deck', image: '/templates/deck-lesson.webp',
     prompt: `帮我做一套课程课件。
 
@@ -559,7 +587,7 @@ App 名：[App 名]
 页面：封面 → 学习目标 → 每个知识点 2 页（讲解页 + 例题页）→ 课堂小测 2 页（题目与答案要点）→ 小结 → 课后作业。图示用表格或图表。${COMMON_SLIDES}`,
   },
   {
-    id: 'deck-launch', kind: 'slides', style: 'neon-brutalist', name: '产品发布会', desc: '新品亮点、参数、价格与上市时间',
+    id: 'deck-launch', kind: 'slides', style: 'neon-brutalist', name: '产品发布会', desc: '新品亮点、参数、价格与上市时间', nameEn: 'Product Launch', descEn: 'Highlights, specs, pricing, and availability',
     palette: ['#ffffff', '#ffffff', '#ff6600', '#000000'], layout: 'deck', image: '/templates/deck-launch.webp',
     prompt: `帮我做一套产品发布会 PPT。
 
@@ -573,7 +601,7 @@ App 名：[App 名]
 
   // ---------------- 文档（#44 支持后开放） ----------------
   {
-    id: 'doc-weekly', kind: 'docx', name: '周报', desc: '本周完成、数据、问题、下周计划',
+    id: 'doc-weekly', kind: 'docx', name: '周报', desc: '本周完成、数据、问题、下周计划', nameEn: 'Weekly Report', descEn: 'What was done, metrics, issues, next week',
     palette: ['#ffffff', '#f4f6f9', '#2b5fd9', '#1f2430'], layout: 'doc',
     prompt: `帮我写一份 Word 周报。
 
@@ -587,7 +615,7 @@ App 名：[App 名]
 格式：标题 + 基本信息表格；「本周完成 / 数据 / 问题与风险 / 下周计划」四个二级标题；数据用表格；整体 2 页以内，宋体/微软雅黑，正文小四。`,
   },
   {
-    id: 'doc-proposal', kind: 'docx', name: '方案书', desc: '背景、目标、方案、排期、预算',
+    id: 'doc-proposal', kind: 'docx', name: '方案书', desc: '背景、目标、方案、排期、预算', nameEn: 'Proposal', descEn: 'Background, goals, plan, schedule, budget',
     palette: ['#ffffff', '#f6f4ef', '#8a5a14', '#22201c'], layout: 'doc',
     prompt: `帮我写一份项目方案书（Word）。
 
@@ -600,7 +628,7 @@ App 名：[App 名]
 结构：封面 → 目录 → 背景与现状 → 目标 → 方案（分模块）→ 实施排期（表格）→ 预算明细（表格）→ 风险与应对 → 附录。标题分级清晰，表格有表头底色。`,
   },
   {
-    id: 'doc-notice', kind: 'docx', name: '通知 / 公文', desc: '规范格式的通知或说明',
+    id: 'doc-notice', kind: 'docx', name: '通知 / 公文', desc: '规范格式的通知或说明', nameEn: 'Notice / Memo', descEn: 'A formal notice or announcement',
     palette: ['#ffffff', '#fbf7f7', '#c0392b', '#1f1f1f'], layout: 'doc',
     prompt: `帮我写一份通知（Word）。
 
@@ -614,7 +642,7 @@ App 名：[App 名]
 
   // ---------------- 表格（#44 支持后开放） ----------------
   {
-    id: 'xls-budget', kind: 'xlsx', name: '月度预算', desc: '收入支出分类、合计与图表',
+    id: 'xls-budget', kind: 'xlsx', name: '月度预算', desc: '收入支出分类、合计与图表', nameEn: 'Monthly Budget', descEn: 'Income and expense categories, totals, charts',
     palette: ['#ffffff', '#eef6f0', '#1f8a4c', '#1c2420'], layout: 'sheet',
     prompt: `帮我做一个月度预算 Excel。
 
@@ -625,7 +653,7 @@ App 名：[App 名]
 要求：「收支明细」表（日期、类别、说明、金额，带数据验证下拉）；「汇总」表用公式按类别求和、算结余和各类占比；预算 vs 实际对比并用条件格式标红超支；冻结首行、设置列宽和千分位格式；附一张支出构成饼图。`,
   },
   {
-    id: 'xls-tracker', kind: 'xlsx', name: '项目进度表', desc: '任务、负责人、状态、甘特条',
+    id: 'xls-tracker', kind: 'xlsx', name: '项目进度表', desc: '任务、负责人、状态、甘特条', nameEn: 'Project Tracker', descEn: 'Tasks, owners, status, Gantt bars',
     palette: ['#ffffff', '#eef2fb', '#3557c5', '#1b2030'], layout: 'sheet',
     prompt: `帮我做一个项目进度跟踪 Excel。
 
@@ -635,7 +663,7 @@ App 名：[App 名]
 要求：任务表（编号、任务、负责人、开始、结束、工期公式、状态下拉、完成度百分比）；状态用条件格式上色；右侧用条件格式画简易甘特条；顶部汇总完成率、延期任务数（公式）；冻结表头。`,
   },
   {
-    id: 'xls-sales', kind: 'xlsx', name: '销售统计', desc: '按月 / 按产品汇总与排名',
+    id: 'xls-sales', kind: 'xlsx', name: '销售统计', desc: '按月 / 按产品汇总与排名', nameEn: 'Sales Report', descEn: 'Monthly and per-product rollups with ranking',
     palette: ['#ffffff', '#fdf3ea', '#d9711f', '#26201a'], layout: 'sheet',
     prompt: `帮我做一个销售统计 Excel。
 
@@ -648,7 +676,7 @@ App 名：[App 名]
 
   // ---------------- 视频（issue #79） ----------------
   {
-    id: 'video-promo-vertical', kind: 'video', name: '竖屏产品宣传', desc: '15 秒 9:16，手机上一眼看完的卖点',
+    id: 'video-promo-vertical', kind: 'video', name: '竖屏产品宣传', desc: '15 秒 9:16，手机上一眼看完的卖点', nameEn: 'Vertical Product Promo', descEn: '15s 9:16, the selling points at a glance on a phone',
     palette: ['#0b0b10', '#16161f', '#f5c451', '#ffffff'], layout: 'film', aspect: 'portrait',
     image: '/templates/video-promo-vertical.webp',
     prompt: `帮我做一支竖屏产品宣传短片。
@@ -666,7 +694,7 @@ App 名：[App 名]
 节奏要快、切口干净；文字不要超过两行。${COMMON_VIDEO}`,
   },
   {
-    id: 'video-intro-title', kind: 'video', name: '片头 / 片尾', desc: '6 秒 16:9，栏目、课程、播客开场',
+    id: 'video-intro-title', kind: 'video', name: '片头 / 片尾', desc: '6 秒 16:9，栏目、课程、播客开场', nameEn: 'Intro / Outro Title', descEn: '6s 16:9 opener for shows, courses, podcasts',
     palette: ['#05070c', '#101826', '#59c6ff', '#eaf6ff'], layout: 'film', aspect: 'landscape',
     image: '/templates/video-intro-title.webp',
     prompt: `帮我做一支横屏片头，可以直接用在视频开头。
@@ -682,7 +710,7 @@ App 名：[App 名]
 整体克制、不要花哨特效；最好能让人感觉「这是一个专业栏目」。${COMMON_VIDEO}`,
   },
   {
-    id: 'video-data-story', kind: 'video', name: '数据动画', desc: '12 秒 16:9，数字滚动 + 图表生长',
+    id: 'video-data-story', kind: 'video', name: '数据动画', desc: '12 秒 16:9，数字滚动 + 图表生长', nameEn: 'Data Animation', descEn: '12s 16:9, rolling numbers and growing charts',
     palette: ['#06111c', '#0e2233', '#37d3a0', '#e9fbf5'], layout: 'film', aspect: 'landscape',
     image: '/templates/video-data-story.webp',
     prompt: `帮我做一支数据动画短片，把一组数字讲清楚。
@@ -699,7 +727,7 @@ App 名：[App 名]
 不要用外部图表库，图形全部手绘；数字用等宽字体样式，避免滚动时抖动。${COMMON_VIDEO}`,
   },
   {
-    id: 'video-explainer', kind: 'video', name: '知识讲解', desc: '18 秒 16:9，四幕图文讲清一个概念',
+    id: 'video-explainer', kind: 'video', name: '知识讲解', desc: '18 秒 16:9，四幕图文讲清一个概念', nameEn: 'Explainer', descEn: '18s 16:9, four scenes to explain one idea',
     palette: ['#fbf9f4', '#efeade', '#b4582f', '#221c15'], layout: 'film', aspect: 'landscape',
     image: '/templates/video-explainer.webp',
     prompt: `帮我做一支知识讲解短片，用四幕把一个概念讲清楚。

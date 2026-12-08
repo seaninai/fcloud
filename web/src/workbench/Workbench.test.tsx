@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Message, ProgressEvent, Task } from '@fcloud/shared';
-import { api, type ConversationDetail } from '../api.js';
+import { api, ApiRequestError, type ConversationDetail } from '../api.js';
 import { Workbench } from './Workbench.js';
 
 const createdAt = '2026-01-01T12:00:00Z';
@@ -63,6 +63,20 @@ async function type(text: string): Promise<void> {
   });
 }
 
+async function fill(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function key(input: HTMLInputElement, name: string, init: KeyboardEventInit = {}): Promise<void> {
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+    await Promise.resolve();
+  });
+}
+
 async function click(name: string): Promise<void> {
   await act(async () => button(name).click());
 }
@@ -93,6 +107,7 @@ describe('工作台', () => {
     const rename = vi.spyOn(api, 'renameConversation').mockResolvedValue({ conversation: renamed });
 
     await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
     await click('重命名会话「项目一」');
     const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
     await act(async () => {
@@ -105,6 +120,138 @@ describe('工作台', () => {
     expect(host.querySelector('h1')?.textContent).toBe('新的会话名');
     expect(host.textContent).toContain('新的会话名');
     expect(host.querySelector('input[aria-label="会话名称"]')).toBeNull();
+  });
+
+  it('重命名弹窗：预填全选、200 字计数、空值校验、Enter 保存、Esc 取消', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const renamed = { ...first, title: '改好的名字' };
+    const rename = vi.spyOn(api, 'renameConversation').mockResolvedValue({ conversation: renamed });
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    expect(input.maxLength).toBe(200);
+    expect(input.value).toBe('项目一');
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(input.value.length);
+    expect(host.textContent).toContain('3/200');
+
+    await fill(input, '   ');
+    await click('保存会话名称');
+    expect(rename).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('标题不能为空');
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await fill(input, '改好的名字');
+    expect(host.textContent).toContain('5/200');
+    await key(input, 'Enter');
+    expect(rename).toHaveBeenCalledWith('one', '改好的名字');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('改好的名字');
+  });
+
+  it('重命名弹窗：Esc 取消、IME 组字时 Enter 不提交、失败留在弹窗里给提示', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const rename = vi.spyOn(api, 'renameConversation').mockRejectedValue(new ApiRequestError('FAILED', '这个名字不行', 422));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    let input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+
+    await fill(input, '组字中');
+    await key(input, 'Enter', { isComposing: true });
+    expect(rename).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+
+    await key(input, 'Escape');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(rename).not.toHaveBeenCalled();
+
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await fill(input, '失败的名字');
+    await key(input, 'Enter');
+    expect(rename).toHaveBeenCalledWith('one', '失败的名字');
+    expect(host.textContent).toContain('这个名字不行');
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+  });
+
+  it('重命名保存中禁用输入和保存按钮，成功后侧栏与标题即时更新', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    let finish!: (value: { conversation: Conversation }) => void;
+    const rename = vi.spyOn(api, 'renameConversation').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('重命名会话「项目一」');
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="会话名称"]')!;
+    await fill(input, '保存中的名字');
+    await key(input, 'Enter');
+
+    expect(rename).toHaveBeenCalledWith('one', '保存中的名字');
+    expect(input.disabled).toBe(true);
+    expect(button('保存会话名称').disabled).toBe(true);
+
+    await act(async () => finish({ conversation: { ...first, title: '保存中的名字' } }));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('保存中的名字');
+  });
+
+  it('删除弹窗：取消 / Esc / 点遮罩都不调接口，确认后才删', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue();
+    const confirmSpy = vi.spyOn(window, 'confirm');
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    await click('取消');
+    expect(remove).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(remove).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await act(async () => {
+      host.querySelector('.wb-modal-layer')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(remove).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('删除失败留在弹窗里给提示；删最后一个会话退回新对话草稿', async () => {
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first] });
+    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: first, messages: [], tasks: [] });
+    const remove = vi.spyOn(api, 'deleteConversation').mockRejectedValue(new ApiRequestError('FAILED', '删不掉这个会话', 500));
+
+    await render('/app?conversation=one');
+    await click('更多操作：「项目一」');
+    await click('删除会话「项目一」');
+    await click('删除');
+    expect(host.textContent).toContain('删不掉这个会话');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('项目一');
+
+    remove.mockResolvedValue();
+    await click('删除');
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('新对话');
+    expect(host.textContent).toContain('有什么可以帮你');
   });
 
   it('对话优先：新建会话说「你好」只流式回复、不建任务（#43）', async () => {
@@ -175,7 +322,7 @@ describe('工作台', () => {
     vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
     const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: newConversation });
     const remove = vi.spyOn(api, 'deleteConversation').mockResolvedValue();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const confirmSpy = vi.spyOn(window, 'confirm');
     const submit = vi.spyOn(api, 'submitMessage').mockResolvedValue({ message: { ...message, conversationId: 'three' }, task: { ...task, conversationId: 'three' } });
     let firstResponse: ((detail: ConversationDetail) => void) | undefined;
     vi.spyOn(api, 'conversation').mockImplementation((id) => {
@@ -197,8 +344,14 @@ describe('工作台', () => {
     expect(create).toHaveBeenCalledWith('做一个咖啡馆网站');
     expect(submit).toHaveBeenCalledWith('three', '做一个咖啡馆网站', undefined);
     expect(host.querySelector('h1')?.textContent).toBe('新会话 1');
+    await click('更多操作：「新会话 1」');
     await click('删除会话「新会话 1」');
+    expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(host.textContent).toContain('删除后无法恢复');
+    await click('删除');
     expect(remove).toHaveBeenCalledWith('three');
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alertdialog"]')).toBeNull();
     expect(host.querySelector('h1')?.textContent).toBe('项目一');
   });
 
