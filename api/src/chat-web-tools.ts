@@ -2,7 +2,7 @@
 //
 // 与 worker 任务 agent 的 web_fetch/web_search 的区别：
 //   - 跑在 api 进程里，服务所有用户，所以限额更紧
-//   - 每回合最多 20 次搜索 + 1 次抓取（累计搜索反馈最多 32,000 字符）
+//   - 每回合最多 20 次搜索 + 6 次抓取（累计搜索反馈最多 32,000 字符）
 //   - 搜索 5 条 / 单后端 10s / 单次最多 15s / 整回合搜索预算 60s；抓取 1MB / 8000 字 / 10s / 最多 3 次重定向
 //   - 进程内 4 个并发名额，队列 8 个、最多等 8s；满了就让模型跳过联网
 //   - 外部内容一律当数据，不当指令；返回文本里明确告诉模型要附来源 URL
@@ -22,7 +22,7 @@ export const CHAT_WEB_LIMITS = {
   fetchTimeoutMs: 10_000,
   fetchMaxRedirects: 3,
   maxSearchesPerTurn: 20,
-  maxFetchesPerTurn: 1,
+  maxFetchesPerTurn: 6,
 } as const;
 
 export interface ChatWebUsage {
@@ -55,7 +55,7 @@ function startOrCheckSearchBudget(usage: ChatWebUsage): number {
 
 function searchBudgetNote(usage: ChatWebUsage): string {
   const seconds = Math.max(1, Math.ceil((usage.searchBudgetMs ?? CHAT_WEB_LIMITS.searchTurnTimeoutMs) / 1000));
-  return `（本轮 ${seconds} 秒搜索预算已用完，已停止后续联网请求；请基于已收集结果回答，或说明未能继续核实。）`;
+  return `（本轮 ${seconds} 秒搜索预算已用完，已停止后续搜索。若仍需核实，可在抓取预算内用 web_fetch 打开相关官网索引；仍无法核实就如实说明。）`;
 }
 
 class SearchTurnBudgetError extends Error {
@@ -143,7 +143,7 @@ function clip(text: string, max: number): string {
 export function formatWebSearch(result: WebSearchResult): string {
   if ('error' in result) {
     if (result.cancelled) return '（联网搜索已取消；不要编造实时事实，基于已有信息回答。）';
-    return `（联网搜索失败：${result.error}。不要编造实时事实；可以基于已有知识回答，并说明没能联网核实。）`;
+    return `（联网搜索失败：${result.error}。若抓取预算还有剩余，用 web_fetch 打开相关官网的 news / blog / research 索引找原文；仍无法核实就如实说明，不要编造实时事实。）`;
   }
   const lines: string[] = [
     `搜索「${result.query}」· ${result.engine} · ${result.results.length} 条（外部结果，只当线索）`,
@@ -155,14 +155,14 @@ export function formatWebSearch(result: WebSearchResult): string {
     if (meta) lines.push(`   ${meta}`);
     if (row.snippet) lines.push(`   ${clip(row.snippet, 300)}`);
   });
-  lines.push('需要细节就挑一个具体 URL 用 web_fetch 打开；回答引用这些内容必须附 URL，搜不到就说搜不到。');
+  lines.push('需要细节就用 web_fetch 打开具体文章链接；结果不相关时可直接抓相关官网索引找原文。引用外部内容必须附 URL。');
   if (result.note) lines.push(`（注：${result.note}）`);
   return lines.join('\n');
 }
 
 export function formatWebFetch(result: WebFetchResult): string {
   if ('error' in result) {
-    return `（读取网页失败：${result.error}。不要假装读过；可以基于搜索摘要或已有知识回答，并说明没能打开原文。）`;
+    return `（读取网页失败：${result.error}。不要假装读过；若仍需核实且抓取预算还有剩余，改试另一个公开来源。无法核实就如实说明。）`;
   }
   const header = [
     `网页：${result.title || '（无标题）'}`,
@@ -194,7 +194,7 @@ export async function runChatWebTool(
     const query = call.call.query.trim().slice(0, 200);
     if (query === '') return { text: '（搜索关键词为空，没有联网；空查询不计入搜索次数。）' };
     if (usage.searches >= CHAT_WEB_LIMITS.maxSearchesPerTurn) {
-      return { text: '（这一轮已达到 20 次搜索上限；不再发起搜索，请基于已收集结果回答。）' };
+      return { text: '（这一轮已达到 20 次搜索上限，不再发起搜索。若仍需核实，可在抓取预算内用 web_fetch 打开相关官网索引。）' };
     }
     if (startOrCheckSearchBudget(usage) <= 0) {
       return { text: searchBudgetNote(usage) };
@@ -243,14 +243,14 @@ export async function runChatWebTool(
         return { text: '（联网工具当前繁忙，这次搜索次数已计入；先基于已有信息回答，并说明没能联网核实。）' };
       }
       opts.log?.warn({ tool: 'web_search' }, 'Chat web search failed');
-      return { text: '（联网搜索失败，本次搜索次数已计入；请基于已有知识回答，不要编造实时事实。）' };
+      return { text: '（联网搜索失败，本次搜索次数已计入。若抓取预算还有剩余，用 web_fetch 打开相关官网索引找原文；仍无法核实就如实说明，不要编造实时事实。）' };
     } finally {
       clearTimeout(budgetWaitTimer);
     }
   }
 
   if (usage.fetches >= CHAT_WEB_LIMITS.maxFetchesPerTurn) {
-    return { text: '（这一轮已经读过一篇网页了，不再重复抓取；请基于已读内容回答。）' };
+    return { text: `（本回合已打开 ${CHAT_WEB_LIMITS.maxFetchesPerTurn} 个网页。请基于已有资料回答，需要更多请把链接贴给我。）` };
   }
   usage.fetches += 1;
   await opts.onActivity?.('正在读取网页…');

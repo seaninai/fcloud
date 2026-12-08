@@ -9,7 +9,7 @@ const html = (body: string, status = 200, contentType = 'text/html; charset=utf-
   new Response(body, { status, headers: { 'content-type': contentType } });
 
 describe('聊天侧联网保守限额', () => {
-  it('每回合最多搜索 20 次、抓取 1 次；搜索有独立的回合预算和反馈上限', () => {
+  it('每回合最多搜索 20 次、抓取 6 次；其余联网预算维持原限额', () => {
     expect(CHAT_WEB_LIMITS).toMatchObject({
       searchCount: 5,
       searchTimeoutMs: 10_000,
@@ -21,7 +21,7 @@ describe('聊天侧联网保守限额', () => {
       fetchTimeoutMs: 10_000,
       fetchMaxRedirects: 3,
       maxSearchesPerTurn: 20,
-      maxFetchesPerTurn: 1,
+      maxFetchesPerTurn: 6,
     });
     expect(WEB_MAX_ACTIVE).toBe(4);
     expect(WEB_MAX_QUEUE).toBe(8);
@@ -58,8 +58,11 @@ describe('结果格式化', () => {
     expect(text).toContain('示例新闻 · 2小时前');
   });
 
-  it('搜索失败给人话，明确不要编造实时事实', () => {
-    expect(formatWebSearch({ error: 'HTTP 429' })).toContain('不要编造实时事实');
+  it('搜索失败引导在抓取预算内查官网，仍无法核实就如实说明', () => {
+    const text = formatWebSearch({ error: 'HTTP 429' });
+    expect(text).toContain('用 web_fetch 打开相关官网');
+    expect(text).toContain('仍无法核实就如实说明');
+    expect(text).toContain('不要编造实时事实');
   });
 
   it('网页正文带标题 / finalUrl / 外部内容警告', () => {
@@ -269,24 +272,31 @@ describe('runChatWebTool：次数与结果', () => {
     expect(out.text).toContain('https://news.example/a');
   });
 
-  it('抓取一次后不再允许第二次；第二次不抓网络', async () => {
-    const fetchImpl = vi.fn(async () => html('<html><title>T</title><body><p>body text</p></body></html>'));
-    const usage: ChatWebUsage = { searches: 0, fetches: 0 };
-    const first = await runChatWebTool(
-      { name: 'web_fetch', call: { url: 'https://example.com/a' } },
+  it('前 6 次抓取正常，第 7 次提示贴链接且不发网络请求', async () => {
+    const fetchImpl = vi.fn(async (url: string) => html(`<html><body><p>Read ${new URL(url).pathname}</p></body></html>`));
+    const lookup = vi.fn(publicLookup);
+    const usage = createChatWebUsage();
+    for (let index = 1; index <= 6; index += 1) {
+      const result = await runChatWebTool(
+        { name: 'web_fetch', call: { url: `https://example.com/page-${index}` } },
+        usage,
+        { fetchImpl, lookup },
+      );
+      expect(result.text).toContain(`Read /page-${index}`);
+      expect(usage.fetches).toBe(index);
+      expect(fetchImpl).toHaveBeenCalledTimes(index);
+    }
+    const rejected = await runChatWebTool(
+      { name: 'web_fetch', call: { url: 'https://example.com/page-7' } },
       usage,
-      { fetchImpl, lookup: publicLookup },
+      { fetchImpl, lookup },
     );
-    expect(first.text).toContain('body text');
-    expect(usage.fetches).toBe(1);
-
-    const second = await runChatWebTool(
-      { name: 'web_fetch', call: { url: 'https://example.com/b' } },
-      usage,
-      { fetchImpl, lookup: publicLookup },
-    );
-    expect(second.text).toContain('已经读过一篇网页');
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(rejected.text).toContain('已打开 6 个网页');
+    expect(rejected.text).toContain('把链接贴给我');
+    expect(usage.fetches).toBe(6);
+    expect(usage.searches).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
+    expect(lookup).toHaveBeenCalledTimes(6);
   });
 
   it('抓内网地址失败也不抛异常，只给模型一句人话', async () => {

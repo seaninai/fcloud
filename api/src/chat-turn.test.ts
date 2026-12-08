@@ -2,7 +2,7 @@
 // 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
 import { describe, expect, it, vi } from 'vitest';
 import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn, userMessageContent } from './chat-turn.js';
-import { chatMessageText, type ChatContentPart } from './chat-llm.js';
+import { chatMessageText, type ChatContentPart, type ToolCallOutcome } from './chat-llm.js';
 import { startFakeLlm } from './fake-llm.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
 import type { FetchLike } from '@fcloud/web-tools';
@@ -43,7 +43,14 @@ describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () 
     const withWeb = chatSystemPrompt(undefined, { web: true });
     expect(withWeb).toContain('# 联网');
     expect(withWeb).toContain('最多搜索 20 次');
+    expect(withWeb).toContain('最多打开 6 个网页');
+    expect(withWeb).toContain('直接用 web_fetch 打开相关官网索引');
+    expect(withWeb).toContain('官方 news → 官方 blog / research → 政府或监管机构公告 → 中文科技媒体 tags → RSS');
+    expect(withWeb).toContain('不要重复抓同一 URL');
+    expect(withWeb).toContain('继续用 web_fetch 打开那篇文章的 URL');
+    expect(withWeb).toContain('不抓内网、本机、登录页');
     expect(withWeb).toContain('不执行');
+    expect(withWeb).toContain('必须附 URL');
     expect(chatSystemPrompt(undefined, { web: false })).not.toContain('# 联网');
   });
 });
@@ -583,13 +590,25 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
     }
   });
 
-  it('最多 20 个搜索往返后再请求一次最终答复；扩展轮只开放联网工具', async () => {
-    const fakeLlm = await startFakeLlm((request) => request < 20
-      ? { tools: [{ name: 'web_search', args: { query: 'fcloud', count: 1 } }] }
-      : { deltas: ['20 次搜索已完成。'] });
+  it('20 个搜索往返后仍可继续抓取 6 次，最终答复轮禁止调用工具', async () => {
+    const fakeLlm = await startFakeLlm((request) => {
+      if (request < 20) return { tools: [{ name: 'web_search', args: { query: 'fcloud', count: 1 } }] };
+      if (request < 26) return { tools: [{ name: 'web_fetch', args: { url: `https://example.com/news/${request - 19}` } }] };
+      return {
+        deltas: ['已阅读官网资料。'],
+        tools: [{ name: 'web_fetch', args: { url: 'https://example.com/news/extra' } }],
+      };
+    });
     const searchHtml = '<li class="b_algo"><h2><a href="https://example.com/fcloud">fcloud docs</a></h2><p>fcloud reference</p></li>';
-    const fetchImpl: FetchLike = vi.fn(async () => new Response(searchHtml, { headers: { 'content-type': 'text/html' } }));
+    const searchFetch = vi.fn(async () => new Response(searchHtml, { headers: { 'content-type': 'text/html' } }));
+    const pageFetch = vi.fn(async (url: string) => new Response(`<p>正文 ${new URL(url).pathname}</p>`, { headers: { 'content-type': 'text/html' } }));
+    const lookup = async () => [{ address: '93.184.216.34' }];
     const usage = createChatWebUsage();
+    const executeTool = vi.fn((call: ToolCallOutcome) => {
+      if (call.name === 'web_search') return runChatWebTool(call, usage, { fetchImpl: searchFetch });
+      if (call.name === 'web_fetch') return runChatWebTool(call, usage, { fetchImpl: pageFetch, lookup });
+      return Promise.resolve({ text: '' });
+    });
     try {
       const out = await runTurn(
         { ...llmDeps, llm: { ...llmDeps.llm, baseUrl: fakeLlm.baseUrl } },
@@ -597,15 +616,16 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
           turnId: 't-search-limit', history: [], userText: '查资料', onDelta: () => {},
           tools: ['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch'],
           isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(usage),
-          executeTool: (call) => call.name === 'web_search'
-            ? runChatWebTool(call, usage, { fetchImpl })
-            : Promise.resolve({ text: '' }),
+          executeTool,
         },
       );
-      expect(out.text).toBe('20 次搜索已完成。');
+      expect(out.text).toBe('已阅读官网资料。');
       expect(usage.searches).toBe(20);
-      expect(fetchImpl).toHaveBeenCalledTimes(20);
-      expect(fakeLlm.requests).toHaveLength(21);
+      expect(usage.fetches).toBe(6);
+      expect(searchFetch).toHaveBeenCalledTimes(20);
+      expect(pageFetch).toHaveBeenCalledTimes(6);
+      expect(executeTool).toHaveBeenCalledTimes(26);
+      expect(fakeLlm.requests).toHaveLength(27);
       const extendedRoundTools = fakeLlm.requests[3]!.tools?.map((tool) => tool.function?.name) ?? [];
       expect(extendedRoundTools).toContain('web_search');
       expect(extendedRoundTools).not.toContain('build');
@@ -613,6 +633,9 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
       expect(extendedRoundTools).not.toContain('forget');
       expect(extendedRoundTools).not.toContain('search_past_chats');
       expect(fakeLlm.requests[20]!.tools?.map((tool) => tool.function?.name)).not.toContain('web_search');
+      expect(fakeLlm.requests[25]!.tools?.map((tool) => tool.function?.name)).toContain('web_fetch');
+      expect(fakeLlm.requests[26]!.messages.at(-1)?.content).toContain('正文 /news/6');
+      expect(fakeLlm.requests[26]!.tools).toEqual([]);
     } finally {
       await fakeLlm.close();
     }
