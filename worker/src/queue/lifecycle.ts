@@ -66,6 +66,11 @@ export interface LifecycleDeps {
   filesBaseUrl: string;
   agent: { maxTurns: number; maxTokens: number; maxDurationMs: number; contextWindow: number; maxOutputTokens: number };
   /**
+   * web_search 后端策略（WEB_SEARCH_360 / WEB_SEARCH_TOTAL_TIMEOUT_MS）。
+   * 不传就走安全默认：360 关闭、40s 硬上限（单测 / 老调用方）。
+   */
+  webSearch?: { thirdPartyFallback: boolean; totalTimeoutMs: number };
+  /**
    * 单个用户每日 token 额度（issue #77）。不传则不检查（老调用方 / 单测）。
    * 超额时只把**这个用户**的任务写 failed，不暂停消费者。
    */
@@ -474,6 +479,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         maxDurationMs: deps.agent.maxDurationMs,
         contextWindow: deps.agent.contextWindow,
         maxOutputTokens: deps.agent.maxOutputTokens,
+        webSearch: deps.webSearch,
         artifactDir: ARTIFACT_DIR,
         signal,
         cancelSignal: cancelCtl.signal,

@@ -43,6 +43,8 @@ export interface ConversationOptions {
   context?: { contextWindow?: number; historyBudgetRatio?: number };
   /** e2e：脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
+  /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
+  webSearch?: { thirdPartyFallback?: boolean };
 }
 
 interface ConversationRow extends RowDataPacket {

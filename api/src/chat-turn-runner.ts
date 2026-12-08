@@ -66,6 +66,8 @@ export interface TurnRunnerOptions {
   context?: { contextWindow?: number; historyBudgetRatio?: number };
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
+  /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
+  webSearch?: { thirdPartyFallback?: boolean };
   /** 兼容旧调用；线上保护由 chat-llm 的静默看门狗（CHAT_SILENCE_TIMEOUT_MS，默认 180s）负责。 */
   timeoutMs?: number;
 }
@@ -384,6 +386,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
           if (call.name === 'web_search' || call.name === 'web_fetch') {
             return runChatWebTool(call, webUsage, {
               log,
+              thirdPartyFallback: opts.webSearch?.thirdPartyFallback === true,
               onActivity: (text) => void emitter.thought({ ms: Date.now() - startedAt, text, live: true }),
             });
           }

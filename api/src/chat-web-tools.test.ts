@@ -39,6 +39,19 @@ describe('结果格式化', () => {
     expect(text).toContain('附 URL');
   });
 
+  it('搜索结果显示来源和时间（资讯结果）', () => {
+    const text = formatWebSearch({
+      query: 'anthropic',
+      engine: '360-news',
+      results: [
+        { title: 'Anthropic 密码学突破', url: 'https://news.example/a', snippet: '', source: '示例新闻', date: '2小时前' },
+      ],
+      source: 'external',
+    });
+    expect(text).toContain('Anthropic 密码学突破');
+    expect(text).toContain('示例新闻 · 2小时前');
+  });
+
   it('搜索失败给人话，明确不要编造实时事实', () => {
     expect(formatWebSearch({ error: 'HTTP 429' })).toContain('不要编造实时事实');
   });
@@ -84,6 +97,29 @@ describe('runChatWebTool：次数与结果', () => {
     );
     expect(second.text).toContain('已经搜过一次');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('thirdPartyFallback=true 时聊天搜索会请求 360 资讯（默认不请求）', async () => {
+    const calls: string[] = [];
+    const bing = '<li class="b_algo"><h2><a href="https://www.anthropic.com/">Home \\ Anthropic</a></h2><p>Anthropic is an AI safety company</p></li>';
+    const news = `
+      <li class="full-txt res-list group" data-url="https://news.example/a"><h3>Anthropic 破解密码学突破</h3><cite class="sitename">甲</cite><span class="time">1小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/b"><h3>密码学新进展</h3><cite class="sitename">乙</cite><span class="time">2小时前</span></li>
+      <li class="full-txt res-list group" data-url="https://news.example/c"><h3>Anthropic 密码研究</h3><cite class="sitename">丙</cite><span class="time">3小时前</span></li>`;
+    const fetchImpl = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.includes('news.so.com')) return html(news);
+      if (url.includes('bing.com')) return html(bing);
+      return html('');
+    });
+    const usage: ChatWebUsage = { searches: 0, fetches: 0 };
+    const out = await runChatWebTool(
+      { name: 'web_search', call: { query: 'Anthropic 破解密码学最近的事情', count: 5 } },
+      usage,
+      { fetchImpl, thirdPartyFallback: true },
+    );
+    expect(calls.some((u) => u.includes('news.so.com'))).toBe(true);
+    expect(out.text).toContain('https://news.example/a');
   });
 
   it('抓取一次后不再允许第二次；第二次不抓网络', async () => {

@@ -227,13 +227,18 @@ export function webSearchToolSchema(): unknown {
     function: {
       name: 'web_search',
       description:
-        '联网搜索，返回最多 5 条 {title,url,snippet}。只在用户明确问「最近 / 最新 / 现在」的外部信息，' +
+        '联网搜索，返回最多 5 条 {title,url,snippet,source,date}。只在用户明确问「最近 / 最新 / 现在」的外部信息，' +
         '或你确实不知道且答案可能过时时调用；普通聊天、常识、用户自己的历史不要用它。' +
         '一次对话最多调用 1 次；摘要只是线索，需要细节再用 web_fetch 打开原文。回答引用搜到的内容要附 URL。',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '搜索关键词，短而具体（2-12 个字/词）' },
+          query: {
+            type: 'string',
+            description:
+              '搜索关键词：主体 + 主题 + 可选时间/来源词（如 2026、news、site:xxx），中文英文都行；' +
+              '不要写整句口语或「最近的事情」这类填充词。',
+          },
           count: { type: 'integer', minimum: 1, maximum: 5, description: '返回条数，默认 5，最多 5' },
         },
         required: ['query'],

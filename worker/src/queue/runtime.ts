@@ -83,6 +83,7 @@ export function buildWorkerRuntime(cfg: WorkerConfig, deps: WorkerDeps) {
       contextWindow: cfg.context.contextWindow,
       maxOutputTokens: cfg.llm.maxOutputTokens,
     },
+    webSearch: cfg.webSearch,
     getSignal: deps.getSignal,
     ...(heavyGate ? { heavyTokens: heavyGate } : {}),
     ...(deps.sandboxFailures ? { sandboxFailures: deps.sandboxFailures } : {}),
