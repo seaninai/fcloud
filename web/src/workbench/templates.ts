@@ -599,7 +599,7 @@ App 名：[App 名]
   },
   {
     id: 'deck-data-review', kind: 'slides', style: 'data-dense', name: '数据分析', desc: '指标看板、趋势对比、结论建议', nameEn: 'Data Review', descEn: 'Metric dashboard, trend comparison, findings and recommendations',
-    palette: ['#0d1117', '#161b22', '#2f81f7', '#e6edf3'], layout: 'deck',
+    palette: ['#0d1117', '#161b22', '#2f81f7', '#e6edf3'], layout: 'deck', image: '/templates/deck-data-review.webp',
     prompt: `帮我做一套数据分析汇报 PPT。
 
 分析主题：[例如 2026 年 9 月渠道转化率下滑原因]
@@ -612,7 +612,7 @@ App 名：[App 名]
   },
   {
     id: 'deck-onboarding', kind: 'slides', style: 'trust-paper', name: '新人培训', desc: '入职指引、流程规范、常见问题', nameEn: 'Onboarding Guide', descEn: 'First-week guide, processes, and FAQs',
-    palette: ['#fbfaf7', '#f2efe8', '#3d6b4a', '#22201c'], layout: 'deck',
+    palette: ['#fbfaf7', '#f2efe8', '#3d6b4a', '#22201c'], layout: 'deck', image: '/templates/deck-onboarding.webp',
     prompt: `帮我做一套新人入职培训 PPT。
 
 公司 / 部门：[名称]
@@ -625,7 +625,7 @@ App 名：[App 名]
   },
   {
     id: 'deck-brand', kind: 'slides', style: 'warm-glass', name: '品牌提案', desc: '品牌定位、视觉方向、传播节奏', nameEn: 'Brand Proposal', descEn: 'Positioning, visual direction, and launch rhythm',
-    palette: ['#f6f1ea', '#e9e0d3', '#b5654a', '#2b2620'], layout: 'deck',
+    palette: ['#f6f1ea', '#e9e0d3', '#b5654a', '#2b2620'], layout: 'deck', image: '/templates/deck-brand.webp',
     prompt: `帮我做一套品牌提案 PPT。
 
 品牌 / 产品名：[名称]
@@ -638,7 +638,7 @@ App 名：[App 名]
   },
   {
     id: 'deck-quarterly-plan', kind: 'slides', style: 'terminal-core', name: '季度规划', desc: '目标拆解、里程碑、资源与风险', nameEn: 'Quarterly Plan', descEn: 'Goal breakdown, milestones, resources, and risks',
-    palette: ['#0b0f0d', '#121a16', '#38e07b', '#dfe9e3'], layout: 'deck',
+    palette: ['#0b0f0d', '#121a16', '#38e07b', '#dfe9e3'], layout: 'deck', image: '/templates/deck-quarterly-plan.webp',
     prompt: `帮我做一套季度规划 PPT。
 
 团队 / 项目：[名称]
@@ -798,7 +798,7 @@ App 名：[App 名]
   },
   {
     id: 'video-feature-tour', kind: 'video', name: '功能演示', desc: '20 秒 16:9，三步走完一个功能', nameEn: 'Feature Tour', descEn: '20s 16:9, one feature in three steps',
-    palette: ['#0f1420', '#1b2333', '#7c8cff', '#f2f5ff'], layout: 'film', aspect: 'landscape',
+    palette: ['#0f1420', '#1b2333', '#7c8cff', '#f2f5ff'], layout: 'film', aspect: 'landscape', image: '/templates/video-feature-tour.webp',
     prompt: `帮我做一支功能演示短片，把一个功能讲清楚。
 
 产品名：[产品名]
@@ -819,7 +819,7 @@ App 名：[App 名]
   },
   {
     id: 'video-testimonial', kind: 'video', name: '客户见证', desc: '15 秒 16:9，一句痛点和一句结果', nameEn: 'Testimonial', descEn: '15s 16:9, one pain point and one result',
-    palette: ['#fdf8f2', '#f1e6d8', '#2f6f5e', '#26211c'], layout: 'film', aspect: 'landscape',
+    palette: ['#fdf8f2', '#f1e6d8', '#2f6f5e', '#26211c'], layout: 'film', aspect: 'landscape', image: '/templates/video-testimonial.webp',
     prompt: `帮我做一支客户见证短片，用一前一后讲清效果。
 
 客户 / 公司：[名称]
@@ -836,7 +836,7 @@ App 名：[App 名]
   },
   {
     id: 'video-map-route', kind: 'video', name: '地图路线', desc: '12 秒 16:9，起点到终点的过程', nameEn: 'Route Intro', descEn: '12s 16:9, a path from start to finish',
-    palette: ['#0a1219', '#12202c', '#ffb347', '#f2f7fa'], layout: 'film', aspect: 'landscape',
+    palette: ['#0a1219', '#12202c', '#ffb347', '#f2f7fa'], layout: 'film', aspect: 'landscape', image: '/templates/video-map-route.webp',
     prompt: `帮我做一支路线介绍短片，适合门店指引、物流、旅行路线。
 
 主题：[例如 从高铁站到我们门店]
@@ -853,7 +853,7 @@ App 名：[App 名]
   },
   {
     id: 'video-countdown-launch', kind: 'video', name: '倒计时开场', desc: '10 秒 16:9，倒数三秒开场', nameEn: 'Countdown Opener', descEn: '10s 16:9, a three-second count-in',
-    palette: ['#12060f', '#22101c', '#ff4d6d', '#ffe9ee'], layout: 'film', aspect: 'landscape',
+    palette: ['#12060f', '#22101c', '#ff4d6d', '#ffe9ee'], layout: 'film', aspect: 'landscape', image: '/templates/video-countdown-launch.webp',
     prompt: `帮我做一支倒计时开场，用在直播、发布会、课程开始前。
 
 活动名：[活动名]
