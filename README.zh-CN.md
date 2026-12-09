@@ -7,10 +7,11 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-2.3.0-d9a95c?style=flat-square">
+  <img alt="version" src="https://img.shields.io/github/package-json/v/seaninai/fcloud?style=flat-square&color=d9a95c&label=version">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A522-3c873a?style=flat-square&logo=node.js&logoColor=white">
   <img alt="typescript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white">
   <img alt="k3s" src="https://img.shields.io/badge/k3s-single%20node-ffc61c?style=flat-square&logo=k3s&logoColor=black">
+  <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square">
   <img alt="ci" src="https://img.shields.io/github/actions/workflow/status/seaninai/fcloud/ci.yml?branch=main&style=flat-square&label=CI">
 </p>
 
@@ -137,6 +138,10 @@ npm run build
 | [`docs/BACKUP.md`](docs/BACKUP.md) | 备份、异地副本、恢复演练 |
 | [`docs/templates.md`](docs/templates.md) | 模板库 |
 | [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) | 第三方软件与许可证 |
+
+## 📄 许可证
+
+fcloud 采用 [Apache License 2.0](LICENSE) 开源。版权与第三方软件说明见 [`NOTICE`](NOTICE) 和 [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md)。
 
 <p align="center">
   <img src="docs/assets/logo.svg" width="56" alt="FinalCheck logo"><br>
