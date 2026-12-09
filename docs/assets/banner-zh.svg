@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c1c21"/><stop offset="1" stop-color="#0f0f12"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.22" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#d9a95c" stop-opacity="0.22"/><stop offset="1" stop-color="#d9a95c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a30"/><stop offset="1" stop-color="#151518"/></linearGradient>
+    <linearGradient id="au" gradientUnits="userSpaceOnUse" x1="130" y1="130" x2="440" y2="390">
+      <stop offset="0" stop-color="#f0d29c"/><stop offset="0.55" stop-color="#d9a95c"/><stop offset="1" stop-color="#b8843e"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f0d29c"/><stop offset="1" stop-color="#c8924a"/></linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.15" r="0.9"><stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/><stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035"/></pattern>
+    <style>
+      .t{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+      .chip{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:15px;fill:#e8d3ad}
+    </style>
+  </defs>
+  <rect width="1280" height="400" rx="24" fill="url(#page)"/>
+  <rect width="1280" height="400" rx="24" fill="url(#grid)"/>
+  <rect width="1280" height="400" rx="24" fill="url(#halo)"/>
+  <g transform="translate(110 80) scale(0.47)">
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#glow)"/>
+  <rect x="17.5" y="17.5" width="477" height="477" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.09" stroke-width="3"/>
+  <g fill="none" stroke="url(#au)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" transform="translate(-14 0)">
+    <path d="M140 362 V196 q0 -44 44 -44 H226"/>
+    <path d="M140 258 H208"/>
+    <path d="M392 200 A88 88 0 1 0 374 338"/>
+    <path d="M356 272 L384 300 L436 240"/>
+  </g>
+  </g>
+  <text x="430" y="150" class="t" font-size="76" font-weight="700" fill="url(#gold)" letter-spacing="-1">fcloud</text>
+  <text x="430" y="198" class="t" font-size="27" font-weight="600" fill="#f3efe7">说出需求，Agent 动手做，FinalCheck 把关验收。</text>
+  <text x="430" y="234" class="t" font-size="18" fill="#a8a29a">对话式 AI 产物平台：交付真实可用的网站、PPT、Word、Excel 和视频。</text>
+  <g transform="translate(430 262)"><rect width="58" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="29" y="22.5" text-anchor="middle" class="chip">网站</text></g><g transform="translate(500 262)"><rect width="54" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="27" y="22.5" text-anchor="middle" class="chip">PPT</text></g><g transform="translate(566 262)"><rect width="62" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="31" y="22.5" text-anchor="middle" class="chip">Word</text></g><g transform="translate(640 262)"><rect width="71" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="36" y="22.5" text-anchor="middle" class="chip">Excel</text></g><g transform="translate(723 262)"><rect width="58" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="29" y="22.5" text-anchor="middle" class="chip">视频</text></g><g transform="translate(793 262)"><rect width="88" height="34" rx="17" fill="#ffffff" fill-opacity="0.05" stroke="#d9a95c" stroke-opacity="0.45"/><text x="44" y="22.5" text-anchor="middle" class="chip">自动验收</text></g>
+  <rect x="0.5" y="0.5" width="1279" height="399" rx="23.5" fill="none" stroke="#ffffff" stroke-opacity="0.07"/>
+</svg>
