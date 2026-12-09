@@ -1,5 +1,29 @@
 # 更新日志 / Changelog
 
+## 2.9.0 — 2026-12-09
+
+### 中文
+
+**模板**
+- 文档、表格模板各补到 7 个：新增「会议纪要 / 个人简历 / 合作协议 / 项目复盘」和「课程表 / 库存管理 / OKR 目标 / 考勤统计」，都有高清封面。
+- 模板弹窗加了搜索框（中英文名称和简介都能搜，名称命中的排前面），以及「最近」标签，记住最近用过的 8 个模板。
+
+**对话**
+- 侧栏可以按标题搜索对话；快捷键 ⌘/Ctrl+K 聚焦搜索，⌘/Ctrl+Shift+O 新建对话。
+- 运行中在输入框按 Esc 即可停止。
+- 最后一条自己的消息可以「编辑」后重新发送；助手回复下方有「复制」，最后一条回复可以「重新生成」。（目前是追加一轮新的对话，不会替换原来那一轮。）
+
+### English
+
+**Templates**
+- Doc and Sheet templates grow to 7 each: new Meeting Minutes / Résumé / Service Agreement / Project Retrospective and Class Timetable / Inventory / OKR Tracker / Attendance, all with sharp covers.
+- The template picker gains a search box (matches Chinese and English names and descriptions, name matches first) and a Recent tab with your last 8 templates.
+
+**Chat**
+- Search chats by title in the sidebar; ⌘/Ctrl+K jumps to search, ⌘/Ctrl+Shift+O starts a new chat.
+- Press Esc in the composer to stop a running task.
+- Edit and resend your last message; copy any assistant reply and regenerate the latest one. (Both add a new round rather than replacing the old one.)
+
 ## 2.8.0 — 2026-12-09
 
 ### 中文
