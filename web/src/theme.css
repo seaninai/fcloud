@@ -286,6 +286,33 @@
   }
 }
 
+/*
+ * 任务表格的最小宽度（issue #38）。
+ *
+ * **不能写成 Tailwind 的 `min-w-[64rem]`**：index.css 里那条 `* { min-width: 0 }`
+ * 是**未分层**（unlayered）规则，而 Tailwind v4 的 utility 生成在 `@layer utilities`。
+ * CSS 级联层规定未分层声明优先于任何 @layer 内的声明（与选择器特异性无关），
+ * 所以 utility 会被静默吃掉（实测 getComputedStyle(table).minWidth === "0px"）。
+ *
+ * 后果：640–1023px（sm 断点之上、仍在用桌面表格）时表格不横滚而是被压缩，
+ * 「任务」列在 768px 直接变 0px —— 提示文字整段消失，正是本 issue 要消灭的「页面被遮住」。
+ *
+ * 这里用未分层的**类选择器**（.admin-tasks-table 特异性高于 `*`，且同在 unlayered），
+ * 才能让 min-width 真正生效。
+ *
+ * 取 60rem（960px）而不是 64rem：桌面 1440px 视口下容器只有 982px，
+ * 64rem 会让桌面也出现一条 42px 的横向滚动（原来桌面是刚好放得下的，不该变差）。
+ * 960px 保证：1440 放得下不滚、「任务」列 ≥ 200px；<960 才横滚且列宽不变。
+ */
+.admin-tasks-table {
+  min-width: 60rem;
+}
+
+/* 「加载更多」按钮同根因（原来是 min-w-[9rem]）：给个明确的类，避免按钮被压成很小 */
+.admin-load-more {
+  min-width: 9rem;
+}
+
 /* F✓C 标志：颜色跟随主题（浅色时用深金，深色时用亮金） */
 .fc-mark {
   color: var(--fc-gold);

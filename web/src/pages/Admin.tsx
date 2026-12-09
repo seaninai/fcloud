@@ -1071,7 +1071,7 @@ function TasksTab(): React.JSX.Element {
                 type="button"
                 onClick={() => void loadMore()}
                 disabled={loadingMore}
-                className={buttonClass('secondary', 'min-w-[9rem] px-4 py-2 text-[13px]')}
+                className={buttonClass('secondary', 'admin-load-more px-4 py-2 text-[13px]')}
                 aria-busy={loadingMore}
               >
                 {loadingMore ? '加载中…' : '加载更多'}
@@ -1321,7 +1321,10 @@ function TaskList({
 
       {/* ---------- 桌面：表格 ---------- */}
       <div className="hidden overflow-x-auto rounded-xl border border-line sm:block">
-        <table className="w-full min-w-[64rem] table-fixed border-collapse text-sm">
+        {/* min-width 不能用 Tailwind 的 min-w-[64rem]：index.css 的 `* { min-width: 0 }` 是未分层规则，
+            会盖掉 @layer utilities 里的 utility（级联层优先于特异性），表格会被压扁而不是横滚。
+            用 theme.css 里的 .admin-tasks-table（未分层类选择器）。 */}
+        <table className="admin-tasks-table w-full table-fixed border-collapse text-sm">
           <thead className="bg-surface-2 text-left text-[13px] text-fg-muted">
             <tr>
               <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.task}`}>任务</th>
