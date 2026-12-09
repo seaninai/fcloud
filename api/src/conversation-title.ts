@@ -65,7 +65,7 @@ async function defaultComplete(llm: AutoTitleLlm, messages: ChatMessage[]): Prom
 }
 
 interface CountRow extends RowDataPacket { n: number }
-interface TitleRow extends RowDataPacket { title: string }
+interface TitleRow extends RowDataPacket { title: string; incognito: number }
 
 /**
  * 首条消息后给会话起名。调用方 fire-and-forget（`void maybeAutoTitle(...)`），这里吞掉所有错误。
@@ -82,12 +82,18 @@ export async function maybeAutoTitle(
     const text = input.text.trim();
     if (text === '') return null;
 
+    // issue #82：无痕会话必须跳过自动命名。无痕的承诺是「不读不写记忆、不被搜索」，
+    // 而起标题要把用户的第一条消息原文发给**外部模型**、再把概括写回库里 ——
+    // 这既是一次外发（内容离开我们），也在库里留下了这条私密会话的主题。
+    // 代价只是侧栏继续显示临时标题，用户随时可以自己改名。
     const [titles] = await deps.mysql.execute<TitleRow[]>(
-      'SELECT title FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL',
+      'SELECT title, incognito FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL',
       [input.conversationId, input.userId],
     );
-    const current = titles[0]?.title;
+    const row = titles[0];
+    const current = row?.title;
     if (current === undefined) return null;
+    if (Number(row?.incognito ?? 0) === 1) return null;
     // 只有首条消息才命名；标题已不是临时标题（用户改过 / 老会话）就不动
     if (current !== '' && current !== provisionalTitle(text)) return null;
     const [counts] = await deps.mysql.execute<CountRow[]>(
