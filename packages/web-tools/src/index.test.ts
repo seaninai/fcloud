@@ -414,6 +414,16 @@ describe('web_search', () => {
     expect('error' in result && result.error).toContain('搜索失败');
   });
 
+  it('只有不相关的结果时，note 指引改用 web_fetch 查官网', async () => {
+    const bingHtml = '<li class="b_algo"><h2><a href="https://example.com/">Example homepage</a></h2><p>Company details</p></li>';
+    const fetchImpl: FetchLike = vi.fn(async (url: string) => htmlResponse(url.includes('bing.com') ? bingHtml : ''));
+    const result = await webSearch({ query: 'Example spectroscopy calibration', fetchImpl, thirdPartyFallback: false });
+    if ('error' in result) throw new Error(result.error);
+    expect(result.results.map((row) => row.title)).toEqual(['Example homepage']);
+    expect(result.note).toContain('web_fetch');
+    expect(result.note).toContain('官网');
+  });
+
   it('总超时到期返回已收集的 best + 超时 note，不返回 cancelled', async () => {
     vi.useFakeTimers();
     try {

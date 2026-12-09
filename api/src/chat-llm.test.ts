@@ -371,12 +371,15 @@ describe('聊天侧联网工具（保守）', () => {
     };
     expect(search.function.name).toBe('web_search');
     expect(search.function.description).toContain('最多 5 条');
+    expect(search.function.description).toContain('最多调用 20 次');
     expect(search.function.parameters.properties.count.maximum).toBe(5);
 
     const fetch = toolSchemaFor('web_fetch') as {
-      function: { name: string; parameters: { required: string[]; properties: { url: unknown } } };
+      function: { name: string; description: string; parameters: { required: string[]; properties: { url: unknown } } };
     };
     expect(fetch.function.name).toBe('web_fetch');
+    expect(fetch.function.description).toContain('最多调用 6 次');
+    expect(fetch.function.description).toContain('直接打开相关官网的 news / blog / research');
     expect(fetch.function.parameters.required).toEqual(['url']);
   });
 

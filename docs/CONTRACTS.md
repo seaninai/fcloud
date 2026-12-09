@@ -163,7 +163,7 @@ api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；�
 **订阅**：`GET /api/turns/:turnId/events?conversationId=<id>`（SSE，格式同上，见 §7）。
 
 **聊天侧工具（2026-12）**：`build` / `remember` / `forget` / `search_past_chats`，以及保守接入的
-`web_search` / `web_fetch`。联网工具只在对话回合里跑（不起沙箱）；每回合最多 20 次 `web_search` + 1 次 `web_fetch`。
+`web_search` / `web_fetch`。联网工具只在对话回合里跑（不起沙箱）；每回合最多 20 次 `web_search` + 6 次 `web_fetch`。
 `web_search` 每次最多返回 5 条，非空有效搜索在 dispatch 时计数；搜索失败、无结果、繁忙或取消仍计一次，空查询不计，达到 20 次后的调用不发后端请求。
 从首次有效搜索起，整个回合联网搜索预算为 60s；单后端 10s、单次搜索硬上限 15s（到期返回已收集结果），回合预算到期后不再启动新搜索。
 回灌给模型的搜索反馈累计最多 32,000 字符，末尾明确标注截断；结果仍包含来源 URL 和外部内容警告。

@@ -990,7 +990,9 @@ export async function webSearch(opts: {
         ...errors,
         ...notes,
         ...(expired ? [`搜索总超时（${totalTimeoutMs}ms），只返回已收集到的结果`] : []),
-        ...(best.covers ? [] : ['结果与查询主题词匹配不足，回答时请说明可能不相关']),
+        ...(best.covers ? [] : [
+          '这些结果与查询主题不相关（常见于「机构名 + 主题」类问题）。不要据此回答「查不到」；请改用 web_fetch 打开相关机构的官网 news / blog / research 页面直接找原文。',
+        ]),
       ].join('；'),
     };
   }
