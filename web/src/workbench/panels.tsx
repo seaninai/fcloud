@@ -4,7 +4,7 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
-  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
+  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
 import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
@@ -822,7 +822,8 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
           <span className="wt">{stopping ? t('timeline.stopping') : activity}</span>
           <Elapsed since={started} />
           <button type="button" className="wb-stop" disabled={stopping} onClick={onStop} aria-label={stopping ? t('timeline.stopAriaBusy') : t('timeline.stopAria')}>
-            <Square size={9} fill="currentColor" aria-hidden /> {stopping ? t('timeline.stopBusy') : t('timeline.stop')}
+            <span className="wb-stop-ic" aria-hidden><i /></span>
+            <span className="wb-stop-tx">{stopping ? t('timeline.stopBusy') : t('timeline.stop')}</span>
           </button>
         </div>
       )}
@@ -1479,10 +1480,15 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
         <span className="sp" />
         <span className="wb-hint">{uploading ? t('attach.uploading') : failed ? t('attach.someFailed') : t('composer.hint')}</span>
         <button
-          type="button" className="wb-send btn-primary" aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
+          type="button"
+          className={`wb-send btn-primary${stopMode ? ' is-stop' : ''}${stopping ? ' is-stopping' : ''}`}
+          aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
           disabled={stopMode ? stopping : disabled || sending || !text.trim() || uploading || failed} onClick={() => void submit()}
         >
-          {stopMode ? <Square size={11} fill="currentColor" aria-hidden /> : <ArrowUp size={15} strokeWidth={2.2} aria-hidden />}
+          {/* 发送 ↔ 停止：两个图标常驻，用 CSS 交叉变形，不重新挂载，切换才顺滑 */}
+          <span className="wb-send-ic up" aria-hidden><ArrowUp size={17} strokeWidth={2.4} /></span>
+          <span className="wb-send-ic stop" aria-hidden><i /></span>
+          <svg className="wb-send-ring" viewBox="0 0 48 48" aria-hidden><circle className="tr" cx="24" cy="24" r="22" /><circle className="arc" cx="24" cy="24" r="22" pathLength="100" /></svg>
         </button>
       </div>
     </div>
