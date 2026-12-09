@@ -789,3 +789,31 @@ html:not(.dark) .wb .wb-file { background: rgb(255 255 255 / .62); }
 .wb-u-edit .hint { flex: 1; font-size: 11.5px; color: rgb(var(--mute) / .6); }
 .wb .wb-u-edit .row button { height: 30px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
 .wb .wb-ssearch input, .wb .wb-tsearch input, .wb .wb-ssearch input:focus, .wb .wb-tsearch input:focus { height: 100%; padding: 0; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; }
+
+/* ── 2.10 移动端修正 ── */
+/* 标签在横向滚动容器里不许被压扁（否则文字溢出到高亮底色外） */
+.wb-picker-h [role='tab'] { flex-shrink: 0; }
+/* 触屏没有 hover：消息操作按钮常显（弱化） */
+@media (hover: none) {
+  .wb-u .acts, .wb-a-acts { opacity: .8; }
+}
+@media (max-width: 640px) {
+  /* 模板弹窗：搜索框独占一行，标签单独一行横滑，关闭按钮跟搜索同行 */
+  .wb-picker { padding: 10px 8px 8px; }
+  .wb-picker-h { flex-wrap: wrap; row-gap: 6px; padding-bottom: 6px; }
+  .wb-picker-h .wb-tsearch, .wb-picker-h .wb-tsearch:focus-within { order: 1; flex: 1; width: auto; height: 40px; }
+  .wb-picker-h > .icon-btn { order: 2; }
+  .wb-picker-h [role='tablist'] { order: 3; flex: 0 0 100%; margin: 0 -8px; padding: 0 8px; scroll-padding-inline: 8px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 18px), transparent); }
+  .wb-picker-h [role='tab'] { height: 38px; padding: 0 12px; }
+  .wb-picker-grid { gap: 6px; }
+  .wb .wb-tcard { padding: 4px 4px 6px; }
+  .wb-tdemo { min-height: 36px; margin-top: 0; }
+  /* iOS 输入框字号 < 16px 会在聚焦时自动放大页面 */
+  .wb-tsearch input, .wb-ssearch input, .wb-tdraft-f input, .wb-u-edit textarea { font-size: 16px; }
+  .wb-ssearch { height: 40px; }
+  .wb-tdraft-f input { height: 40px; }
+  .wb-tdraft-f { grid-template-columns: 1fr; }
+}
+/* 触屏没有键盘快捷键 */
+@media (hover: none), (max-width: 640px) { .wb-ssearch kbd { display: none; } }
