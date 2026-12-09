@@ -1,7 +1,7 @@
 // 工作台的展示组件（#36）：照 FinalCheck 桌面端还原。设计稿 docs/design/workbench-prototype.html。
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
-import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType } from '@fcloud/shared';
+import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
   FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, Square, SquareTerminal, Trash2, Wrench, X,
@@ -474,7 +474,7 @@ const THINKING = /^第 \d+ 轮：思考中$/;
 const CALLING = /^调用工具 /;
 const WRITING = /^生成工具调用 /;
 
-function buildEntries(events: ProgressEvent[], lang: Lang): Entry[] {
+function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: Lang): Entry[] {
   const out: Entry[] = [];
   const t = (key: MessageKey, vars?: Record<string, string | number>): string => translate(lang, key, vars);
   let sawRunning = false;
@@ -542,7 +542,7 @@ function buildEntries(events: ProgressEvent[], lang: Lang): Entry[] {
       const look = toolLook(name);
       const targetInfo = toolTarget(name, summary, target);
       const meta = [targetInfo.extra, durationMs > 0 ? fmtToolMs(durationMs) : ''].filter(Boolean).join(' · ');
-      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
+      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: 'turnId' in event ? name : look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
       const looksLikePath = /[/\.]/.test(targetInfo.value) && !/\s/.test(targetInfo.value);
       const full = looksLikePath && ok ? undefined : `${name}\n${summary}`;
       if (look.kind === 'file' && looksLikePath) {
@@ -567,7 +567,11 @@ function buildEntries(events: ProgressEvent[], lang: Lang): Entry[] {
   return out;
 }
 
-const EntryRow = memo(function EntryRow({ entry, live, old }: { entry: Entry; live: boolean; old: boolean }): React.JSX.Element {
+interface EntryToggle { open: boolean; controls: string; label: string; onClick: () => void }
+
+const EntryRow = memo(function EntryRow({ entry, live, old, toggle, flash }: {
+  entry: Entry; live: boolean; old: boolean; toggle?: EntryToggle; flash?: boolean;
+}): React.JSX.Element {
   const cls = `wb-ent k-${entry.kind} ${live ? 'live' : ''} ${old ? 'old' : ''} ${entry.kind === 'error' || entry.ok === false ? 'bad' : ''} ${entry.kind === 'retry' ? 'retry' : ''}`;
   const line = (
     <>
@@ -577,9 +581,17 @@ const EntryRow = memo(function EntryRow({ entry, live, old }: { entry: Entry; li
         <span className="dt"><b className="fn">{entry.file}</b>{entry.dir && <span className="dir">{entry.dir}</span>}</span>
       ) : entry.detail ? <span className={`dt ${entry.mono ? 'mono' : ''} ${entry.kind === 'thought' ? 'pv' : ''}`}>{entry.detail}</span> : <span className="dt" />}
       {entry.since !== undefined ? <span className="ms"><Elapsed since={entry.since} /></span> : entry.meta && <span className="ms">{entry.meta}</span>}
-      {entry.full && <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />}
+      {(toggle || entry.full) && <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />}
     </>
   );
+  if (toggle) {
+    return <li className={cls} data-flash={flash || undefined}>
+      <button type="button" className="line wb-chat-timeline-toggle" aria-label={toggle.label} aria-describedby={`${toggle.controls}-summary`}
+        aria-expanded={toggle.open} aria-controls={toggle.controls} onClick={toggle.onClick}>
+        <span key={entry.key} id={`${toggle.controls}-summary`} className="wb-chat-timeline-preview">{line}</span>
+      </button>
+    </li>;
+  }
   if (!entry.full) return <li className={cls}><div className="line">{line}</div></li>;
   return (
     <li className={cls}>
@@ -589,20 +601,131 @@ const EntryRow = memo(function EntryRow({ entry, live, old }: { entry: Entry; li
       </details>
     </li>
   );
+}, (before, after) => {
+  if (before.live !== after.live || before.old !== after.old || before.toggle !== after.toggle || before.flash !== after.flash) return false;
+  const { icon: a, ...previous } = before.entry;
+  const { icon: b, ...next } = after.entry;
+  return (a === b || (isValidElement(a) && isValidElement(b) && a.type === b.type))
+    && (Object.keys(previous) as (keyof typeof previous)[]).every((key) => previous[key] === next[key])
+    && Object.keys(previous).length === Object.keys(next).length;
 });
 
 /** 对话回合（不建任务的普通回复）上方的思考链：进行中 Thinking + 计时，结束后 Thought · 耗时（#51）。 */
 export interface ChatThought { ms: number; text: string; live: boolean; since: number }
-export const TurnThought = memo(function TurnThought({ thought }: { thought: ChatThought }): React.JSX.Element {
-  const { t } = useI18n();
+function chatThoughtEntry(thought: ChatThought, lang: Lang): Entry {
   const text = thought.text.trim();
   const preview = text.replace(/\s+/g, ' ');
-  const entry: Entry = thought.live
-    ? { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thinking'), since: thought.since,
+  return thought.live
+    ? { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: translate(lang, 'timeline.thinking'), since: thought.since,
       ...(preview ? { detail: preview.length > 90 ? `…${preview.slice(-90)}` : preview } : {}) }
-    : { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thought'), meta: `· ${fmtThought(thought.ms)}`,
+    : { key: 'turn-thought', kind: 'thought', icon: <Brain {...ICON} />, label: translate(lang, 'timeline.thought'), meta: `· ${fmtThought(thought.ms)}`,
       detail: preview.slice(0, 90), ...(text ? { full: text } : {}) };
+}
+export const TurnThought = memo(function TurnThought({ thought }: { thought: ChatThought }): React.JSX.Element {
+  const { lang } = useI18n();
+  const entry = chatThoughtEntry(thought, lang);
   return <ol className="wb-entries wb-turn-thought"><EntryRow entry={entry} live={thought.live} old={false} /></ol>;
+});
+
+function TimelinePager({ window, setPage }: { window: ReturnType<typeof planTimelineWindow>; setPage: (page: number | null) => void }): React.JSX.Element | null {
+  const { t } = useI18n();
+  if (window.pages <= 1) return null;
+  return (
+    <nav className="wb-pager" aria-label={t('timeline.pagerAria')}>
+      <span className="pgs">{t('timeline.range', { start: window.start + 1, end: window.end, total: window.total })}</span>
+      <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(0)}>{t('timeline.earliest')}</button>
+      <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(window.page - 1)}>{t('timeline.earlier')}</button>
+      <button type="button" disabled={!window.hasLater} onClick={() => setPage(window.page + 1 === window.lastPage ? null : window.page + 1)}>{t('timeline.later')}</button>
+      <button type="button" disabled={!window.hasLater} onClick={() => setPage(null)}>{t('timeline.latest')}</button>
+    </nav>
+  );
+}
+
+export const ChatTurnTimeline = memo(function ChatTurnTimeline({ active, replying, toolEvents, thought, activity, startedAt, finishedAt }: {
+  active: boolean; replying?: boolean; toolEvents: TurnToolEvent[]; thought?: ChatThought; activity?: ChatThought; startedAt?: string; finishedAt?: string;
+}): React.JSX.Element {
+  const { lang, t } = useI18n();
+  const panelId = useId();
+  const anchor = useRef<HTMLDivElement>(null);
+  const initialSeq = useRef(toolEvents.at(-1)?.seq ?? 0);
+  const [activeOpen, setActiveOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
+  const [page, setPage] = useState<number | null>(null);
+  const [placement, setPlacement] = useState<{ above: boolean; height: number }>();
+  const entries = useMemo(() => buildEntries(toolEvents, lang), [toolEvents, lang]);
+  const thoughtEntry = thought && chatThoughtEntry(thought, lang);
+  const latest = entries.at(-1) ?? (activity && chatThoughtEntry(activity, lang)) ?? thoughtEntry
+    ?? { key: 'pending', kind: 'thought', icon: <Brain {...ICON} />, label: t('timeline.thinking') };
+  const expandedEntries = thoughtEntry ? [thoughtEntry, ...entries] : entries;
+  const open = active ? activeOpen : finishedOpen;
+  const window = planTimelineWindow(expandedEntries.length, page);
+  const label = t(open ? 'timeline.collapseAria' : 'timeline.expandAria');
+  const toggle = useCallback((): void => {
+    if (active) setActiveOpen((value) => !value);
+    else setFinishedOpen((value) => !value);
+    setPage(null);
+  }, [active]);
+  const trigger = useMemo((): EntryToggle => ({ open, controls: panelId, label, onClick: toggle }), [open, panelId, label, toggle]);
+  useLayoutEffect(() => {
+    const node = anchor.current;
+    if (!active || !open || !node) return;
+    const viewport = node.closest('.wb-scroll');
+    const update = (): void => {
+      const row = node.getBoundingClientRect();
+      const bounds = viewport?.getBoundingClientRect();
+      const above = row.top - (bounds?.top ?? 0);
+      const below = (bounds?.bottom ?? globalThis.innerHeight) - row.bottom;
+      const next = { above: above > below, height: Math.max(0, Math.min(288, Math.floor(Math.max(above, below) - 6))) };
+      setPlacement((old) => old?.above === next.above && old.height === next.height ? old : next);
+    };
+    update();
+    viewport?.addEventListener('scroll', update, { passive: true });
+    globalThis.addEventListener('resize', update);
+    const observer = viewport && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (viewport) observer?.observe(viewport);
+    return () => {
+      viewport?.removeEventListener('scroll', update);
+      globalThis.removeEventListener('resize', update);
+      observer?.disconnect();
+    };
+  }, [active, open]);
+  const first = toolEvents[0];
+  const start = startedAt ? Date.parse(startedAt) : first ? Date.parse(first.ts) - first.data.durationMs : NaN;
+  const elapsed = finishedAt ? Date.parse(finishedAt) - start : NaN;
+  const panel = (
+    <div id={panelId} hidden={!open} className={active ? 'wb-chat-timeline-overlay' : undefined}
+      {...(active && placement ? { 'data-above': placement.above || undefined, style: { maxHeight: placement.height } } : {})}>
+      {open && <>
+        <TimelinePager window={window} setPage={setPage} />
+        <ol className="wb-entries wb-chat-timeline-list">
+          {expandedEntries.slice(window.start, window.end).map((entry) => <EntryRow key={entry.key} entry={entry} live={false} old />)}
+        </ol>
+      </>}
+    </div>
+  );
+  return (
+    <div className="wb-chat-timeline" ref={anchor} data-active={active || undefined}
+      role={active && replying ? 'group' : undefined} aria-label={active && replying ? t('assistant.replying') : undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return;
+        event.stopPropagation();
+        toggle();
+        anchor.current?.querySelector<HTMLButtonElement>('.wb-chat-timeline-toggle, .wb-worked')?.focus();
+      }}>
+      {active ? (
+        <ol className={open ? 'wb-chat-timeline-anchor' : 'wb-entries wb-chat-timeline-anchor'}>
+          <EntryRow entry={latest} live={true} old flash={(toolEvents.at(-1)?.seq ?? 0) > initialSeq.current}
+            {...(expandedEntries.length > 0 ? { toggle: trigger } : {})} />
+        </ol>
+      ) : (
+        <button type="button" className="wb-worked" aria-label={label} aria-expanded={open} aria-controls={panelId} onClick={toggle}>
+          {Number.isFinite(elapsed) && elapsed >= 0 ? t('timeline.worked', { time: fmtDuration(elapsed) }) : t('timeline.process')}
+          <ChevronDown className="chev" size={11} strokeWidth={2.2} aria-hidden />
+        </button>
+      )}
+      {panel}
+    </div>
+  );
 });
 
 // ---------- 助手回合 ----------
@@ -668,15 +791,7 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
         <div>
           {entries.length > 0 ? (
             <>
-              {window.pages > 1 && (
-                <nav className="wb-pager" aria-label={t('timeline.pagerAria')}>
-                  <span className="pgs">{t('timeline.range', { start: window.start + 1, end: window.end, total: window.total })}</span>
-                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(0)}>{t('timeline.earliest')}</button>
-                  <button type="button" disabled={!window.hasEarlier} onClick={() => setPage(window.page - 1)}>{t('timeline.earlier')}</button>
-                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(window.page + 1 === window.lastPage ? null : window.page + 1)}>{t('timeline.later')}</button>
-                  <button type="button" disabled={!window.hasLater} onClick={() => setPage(null)}>{t('timeline.latest')}</button>
-                </nav>
-              )}
+              <TimelinePager window={window} setPage={setPage} />
               <ol className="wb-entries">
                 {visibleEntries.map((entry, index) => (
                   <EntryRow

@@ -8,7 +8,7 @@
 //
 // 全程不碰沙箱：只看/写 MySQL、Redis、RabbitMQ，所以能做「秒回」。
 import { REDIS_KEYS, taskMessage, tokensPerUserExpiryEpoch } from '@fcloud/shared';
-import type { BuildType, ChatTurn } from '@fcloud/shared';
+import type { BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Redis } from 'ioredis';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
@@ -33,7 +33,7 @@ import {
 import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
-import type { FetchLike } from '@fcloud/web-tools';
+import type { FetchLike, LookupLike } from '@fcloud/web-tools';
 import { clearTurnActive } from './turn-active.js';
 
 export interface TurnJob {
@@ -71,7 +71,7 @@ export interface TurnRunnerOptions {
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fakeLlm?: boolean;
   /** 联网搜索第三方兜底（WEB_SEARCH_360，默认 false）。 */
-  webSearch?: { thirdPartyFallback?: boolean; fetchImpl?: FetchLike };
+  webSearch?: { thirdPartyFallback?: boolean; fetchImpl?: FetchLike; lookup?: LookupLike };
   /**
    * 聊天视觉输入（2026-12）：按 uploadIds 查 uploads 表 + 签预签名 GET。
    * 不传 / signer=null（没配 S3）时只走文字，不崩。
@@ -133,10 +133,12 @@ async function insertAssistantText(
   text: string,
   thought?: { ms: number; text: string },
   sources?: ToolSource[],
+  toolEvents?: TurnToolEvent[],
 ): Promise<void> {
   const content: Record<string, unknown> = { type: 'text', text };
   if (thought) content.thought = thought;
   if (sources && sources.length > 0) content.sources = sources;
+  if (toolEvents && toolEvents.length > 0) content.toolEvents = toolEvents;
   await mysql.execute(`
     INSERT INTO messages (conversation_id, task_id, role, content, created_at)
     VALUES (?, NULL, 'assistant', ?, UTC_TIMESTAMP(3))
@@ -252,7 +254,7 @@ export function chatToolsFor(ctx: MemoryContext): ToolName[] {
 /**
  * 执行一次非 build 的工具调用（issue #82）。
  *
- * 返回 { text, sources }：
+ * 返回 { ok, text, sources }：
  *   - remember / forget：text 是给模型看的一句话结果（不回灌，只用于日志），sources 是受影响的记忆
  *   - search_past_chats：text 是要回灌给模型的检索结果
  *
@@ -263,42 +265,43 @@ export async function runMemoryTool(
   input: { userId: number; conversationId: string; ctx: MemoryContext },
   call: ToolCallOutcome,
   log?: FastifyBaseLogger,
-): Promise<{ text: string; sources?: ToolSource[] }> {
+): Promise<{ ok: boolean; text: string; sources?: ToolSource[] }> {
   const { userId, conversationId } = input;
 
   if (call.name === 'remember') {
-    if (!input.ctx.injectMemory) return { text: '（记忆功能已关闭，没有记录）' };
+    if (!input.ctx.injectMemory) return { ok: false, text: '（记忆功能已关闭，没有记录）' };
     const topic = call.call.topic.trim().slice(0, MEMORY_TOPIC_MAX_CHARS) || '其他';
     const content = call.call.content.trim().slice(0, MEMORY_CONTENT_MAX_CHARS);
-    if (content === '') return { text: '（内容为空，没有记录）' };
+    if (content === '') return { ok: false, text: '（内容为空，没有记录）' };
     // 第一道：应用侧正则。命中就拒，并明确告诉模型别换写法再试。
     const sensitive = detectSensitive(`${topic} ${content}`);
     if (sensitive) {
       log?.info({ turnId: conversationId, kind: sensitive.kind }, 'Rejected memory: sensitive content');
-      return { text: `（没有记录：${sensitive.reason}，这类信息不会写进长期记忆。不要换个说法再试。）` };
+      return { ok: false, text: `（没有记录：${sensitive.reason}，这类信息不会写进长期记忆。不要换个说法再试。）` };
     }
     const result = await rememberMemory(mysql, { userId, topic, content, sourceConversationId: conversationId });
     if (result.action === 'limit') {
-      return { text: '（没有记录：记忆已满 50 条，请先在设置里删掉一些或合并同主题条目）' };
+      return { ok: false, text: '（没有记录：记忆已满 50 条，请先在设置里删掉一些或合并同主题条目）' };
     }
     return {
+      ok: true,
       text: result.action === 'updated' ? `已更新记忆：${topic}` : `已记住：${topic}`,
       sources: [{ kind: 'memory', id: result.memory.id, topic }],
     };
   }
 
   if (call.name === 'forget') {
-    if (!input.ctx.injectMemory) return { text: '（记忆功能已关闭）' };
+    if (!input.ctx.injectMemory) return { ok: false, text: '（记忆功能已关闭）' };
     const removed = await forgetMemory(mysql, {
       userId,
       ...('id' in call.call && call.call.id !== undefined ? { id: call.call.id } : {}),
       ...('keyword' in call.call && call.call.keyword !== undefined ? { keyword: call.call.keyword } : {}),
     });
-    return { text: removed > 0 ? `已忘掉 ${removed} 条记忆` : '没有找到要忘掉的记忆' };
+    return { ok: removed > 0, text: removed > 0 ? `已忘掉 ${removed} 条记忆` : '没有找到要忘掉的记忆' };
   }
 
   if (call.name === 'search_past_chats') {
-    if (!input.ctx.allowSearch) return { text: '（搜索过去对话已关闭，没有检索）' };
+    if (!input.ctx.allowSearch) return { ok: false, text: '（搜索过去对话已关闭，没有检索）' };
     const hits = await searchPastChats(mysql, {
       userId,
       query: call.call.query,
@@ -307,14 +310,35 @@ export async function runMemoryTool(
     });
     log?.info({ turnId: conversationId, hits: hits.length }, 'Searched past chats');
     return {
+      ok: true,
       text: formatSearchHits(hits),
       sources: hits.map((h): ToolSource => ({ kind: 'chat', conversationId: h.conversationId, title: h.title })),
     };
   }
 
   // build 走 createTaskForBuild，不在这里处理
-  return { text: '' };
+  return { ok: false, text: '' };
 }
+
+const CREDENTIAL_PARAM = /^(?:x-amz-|x-goog-)|^(?:auth(?:orization)?|code|credential|client[_-]?(?:assertion|secret)|(?:api|access|secret)[_-]?key|jwt|sig(?:nature)?|key|password|secret|(?:(?:access|refresh|id|session)[_-]?)?token)$/i;
+
+/** 工具历史会跨刷新保留，遇到凭据或敏感值时整条参数省略。 */
+function toolEventTarget(name: ToolName, target: string | undefined): string | undefined {
+  if (!target || detectSensitive(target) || /\bBearer\s+\S+/i.test(target)) return undefined;
+  const urls = name === 'web_fetch' ? [target] : target.match(/https?:\/\/[^\s]+/gi) ?? [];
+  for (const raw of urls) {
+    try {
+      const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+      const fragmentParams = new URLSearchParams(url.hash.slice(1));
+      if (url.username || url.password || detectSensitive(decodeURIComponent(raw)) ||
+          [...url.searchParams.keys(), ...fragmentParams.keys()].some((key) => CREDENTIAL_PARAM.test(key))) return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return name === 'build' ? Array.from(target).slice(0, 60).join('') : target;
+}
+
 export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: FastifyBaseLogger): Promise<ChatTurn> {
   // submit 已发出第 1 条 status 事件，这里从 2 接着编号（否则 seq 重复，前端会漏事件）
   const emitter = createTurnEmitter(job.turnId, opts.redis, 1);
@@ -326,6 +350,26 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
   let taskId: string | null = null;
   let error: string | null = null;
   const webUsage = createChatWebUsage();
+  const toolEvents: TurnToolEvent[] = [];
+  let assistantWriteStarted = false;
+
+  async function runTimedTool<T extends { ok: boolean }>(
+    name: ToolName, rawTarget: string | undefined, run: () => Promise<T>,
+  ): Promise<T> {
+    const target = toolEventTarget(name, rawTarget);
+    const started = Date.now();
+    let ok = false;
+    try {
+      const result = await run();
+      ok = result.ok;
+      return result;
+    } finally {
+      toolEvents.push(await emitter.tool({
+        name, summary: target ? `${name} ${target}` : name, ok, durationMs: Math.max(0, Date.now() - started),
+        ...(target ? { target } : {}),
+      }));
+    }
+  }
 
   try {
     // review 小项 4：每日 token 上限对对话回合也生效（同一个 tokens:<date> key）
@@ -412,21 +456,24 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
         tools: chatToolsFor(memoryContext),
         isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(webUsage),
-        executeTool: async (call) => {
+        executeTool: (call) => {
           if (call.name === 'web_search' || call.name === 'web_fetch') {
-            return runChatWebTool(call, webUsage, {
+            const target = call.name === 'web_search' ? call.call.query : call.call.url;
+            return runTimedTool(call.name, target, () => runChatWebTool(call, webUsage, {
               log,
               thirdPartyFallback: opts.webSearch?.thirdPartyFallback === true,
               ...(opts.webSearch?.fetchImpl ? { fetchImpl: opts.webSearch.fetchImpl } : {}),
-              onActivity: (text) => void emitter.thought({ ms: Date.now() - startedAt, text, live: true }),
-            });
+              ...(opts.webSearch?.lookup ? { lookup: opts.webSearch.lookup } : {}),
+              onActivity: (text) => void emitter.thought({ ms: Date.now() - startedAt, text, live: true, activity: true }),
+            }));
           }
-          return runMemoryTool(
+          const target = call.name === 'search_past_chats' ? call.call.query : undefined;
+          return runTimedTool(call.name, target, () => runMemoryTool(
             opts.mysql,
             { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
             call,
             log,
-          );
+          ));
         },
         onSources: (next) => {
           sources = next;
@@ -446,7 +493,11 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     sources = outcome.sources;
 
     if (build) {
-      const created = await createTaskForBuild(opts, job, build, log);
+      const requestedBuild = build;
+      const created = await runTimedTool('build', `${build.type} · ${build.brief}`, async () => {
+        const result = await createTaskForBuild(opts, job, requestedBuild, log);
+        return { ...result, ok: 'taskId' in result };
+      });
       if ('quotaExceeded' in created) {
         // review 意见 2：超额不建任务，回一句人话，done 里 taskId 为 null。
         // 数字用该用户的有效上限（users.max_running 的覆盖，NULL 回落默认），与拒绝口径一致。
@@ -461,13 +512,15 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         }
       }
     }
-    if (reply.trim() !== '') await insertAssistantText(opts.mysql, job.conversationId, reply, finalThought, sources);
     // 兜底：既没建任务、又一句正文都没有（例如模型直接 stop 但内容为空）——
     // 不能静默空回复，给用户一句人话（review 阻塞项）。
     if (reply.trim() === '' && taskId === null) {
       reply = '这次没能生成回复，换个说法再试试。';
       await emitter.text(reply);
-      await insertAssistantText(opts.mysql, job.conversationId, reply);
+    }
+    if (reply.trim() !== '') {
+      assistantWriteStarted = true;
+      await insertAssistantText(opts.mysql, job.conversationId, reply, finalThought, sources, toolEvents);
     }
     // issue #77：全站与用户两个键都记（job.userId 一定有，回合总是属于某个用户）
     await recordTokens(opts.redis, usage, job.userId);
@@ -476,6 +529,11 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     // 对话层出错（模型挂了/超时）：给用户一句人话，回合标 failed，不重试（重试也修不了网关）
     error = e instanceof ChatLlmError ? e.message : '回复失败，请稍后再试';
     log.warn({ turnId: job.turnId, reason: e instanceof ChatLlmError ? e.message : 'unknown' }, 'Chat turn failed');
+    if (!assistantWriteStarted && toolEvents.length > 0) {
+      await insertAssistantText(opts.mysql, job.conversationId, reply.trim() ? reply : error, undefined, undefined, toolEvents).catch(() => {
+        log.warn({ turnId: job.turnId }, 'Could not save chat tool history');
+      });
+    }
     try {
       await emitter.done('failed', null, error);
     } catch {

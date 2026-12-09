@@ -8,7 +8,7 @@
 //
 // SSE 复用现有的 progress 通道：`progress:<turnId>`，前端订阅 `/api/turns/:turnId/events`。
 import { LIMITS, REDIS_KEYS } from '@fcloud/shared';
-import type { BuildType, ChatTurn } from '@fcloud/shared';
+import type { BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
 import type { Redis } from 'ioredis';
 import { ChatLlmError, runChatTurn, type ChatContent, type ChatContentPart, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
 import { capSearchFeedback, CHAT_WEB_LIMITS } from './chat-web-tools.js';
@@ -178,8 +178,9 @@ export function createTurnEmitter(
   startSeq = 0,
 ): {
   status: (status: 'running') => Promise<void>;
-  /** 思考链（issue #51），形状与 worker 的 thought 事件完全一致。 */
-  thought: (data: { ms: number; text: string; live?: boolean }) => Promise<void>;
+  /** activity 只标记聊天里的工具等待提示，模型推理沿用 worker 的字段。 */
+  thought: (data: { ms: number; text: string; live?: boolean; activity?: true }) => Promise<void>;
+  tool: (data: TurnToolEvent['data']) => Promise<TurnToolEvent>;
   text: (delta: string) => Promise<void>;
   done: (status: 'done' | 'failed', taskId: string | null, error?: string) => Promise<void>;
   seq: () => number;
@@ -221,9 +222,17 @@ export function createTurnEmitter(
         seq,
         ts: new Date().toISOString(),
         kind: 'thought',
-        // 与 worker（#50）一致：{ ms, text, live? }，live 只在进行中的快照里出现
-        data: data.live === undefined ? { ms: data.ms, text: data.text } : { ms: data.ms, text: data.text, live: data.live },
+        data: {
+          ms: data.ms, text: data.text,
+          ...(data.live === undefined ? {} : { live: data.live }),
+          ...(data.activity ? { activity: true } : {}),
+        },
       });
+    },
+    async tool(data) {
+      const event: TurnToolEvent = { v: 1, turnId, seq: ++seq, ts: new Date().toISOString(), kind: 'tool', data };
+      await publish(event);
+      return event;
     },
     async done(status, taskId, error) {
       seq += 1;

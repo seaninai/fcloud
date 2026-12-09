@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
-import type { Message, ProgressEvent, Task, TaskResultFile, TaskType } from '@fcloud/shared';
+import type { Message, ProgressEvent, Task, TaskResultFile, TaskType, TurnToolEvent } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
 import { uploadDetails, type UploadInfo } from '../upload.js';
 import { useI18n, type MessageKey } from '../i18n.js';
 import type { TemplateKind } from './templates.js';
-import { AssistantText, AssistantTurn, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
+import { AssistantText, AssistantTurn, ChatTurnTimeline, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
 import type { AttachmentSummary, AttachmentView } from './attachments.js';
 import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
 
 type Submission = Awaited<ReturnType<typeof api.submitMessage>>;
+const NO_TURN_TOOLS: TurnToolEvent[] = [];
 
 /** 乐观展示用的附件摘要（Composer 上传完成后带过来，消息落库后改用 metadata）。 */
 export type PendingAttachment = AttachmentSummary;
@@ -102,7 +103,9 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
   const [showJump, setShowJump] = useState(false);
   // 正在流式回复的对话回合（#43）：text 是已收到的增量拼接
-  const [turn, setTurn] = useState<{ id: string; text: string; thought?: ChatThought } | null>(null);
+  const [turn, setTurn] = useState<{
+    id: string; text: string; thought?: ChatThought; activity?: ChatThought; toolEvents?: TurnToolEvent[]; finishedAt?: string;
+  } | null>(null);
   const lifetime = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
   const stoppingRef = useRef(new Set<string>());
@@ -259,13 +262,17 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     if (!turnId) return;
     return subscribeToTurn(turnId, id, {
       delta: (text) => setTurn((current) => current?.id === turnId ? { ...current, text: current.text + text } : current),
-      thought: ({ ms, text, live, ts }) => setTurn((current) => {
+      thought: ({ ms, text, live, ts, activity }) => setTurn((current) => {
         if (current?.id !== turnId) return current;
+        if (activity) return { ...current, activity: { ms, text, live, since: Date.parse(ts) - ms } };
         // 结束快照之后再来的 live（乱序重放）忽略
         if (live && current.thought && !current.thought.live) return current;
         return { ...current, thought: { ms, text, live, since: current.thought?.since ?? Date.parse(ts) - ms } };
       }),
+      tool: (event) => setTurn((current) => current?.id === turnId
+        ? { ...current, toolEvents: [...(current.toolEvents ?? []), event] } : current),
       done: (result) => {
+        setTurn((current) => current?.id === turnId ? { ...current, finishedAt: new Date().toISOString() } : current);
         if (result.status === 'failed') setSendError(result.error ?? tRef.current('conv.replyFailed'));
         const signal = lifetime.current?.signal;
         const clear = (): void => setTurn((current) => current?.id === turnId ? null : current);
@@ -538,7 +545,11 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     const text = textOf(message, t);
                     // 对话回合存下的思考快照：刷新后照样显示 Thought 行（和桌面端一样）
                     const saved = message.content.type === 'text' ? message.content.thought : undefined;
-                    if (text && saved && saved.text.trim()) {
+                    const tools = message.content.type === 'text' ? message.content.toolEvents : undefined;
+                    if (tools && tools.length > 0) {
+                      nodes.push(<ChatTurnTimeline key={`tools-${message.id}`} active={false} toolEvents={tools} finishedAt={message.createdAt}
+                        {...(saved?.text.trim() ? { thought: { ...saved, live: false, since: 0 } } : {})} />);
+                    } else if (text && saved && saved.text.trim()) {
                       nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);
                     }
                     if (text) nodes.push(<AssistantText key={message.id} text={text} />);
@@ -558,8 +569,13 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     attachments={pending.attachments.map((file, i) => ({ uploadId: `pending-${i}`, name: file.name, size: file.size, contentType: file.contentType }))}
                   />
                 )}
-                {turn?.thought && <TurnThought thought={turn.thought} />}
-                {turn && (turn.text !== '' || !turn.thought?.live) && <AssistantText text={turn.text} streaming />}
+                {turn && (!turn.finishedAt || turn.toolEvents?.length) ? (
+                  <ChatTurnTimeline key={turn.id} active={!turn.finishedAt} replying={!turn.text} toolEvents={turn.toolEvents ?? NO_TURN_TOOLS}
+                    {...(turn.thought ? { thought: turn.thought } : {})}
+                    {...(turn.activity ? { activity: turn.activity } : {})}
+                    {...(turn.finishedAt ? { finishedAt: turn.finishedAt } : {})} />
+                ) : turn?.thought ? <TurnThought thought={turn.thought} /> : null}
+                {turn?.text && <AssistantText text={turn.text} streaming={!turn.finishedAt} />}
               </>
             )}
           </div>

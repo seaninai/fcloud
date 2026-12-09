@@ -1,5 +1,5 @@
 import { ARTIFACT_KINDS, LIMITS, TASK_STATUSES, isTerminal } from '@fcloud/shared';
-import type { ProgressEvent, Task } from '@fcloud/shared';
+import type { ProgressEvent, Task, TurnToolEvent } from '@fcloud/shared';
 import { api, ApiRequestError } from '../api.js';
 import { translate, type Lang } from '../i18n.js';
 
@@ -193,7 +193,8 @@ export interface TurnHandlers {
   /** 新增的一小段文本（按 seq 去重、按序到达）。 */
   delta: (text: string) => void;
   /** 思考链（#51）：live=true 是进行中的快照（只带结尾一段），否则是结束时的完整快照。 */
-  thought?: (data: { ms: number; text: string; live: boolean; ts: string }) => void;
+  thought?: (data: { ms: number; text: string; live: boolean; ts: string; activity?: true }) => void;
+  tool?: (event: TurnToolEvent) => void;
   /** 回合结束：taskId 非 null 说明模型决定动手、任务已建好。 */
   done: (result: { status: 'done' | 'failed'; taskId: string | null; error?: string }) => void;
 }
@@ -224,18 +225,36 @@ export function subscribeToTurn(turnId: string, conversationId: string, handlers
 
   source.addEventListener('progress', (message: MessageEvent<string>) => {
     if (finished) return;
-    let event: { seq?: unknown; kind?: unknown; data?: Record<string, unknown> };
+    let event: { v?: unknown; turnId?: unknown; seq?: unknown; ts?: unknown; kind?: unknown; data?: Record<string, unknown> };
     try {
       event = JSON.parse(message.data) as typeof event;
     } catch {
       return;
     }
-    if (typeof event.seq !== 'number' || event.seq <= latestSequence || !event.data) return;
+    if (typeof event.seq !== 'number' || !Number.isSafeInteger(event.seq) || event.seq <= latestSequence || !event.data) return;
+    if (event.kind === 'tool') {
+      const { name, summary, ok, durationMs, target } = event.data;
+      if (event.v !== 1 || event.turnId !== turnId || typeof event.ts !== 'string' ||
+          typeof name !== 'string' || typeof summary !== 'string' || typeof ok !== 'boolean' ||
+          typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0 ||
+          (target !== undefined && typeof target !== 'string')) return;
+      latestSequence = event.seq;
+      failures = 0;
+      handlers.tool?.({
+        v: 1, turnId, seq: event.seq, ts: event.ts, kind: 'tool',
+        data: { name, summary, ok, durationMs, ...(target !== undefined ? { target } : {}) },
+      });
+      return;
+    }
     latestSequence = event.seq;
     failures = 0;
     if (event.kind === 'text' && typeof event.data.delta === 'string') handlers.delta(event.data.delta);
     if (event.kind === 'thought' && typeof event.data.text === 'string' && typeof event.data.ms === 'number' && Number.isFinite(event.data.ms)) {
-      handlers.thought?.({ ms: event.data.ms, text: event.data.text, live: event.data.live === true, ts: typeof (event as { ts?: unknown }).ts === 'string' ? (event as { ts: string }).ts : new Date().toISOString() });
+      handlers.thought?.({
+        ms: event.data.ms, text: event.data.text, live: event.data.live === true,
+        ts: typeof event.ts === 'string' ? event.ts : new Date().toISOString(),
+        ...(event.data.activity === true ? { activity: true } : {}),
+      });
     }
     if (event.kind === 'done') {
       const { status, taskId, error } = event.data;

@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Conversation, Message, ProgressEvent, Task } from '@fcloud/shared';
+import type { Conversation, Message, ProgressEvent, Task, TurnToolEvent } from '@fcloud/shared';
 import { api, ApiRequestError, type ConversationDetail } from '../api.js';
 import { Workbench } from './Workbench.js';
 
@@ -645,6 +645,79 @@ describe('工作台', () => {
     expect(host.textContent?.match(/在的，慢慢说。/g)).toHaveLength(1);
     // done 之后刷新拿到的 activeTurnId 是 null → 不会再开一个 turn 订阅
     expect(EventSourceStub.instances.filter((item) => item.url.includes('/api/turns/'))).toHaveLength(1);
+  });
+
+  it('聊天工具 SSE 只更新最新一行，可展开且完成后保留过程', async () => {
+    const turnId = 'turn-tools';
+    const userMessage: Message = { id: 21, conversationId: first.id, role: 'user', taskId: null, createdAt, content: { type: 'text', text: '查一下最新声明' } };
+    const base = { v: 1, turnId, ts: createdAt } as const;
+    const tool = (seq: number, name: string, target: string): TurnToolEvent => ({
+      ...base, seq, kind: 'tool', data: { name, summary: `${name} ${target}`, target, ok: true, durationMs: 120 },
+    });
+    const search = tool(2, 'web_search', '联合声明');
+    const fetch = tool(4, 'web_fetch', 'https://example.test/news/');
+    const article = tool(5, 'web_fetch', 'https://example.test/news/announcement');
+    const reasoning = '先对照双方官网的新闻列表';
+    const reply: Message = {
+      id: 22, conversationId: first.id, role: 'assistant', taskId: null, createdAt,
+      content: { type: 'text', text: '回复正文', thought: { ms: 80, text: reasoning }, toolEvents: [search, fetch, article] },
+    };
+    const running = { conversation: first, messages: [userMessage], tasks: [], activeTurnId: turnId };
+    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [first, second] });
+    const load = vi.spyOn(api, 'conversation').mockResolvedValue(running);
+    const rows = () => [...host.querySelectorAll('.wb-chat-timeline .wb-entries > li')];
+    await render('/app?conversation=one');
+    const source = EventSourceStub.instances.find((item) => item.url.includes('/api/turns/turn-tools/events'))!;
+    await act(async () => source.emit({ ...base, seq: 1, kind: 'thought', data: { ms: 1, text: '正在联网搜索…', live: true, activity: true } }));
+    expect(rows()[0]?.textContent).toContain('正在联网搜索…');
+    expect(host.querySelector('.wb-chat-timeline [aria-label="正在回复"]')).toBeNull();
+    expect(host.querySelector('section[aria-label="助手回复"]')).toBeNull();
+    await act(async () => source.emit(search));
+    const focused = button('展开工具调用');
+    focused.focus();
+    await act(async () => {
+      source.emit({ ...base, seq: 3, kind: 'thought', data: { ms: 80, text: reasoning, live: false } });
+      source.emit({ ...fetch, turnId: 'other-turn', seq: 9 });
+      source.emit(fetch);
+      source.emit(fetch);
+      source.emit(search);
+    });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.textContent).toContain(fetch.data.target);
+    expect(rows()[0]?.hasAttribute('data-flash')).toBe(true);
+    expect(document.activeElement).toBe(focused);
+    expect(host.querySelector('.wb-chat-timeline')?.textContent).not.toContain('正在联网搜索');
+    await click('展开工具调用');
+    expect(rows()).toHaveLength(3);
+    expect(rows()[0]?.textContent).toContain(reasoning);
+    expect(host.querySelector('.wb-chat-timeline-overlay')?.textContent).not.toContain('正在联网搜索');
+    const firstRow = rows()[1];
+    expect(firstRow?.textContent).toContain(search.data.target);
+    await act(async () => source.emit(article));
+    expect(rows()).toHaveLength(4);
+    expect(rows()[1]).toBe(firstRow);
+    await click('收起工具调用');
+    expect(rows()).toHaveLength(1);
+    await click('展开工具调用');
+
+    load.mockImplementation(async (id) => id === first.id
+      ? { conversation: first, messages: [userMessage, reply], tasks: [], activeTurnId: null }
+      : { conversation: second, messages: [], tasks: [], activeTurnId: null });
+    await act(async () => source.emit({ ...base, seq: 6, kind: 'done', data: { status: 'done', taskId: null } }));
+    expect(host.querySelector('.wb-chat-timeline .wb-worked')?.getAttribute('aria-expanded')).toBe('false');
+    expect(rows()).toHaveLength(0);
+    await click('展开工具调用');
+    expect(rows()).toHaveLength(4);
+    const switchConversation = async (label: string) => {
+      const tab = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((item) => item.textContent?.startsWith(label));
+      expect(tab).toBeDefined();
+      await act(async () => tab!.click());
+    };
+    await switchConversation('项目二');
+    expect(host.querySelector('.wb-chat-timeline')).toBeNull();
+    await switchConversation('项目一');
+    await click('展开工具调用');
+    expect(rows()).toHaveLength(4);
   });
 
   it('详情里没有 activeTurnId 时不订阅任何对话回合', async () => {
