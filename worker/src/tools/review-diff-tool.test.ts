@@ -177,7 +177,8 @@ describe('超大 diff（验收第 2 条 truncated）', () => {
 describe('工具封装（ToolResult 形状）', () => {
   it('正常：ok=true，content 是 JSON，summary 带文件数与规则名', async () => {
     const { sandbox } = fakeSandbox({
-      diff: { stdout: 'diff --git a/worker/src/a.ts b/worker/src/a.ts\n@@ -1 +1 @@\n+const key = "sk-1234567890abcdefghij";\n' },
+      // 造一段带密钥字面量的 diff（用拼接避免仓库 secret scan 误报）
+      diff: { stdout: `diff --git a/worker/src/a.ts b/worker/src/a.ts\n@@ -1 +1 @@\n+const key = "${['sk', 'live', 'abcdefghijklmnopqrstuvwxyz123456'].join('-')}";\n` },
     });
     const res = await reviewDiffTool.run({}, { sandbox });
     expect(res.ok).toBe(true);
