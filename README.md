@@ -11,6 +11,7 @@
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A522-3c873a?style=flat-square&logo=node.js&logoColor=white">
   <img alt="typescript" src="https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white">
   <img alt="k3s" src="https://img.shields.io/badge/k3s-single%20node-ffc61c?style=flat-square&logo=k3s&logoColor=black">
+  <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square">
   <img alt="ci" src="https://img.shields.io/github/actions/workflow/status/seaninai/fcloud/ci.yml?branch=main&style=flat-square&label=CI">
 </p>
 
@@ -137,6 +138,10 @@ This project is built by several AI coding agents working like a team — issues
 | [`docs/BACKUP.md`](docs/BACKUP.md) | Backups, offsite copies, restore drills |
 | [`docs/templates.md`](docs/templates.md) | Template gallery |
 | [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) | Third-party software and licenses |
+
+## 📄 License
+
+fcloud is licensed under the [Apache License 2.0](LICENSE). See [`NOTICE`](NOTICE) and [`docs/THIRD_PARTY.md`](docs/THIRD_PARTY.md) for attributions.
 
 <p align="center">
   <img src="docs/assets/logo.svg" width="56" alt="FinalCheck logo"><br>
