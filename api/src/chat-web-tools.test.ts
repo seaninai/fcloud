@@ -117,6 +117,7 @@ describe('runChatWebTool：次数与结果', () => {
       { fetchImpl },
     );
     expect(rejected.text).toContain('20 次搜索上限');
+    expect(rejected.ok).toBe(false);
     expect(usage.searches).toBe(20);
     expect(fetchImpl).toHaveBeenCalledTimes(20);
   });
@@ -283,6 +284,7 @@ describe('runChatWebTool：次数与结果', () => {
         { fetchImpl, lookup },
       );
       expect(result.text).toContain(`Read /page-${index}`);
+      expect(result.ok).toBe(true);
       expect(usage.fetches).toBe(index);
       expect(fetchImpl).toHaveBeenCalledTimes(index);
     }
@@ -292,6 +294,7 @@ describe('runChatWebTool：次数与结果', () => {
       { fetchImpl, lookup },
     );
     expect(rejected.text).toContain('已打开 6 个网页');
+    expect(rejected.ok).toBe(false);
     expect(rejected.text).toContain('把链接贴给我');
     expect(usage.fetches).toBe(6);
     expect(usage.searches).toBe(0);
@@ -307,6 +310,7 @@ describe('runChatWebTool：次数与结果', () => {
       {},
     );
     expect(result.text).toContain('读取网页失败');
+    expect(result.ok).toBe(false);
     expect(result.text).toContain('不要假装读过');
   });
 });

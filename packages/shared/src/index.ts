@@ -183,6 +183,9 @@ interface ProgressBase<K extends string, D> {
   data: D;
 }
 
+/** 对话回合的工具事件沿用任务工具数据，使用独立的 turnId。 */
+export type TurnToolEvent = Omit<Extract<ProgressEvent, { kind: 'tool' }>, 'taskId'> & { turnId: string };
+
 // ---------- 消息内容（CONTRACTS §6） ----------
 
 /**
@@ -207,7 +210,7 @@ export interface TaskResultFile {
 
 export type MessageContent =
   /** thought：对话回合结束时的思考快照（只用于显示，不进模型上下文）。 */
-  | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[] }
+  | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[]; toolEvents?: TurnToolEvent[] }
   | {
       type: 'task_result';
       taskId: string;

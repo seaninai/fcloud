@@ -189,22 +189,22 @@ export async function runChatWebTool(
   call: WebCall,
   usage: ChatWebUsage,
   opts: ChatWebToolOptions = {},
-): Promise<{ text: string }> {
+): Promise<{ text: string; ok: boolean }> {
   if (call.name === 'web_search') {
     const query = call.call.query.trim().slice(0, 200);
-    if (query === '') return { text: '（搜索关键词为空，没有联网；空查询不计入搜索次数。）' };
+    if (query === '') return { ok: false, text: '（搜索关键词为空，没有联网；空查询不计入搜索次数。）' };
     if (usage.searches >= CHAT_WEB_LIMITS.maxSearchesPerTurn) {
-      return { text: '（这一轮已达到 20 次搜索上限，不再发起搜索。若仍需核实，可在抓取预算内用 web_fetch 打开相关官网索引。）' };
+      return { ok: false, text: '（这一轮已达到 20 次搜索上限，不再发起搜索。若仍需核实，可在抓取预算内用 web_fetch 打开相关官网索引。）' };
     }
     if (startOrCheckSearchBudget(usage) <= 0) {
-      return { text: searchBudgetNote(usage) };
+      return { ok: false, text: searchBudgetNote(usage) };
     }
 
     // 有效的非空搜索在 dispatch 时记一次。失败、无结果、繁忙和取消都不能重试绕过次数上限。
     usage.searches += 1;
     await opts.onActivity?.('正在联网搜索…');
     const remainingBeforeWait = startOrCheckSearchBudget(usage);
-    if (remainingBeforeWait <= 0) return { text: searchBudgetNote(usage) };
+    if (remainingBeforeWait <= 0) return { ok: false, text: searchBudgetNote(usage) };
 
     const budgetWaitController = new AbortController();
     let budgetWaitExpired = false;
@@ -234,23 +234,23 @@ export async function runChatWebTool(
         });
       }, waitSignal);
       opts.log?.info({ tool: 'web_search', results: 'error' in result ? 0 : result.results.length }, 'Chat web tool');
-      return { text: formatWebSearch(result) };
+      return { ok: !('error' in result), text: formatWebSearch(result) };
     } catch (error) {
       const budgetExpired = budgetWaitExpired || error instanceof SearchTurnBudgetError || startOrCheckSearchBudget(usage) <= 0;
-      if (budgetExpired) return { text: searchBudgetNote(usage) };
+      if (budgetExpired) return { ok: false, text: searchBudgetNote(usage) };
       if (error instanceof WebBusyError) {
-        if (opts.signal?.aborted) return { text: '（联网搜索已取消；本次搜索次数已计入，请基于已有信息回答。）' };
-        return { text: '（联网工具当前繁忙，这次搜索次数已计入；先基于已有信息回答，并说明没能联网核实。）' };
+        if (opts.signal?.aborted) return { ok: false, text: '（联网搜索已取消；本次搜索次数已计入，请基于已有信息回答。）' };
+        return { ok: false, text: '（联网工具当前繁忙，这次搜索次数已计入；先基于已有信息回答，并说明没能联网核实。）' };
       }
       opts.log?.warn({ tool: 'web_search' }, 'Chat web search failed');
-      return { text: '（联网搜索失败，本次搜索次数已计入。若抓取预算还有剩余，用 web_fetch 打开相关官网索引找原文；仍无法核实就如实说明，不要编造实时事实。）' };
+      return { ok: false, text: '（联网搜索失败，本次搜索次数已计入。若抓取预算还有剩余，用 web_fetch 打开相关官网索引找原文；仍无法核实就如实说明，不要编造实时事实。）' };
     } finally {
       clearTimeout(budgetWaitTimer);
     }
   }
 
   if (usage.fetches >= CHAT_WEB_LIMITS.maxFetchesPerTurn) {
-    return { text: `（本回合已打开 ${CHAT_WEB_LIMITS.maxFetchesPerTurn} 个网页。请基于已有资料回答，需要更多请把链接贴给我。）` };
+    return { ok: false, text: `（本回合已打开 ${CHAT_WEB_LIMITS.maxFetchesPerTurn} 个网页。请基于已有资料回答，需要更多请把链接贴给我。）` };
   }
   usage.fetches += 1;
   await opts.onActivity?.('正在读取网页…');
@@ -265,13 +265,14 @@ export async function runChatWebTool(
       ...(opts.lookup ? { lookup: opts.lookup } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
     }), opts.signal);
-    opts.log?.info({ tool: 'web_fetch', ok: !('error' in result) }, 'Chat web tool');
-    return { text: formatWebFetch(result) };
+    const ok = !('error' in result) && result.status >= 200 && result.status < 300;
+    opts.log?.info({ tool: 'web_fetch', ok }, 'Chat web tool');
+    return { ok, text: formatWebFetch(result) };
   } catch (error) {
     if (error instanceof WebBusyError) {
-      return { text: '（联网工具当前繁忙，这次没有读取网页；先基于已有信息回答，并说明没能打开原文。）' };
+      return { ok: false, text: '（联网工具当前繁忙，这次没有读取网页；先基于已有信息回答，并说明没能打开原文。）' };
     }
     opts.log?.warn({ tool: 'web_fetch' }, 'Chat web fetch failed');
-    return { text: '（读取网页失败，请基于已有知识回答，不要假装读过原文。）' };
+    return { ok: false, text: '（读取网页失败，请基于已有知识回答，不要假装读过原文。）' };
   }
 }

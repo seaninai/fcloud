@@ -4,31 +4,52 @@
 // 这里走真实的 executeTurn（假 MySQL / Redis / 本地假网关），证明 runner 真的把
 // job.uploadIds 交给了附件解析、并把结果放进了本轮用户消息；解析细节由
 // chat-attachments.test.ts 覆盖，提示词格式由 chat-turn.test.ts 覆盖。
-import { describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { REDIS_KEYS, type MessageContent, type TurnToolEvent } from '@fcloud/shared';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { buildApp } from './app.js';
+import { registerAuthRoutes } from './auth.js';
 import { executeTurn, type TurnJob, type TurnRunnerOptions } from './chat-turn-runner.js';
 import { startFakeLlm, type FakeLlm } from './fake-llm.js';
+import * as taskPublisher from './task-publisher.js';
+import { registerTurnRoutes, turnOwnerKey } from './turn-events.js';
 import type { UploadRecord } from './uploads.js';
 
 export const SIGNED_IMAGE_URL =
   'https://files.example.test/uploads/mine/cat.png?X-Amz-Signature=abc';
 
 const CONVERSATION_ID = '01m90z7zq9c26v6p6h7pb3ctkv';
+const TURN_ID = '01m90z7zq9c26v6p6h7pb3ctkw';
+const SESSION_TOKEN = 'a'.repeat(43);
 
 /** 只回答 executeTurn 会碰到的查询；其它一律空结果。 */
-function fakeMysql(opts: { incognito?: boolean } = {}) {
+function fakeMysql(opts: { incognito?: boolean; memoryEnabled?: boolean } = {}) {
   const queries: string[] = [];
+  const assistantMessages: Array<Extract<MessageContent, { type: 'text' }>> = [];
   const pool = {
     queries,
-    async execute(sql: string, _params?: unknown[]) {
+    assistantMessages,
+    async execute(sql: string, params: unknown[] = []) {
       queries.push(sql);
+      if (/DELETE FROM user_memories/i.test(sql)) return [{ affectedRows: 1 }];
       if (/FROM user_memories/i.test(sql)) return [[]];
       if (/FROM users/i.test(sql)) {
-        return [[{ max_running: null, submits_per_minute: null, daily_token_budget: null, memory_enabled: 0, chat_search_enabled: 0 }]];
+        return [[{
+          id: 7, email: 'user@example.test', role: 'user', created_at: new Date(0),
+          max_running: null, submits_per_minute: null, daily_token_budget: null,
+          memory_enabled: Number(opts.memoryEnabled ?? false), chat_search_enabled: Number(opts.memoryEnabled ?? false),
+        }]];
       }
-      if (/FROM conversations/i.test(sql)) return [[{ incognito: opts.incognito === false ? 0 : 1 }]];
+      if (/COUNT\(\*\) AS active FROM tasks/i.test(sql)) return [[{ active: 0 }]];
+      if (/SELECT.*FROM tasks/i.test(sql)) return [[]];
+      if (/FROM conversations/i.test(sql)) return [[{ id: CONVERSATION_ID, incognito: opts.incognito === false ? 0 : 1 }]];
       // 历史：本用例没有更早的消息（本轮消息已落库，这里故意返回空，走「新会话」路径）
       if (/FROM messages/i.test(sql) && /SELECT/i.test(sql)) return [[]];
-      if (/INSERT INTO messages/i.test(sql)) return [{ insertId: 1 }];
+      if (/INSERT INTO messages/i.test(sql)) {
+        assistantMessages.push(JSON.parse(String(params[1])));
+        return [{ insertId: 1 }];
+      }
       return [{}];
     },
   };
@@ -36,22 +57,47 @@ function fakeMysql(opts: { incognito?: boolean } = {}) {
 }
 
 /** 够用的 Redis 替身：进度事件 pipeline、额度读、清 active 指针。 */
-function fakeRedis() {
-  const pipe = {
-    publish: () => pipe,
-    rpush: () => pipe,
-    ltrim: () => pipe,
-    expire: () => pipe,
-    incrby: () => pipe,
-    exec: async () => [],
-  };
+function fakeRedis(delayToolCommit = false, failToolPublish = false) {
+  const replay: string[] = [];
+  const published: string[] = [];
+  function transaction() {
+    let payload: string | undefined;
+    let logEntry: string | undefined;
+    const pipe = {
+      publish: (_channel: string, event: string) => { payload = event; return pipe; },
+      rpush: (_key: string, event: string) => { logEntry = event; return pipe; },
+      ltrim: () => pipe,
+      expire: () => pipe,
+      incrby: () => pipe,
+      async exec() {
+        if (delayToolCommit && payload && JSON.parse(payload).kind === 'tool') await delay(25);
+        // 模拟 Redis 抖动（连接重置）：只让 tool 事件发布失败，其他事件照常。
+        if (failToolPublish && payload && JSON.parse(payload).kind === 'tool') throw new Error('Connection is closed.');
+        if (payload) published.push(payload);
+        if (logEntry) replay.push(logEntry);
+        return [];
+      },
+    };
+    return pipe;
+  }
   return {
-    multi: () => pipe,
-    pipeline: () => pipe,
-    get: async () => null,
+    replay,
+    published,
+    multi: transaction,
+    pipeline: transaction,
+    get: async (key: string) => {
+      if (key === REDIS_KEYS.authSession(SESSION_TOKEN)) return JSON.stringify({ userId: 7, role: 'user' });
+      if (key === turnOwnerKey(TURN_ID)) return CONVERSATION_ID;
+      return null;
+    },
     set: async () => 'OK',
-    eval: async () => 0,
+    eval: async (script: string) => script.includes('TOO_MANY_RUNNING') ? 'OK' : 0,
     expire: async () => 1,
+    llen: async () => replay.length,
+    lrange: async () => replay,
+    duplicate: () => Object.assign(new EventEmitter(), {
+      connect: async () => {}, subscribe: async () => {}, disconnect: () => {},
+    }),
   };
 }
 
@@ -84,6 +130,17 @@ const baseJob: TurnJob = {
   text: '图里是什么？',
 };
 
+function turnOptions(fakeLlm: FakeLlm, mysql: ReturnType<typeof fakeMysql>, redis: ReturnType<typeof fakeRedis>): TurnRunnerOptions {
+  return {
+    mysql: mysql as never,
+    redis: redis as never,
+    amqpUrl: 'amqp://unused',
+    llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'test-key', model: 'test-model', maxOutputTokens: 800 },
+    dailyTokenBudget: 1_000_000,
+    dailyTokenBudgetPerUser: 1_000_000,
+  };
+}
+
 async function runWith(opts: {
   job?: Partial<TurnJob>;
   records?: UploadRecord[];
@@ -100,12 +157,7 @@ async function runWith(opts: {
   };
   const signer = opts.signer === undefined ? { getUrl: async () => SIGNED_IMAGE_URL } : opts.signer;
   const options: TurnRunnerOptions = {
-    mysql: mysql as never,
-    redis: redis as never,
-    amqpUrl: 'amqp://unused',
-    llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'test-key', model: 'test-model', maxOutputTokens: 800 },
-    dailyTokenBudget: 1_000_000,
-    dailyTokenBudgetPerUser: 1_000_000,
+    ...turnOptions(fakeLlm, mysql, redis),
     uploads: { store, signer: signer as never },
   };
   const out = await executeTurn(options, { ...baseJob, ...(opts.job ?? {}) }, log.logger);
@@ -178,5 +230,154 @@ describe('executeTurn：uploadIds → 预签名图片 → image_url', () => {
     const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
     expect(last.content).toBe('图里是什么？');
     await fakeLlm.close();
+  });
+});
+
+function toolEvents(frames: string[]): TurnToolEvent[] {
+  return frames.map((frame) => JSON.parse(frame)).filter((event) => event.kind === 'tool');
+}
+
+describe('executeTurn：工具事件直播、回放与消息历史', () => {
+  it('搜索、抓取和 HTTP 失败在模型续问之前写入事件，并由 SSE 回放', async () => {
+    const query = 'site:example.test 产品  发布记录';
+    const pageUrl = 'https://example.test/news?view=full';
+    const missingUrl = 'https://example.test/missing';
+    const mysql = fakeMysql();
+    const redis = fakeRedis(true);
+    const beforeFeedback: number[] = [];
+    const fakeLlm = await startFakeLlm((request) => {
+      beforeFeedback.push(toolEvents(redis.replay).length);
+      if (request === 0) return { tools: [{ name: 'web_search', args: { query, count: 1 } }] };
+      if (request === 1) return { tools: [{ name: 'web_fetch', args: { url: pageUrl } }] };
+      if (request === 2) return { tools: [{ name: 'web_fetch', args: { url: missingUrl } }] };
+      return { thought: '正在比较资料。', deltas: ['已读取公开资料。'] };
+    });
+    onTestFinished(() => fakeLlm.close());
+
+    const options = turnOptions(fakeLlm, mysql, redis);
+    options.webSearch = {
+      fetchImpl: async (url) => new Response(
+        url === pageUrl ? '<p>发布记录正文</p>' : url === missingUrl ? '<p>不存在</p>' :
+          `<li class="b_algo"><h2><a href="${pageUrl}">产品 发布记录</a></h2><p>发布记录摘要</p></li>`,
+        { status: url === missingUrl ? 404 : 200, headers: { 'content-type': 'text/html' } },
+      ),
+      lookup: async () => [{ address: '93.184.216.34' }],
+    };
+    const turn = await executeTurn(options, { ...baseJob, turnId: TURN_ID }, fakeLog().logger);
+    expect(turn.status).toBe('done');
+    expect(beforeFeedback).toEqual([0, 1, 2, 3]);
+    expect(fakeLlm.requests[1]!.messages.at(-1)?.content).toContain('发布记录摘要');
+    expect(fakeLlm.requests[2]!.messages.at(-1)?.content).toContain('发布记录正文');
+    expect(fakeLlm.requests[3]!.messages.at(-1)?.content).toContain('HTTP 404');
+
+    const events = toolEvents(redis.replay);
+    expect(toolEvents(redis.published)).toEqual(events);
+    expect(events.map((event) => event.data)).toEqual([
+      { name: 'web_search', target: query, summary: `web_search ${query}`, ok: true, durationMs: expect.any(Number) },
+      { name: 'web_fetch', target: pageUrl, summary: `web_fetch ${pageUrl}`, ok: true, durationMs: expect.any(Number) },
+      { name: 'web_fetch', target: missingUrl, summary: `web_fetch ${missingUrl}`, ok: false, durationMs: expect.any(Number) },
+    ]);
+    for (const event of events) {
+      expect(event).toMatchObject({ v: 1, turnId: TURN_ID, kind: 'tool' });
+      expect(Date.parse(event.ts)).not.toBeNaN();
+      expect(event.data.durationMs).toBeGreaterThanOrEqual(0);
+    }
+    expect(events.map((event) => event.seq)).toEqual([3, 5, 7]);
+    const thoughts = redis.replay.map((frame) => JSON.parse(frame)).filter((event) => event.kind === 'thought');
+    expect(thoughts.map(({ data }) => [data.text, data.activity])).toEqual([
+      ['正在联网搜索…', true], ['正在读取网页…', true], ['正在读取网页…', true], ['正在比较资料。', undefined],
+    ]);
+    expect(mysql.assistantMessages).toEqual([{
+      type: 'text', text: '已读取公开资料。', thought: { ms: expect.any(Number), text: '正在比较资料。' }, toolEvents: events,
+    }]);
+
+    const app = buildApp({ mysql: async () => {}, redis: async () => {}, rabbitmq: async () => {} });
+    onTestFinished(() => app.close());
+    registerAuthRoutes(app, { mysql: options.mysql, redis: options.redis, cookieSecure: false });
+    registerTurnRoutes(app, { mysql: options.mysql, redis: options.redis });
+    const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    const replay = await fetch(`${origin}/api/turns/${TURN_ID}/events?conversationId=${CONVERSATION_ID}`, {
+      headers: { cookie: `fc_sess=${SESSION_TOKEN}` }, signal: AbortSignal.timeout(2000),
+    });
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('content-type')).toContain('text/event-stream');
+    const payloads = (await replay.text()).split('\n').filter((row) => row.startsWith('data: ')).map((row) => row.slice(6));
+    expect(toolEvents(payloads)).toEqual(events);
+    expect(JSON.parse(payloads.at(-1)!).kind).toBe('done');
+  });
+
+  it('省略记忆值和签名网址，构建失败时仍将过程写入助理消息', async () => {
+    const credentialUrls = ['X-Amz-Signature', 'CLIENT_SECRET', 'id%5Ftoken', 'Secret_Key', 'client_assertion', 'SESSION_TOKEN']
+      .map((key) => `https://example.test/private?${key}=x`);
+    const mysql = fakeMysql({ incognito: false, memoryEnabled: true });
+    const redis = fakeRedis();
+    const brief = '开源项目介绍页'.repeat(10);
+    const publish = vi.spyOn(taskPublisher, 'publishTask').mockRejectedValueOnce(new Error('mock enqueue failure'));
+    onTestFinished(() => publish.mockRestore());
+    const fakeLlm = await startFakeLlm((request) => {
+      if (request === 0) return { tools: [
+        { name: 'remember', args: { topic: '联系人', content: '密码: 合成测试值' } },
+        { name: 'forget', args: { keyword: '内部备注' } },
+        { name: 'search_past_chats', args: { query: '公开项目介绍' } },
+        ...credentialUrls.map((url) => ({ name: 'web_fetch', args: { url } })),
+      ] };
+      return { build: { type: 'site', brief } };
+    });
+    onTestFinished(() => fakeLlm.close());
+    const options = turnOptions(fakeLlm, mysql, redis);
+    options.webSearch = {
+      fetchImpl: async () => new Response('<p>fixture</p>', { headers: { 'content-type': 'text/html' } }),
+      lookup: async () => [{ address: '93.184.216.34' }],
+    };
+    const turn = await executeTurn(options, { ...baseJob, turnId: TURN_ID }, fakeLog().logger);
+    expect(turn.status).toBe('failed');
+    expect(publish).toHaveBeenCalledTimes(1);
+    const events = toolEvents(redis.replay);
+    expect(events.map(({ data }) => [data.name, data.ok, data.target])).toEqual([
+      ['remember', false, undefined],
+      ['forget', true, undefined],
+      ['search_past_chats', true, '公开项目介绍'],
+      ...credentialUrls.map(() => ['web_fetch', true, undefined]),
+      ['build', false, `site · ${brief}`.slice(0, 60)],
+    ]);
+    expect(mysql.assistantMessages).toEqual([{ type: 'text', text: '回复失败，请稍后再试', toolEvents: events }]);
+    const persisted = JSON.stringify({ messages: mysql.assistantMessages, replay: redis.replay });
+    for (const sensitive of ['合成测试值', '联系人', '内部备注', ...credentialUrls]) expect(persisted).not.toContain(sensitive);
+    expect(JSON.parse(redis.replay.at(-1)!).data.status).toBe('failed');
+  });
+
+  it('工具事件发布失败（Redis 抖动）不影响回合：结果仍回灌、回合仍是 done', async () => {
+    const query = 'redis 抖动时的搜索';
+    const mysql = fakeMysql();
+    // 只让 tool 事件发布失败，模拟 emitters 里 Redis 连接重置。
+    const redis = fakeRedis(false, true);
+    const fakeLlm = await startFakeLlm((request) => request === 0
+      ? { tools: [{ name: 'web_search', args: { query, count: 1 } }] }
+      : { deltas: ['按搜索结果回答。'] });
+    onTestFinished(() => fakeLlm.close());
+    const log = fakeLog();
+
+    const options = turnOptions(fakeLlm, mysql, redis);
+    options.webSearch = {
+      fetchImpl: async () => new Response(
+        '<li class="b_algo"><h2><a href="https://example.test/a">redis 抖动 搜索</a></h2><p>搜索结果摘要</p></li>',
+        { headers: { 'content-type': 'text/html' } },
+      ),
+      lookup: async () => [{ address: '93.184.216.34' }],
+    };
+
+    const turn = await executeTurn(options, { ...baseJob, turnId: TURN_ID }, log.logger);
+
+    // 关键：发事件失败不能把整轮判死，工具结果必须仍然回灌给模型。
+    expect(turn.status, turn.error ?? 'no error').toBe('done');
+    expect(turn.reply).toBe('按搜索结果回答。');
+    expect(fakeLlm.requests[1]!.messages.at(-1)?.content).toContain('搜索结果摘要');
+    // 降级成一条 warn，且 warn 里不带任何搜索内容。
+    expect(log.records.some((record) => record.tool === 'web_search')).toBe(true);
+    expect(JSON.stringify(log.records)).not.toContain(query);
+    // 没有 tool 事件被记下来（发布失败），但回合正常收尾。
+    expect(toolEvents(redis.replay)).toEqual([]);
+    expect(JSON.parse(redis.replay.at(-1)!).kind).toBe('done');
+    expect(JSON.parse(redis.replay.at(-1)!).data.status).toBe('done');
   });
 });

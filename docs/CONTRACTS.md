@@ -142,19 +142,22 @@ api 的 SSE：`event: progress`，`data: <ProgressEvent JSON>`，`id: <seq>`；�
 ```
 
 - `delta` 是**新增的那一小段**文本（不是累积全文）。前端按 `seq` 顺序拼接即得完整回复。
+- `tool` 沿用任务工具的 `data: { name, summary, ok, durationMs, target? }`，执行后、回灌结果前发出。
+  联网等待提示使用 `thought.data.activity: true`，与模型思考快照区分。
 - 订阅后**第一条事件是 `status`**（`data: { status: 'running' }`），在 202 返回前就已写入，
   所以拿到 `turn.id` 立刻订阅不会 404。
 - 结束事件 `kind: 'done'`，`data` 为 `{ status: 'done' | 'failed', taskId: string | null, error?: string }`：
   - `taskId` 非 null → 模型决定动手，已建好任务；前端应转到 `/api/tasks/<taskId>/events` 订阅任务进度。
   - `taskId` 为 null → 这轮只是聊天，没有起沙箱（或建任务时 running 配额已满，此时 text 里会说清）。
-- 回合结束后写一条 `assistant` + `{ type: 'text', text: <完整回复> }` 消息（刷新页面还能看到）。
+- 回合结束后写一条 `assistant` + `{ type: 'text', text: <完整回复> }` 消息。存在工具记录时附上
+  `toolEvents`，保存对应的回合工具事件，供刷新后查看过程。
 - 事件存在 `progress-log:<turnId>`（同样的 LTRIM 500 / TTL 1 天），所以晚连也能回放。
 
 **刷新续接**（`turn-active:<conversationId>`，见 §4）：
 
 - 创建回合时 api 在 202 返回**之前**写 `turn-active:<conversationId> = turnId`（TTL 2 小时）。
 - `GET /api/conversations/:id` 返回 `activeTurnId: string | null`；前端载入会话详情时若有它，
-  就以它作为当前回合订阅 SSE（SSE 会回放已发生的 `status` / `text` / `thought` / `done`）。
+  就以它作为当前回合订阅 SSE（SSE 会回放已发生的 `status` / `text` / `thought` / `tool` / `done`）。
 - 回合结束（done / failed）时 api 用 compare-and-delete 删掉指针；若回放里已经有 `done`，
   前端收尾并刷新会话，不会把旧回合一直挂在界面上。
 - 同一会话先后创建两个回合时指针指向**最新**一个；旧回合结束时它的 turnId 与当前值不匹配，
