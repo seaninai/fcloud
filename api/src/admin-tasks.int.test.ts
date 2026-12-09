@@ -4,7 +4,7 @@ import type { TaskStatus, User, UserRole } from '@fcloud/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerAdminTaskRoutes } from './admin-tasks.js';
 import { buildApp } from './app.js';
 import { registerAuthRoutes } from './auth.js';
@@ -173,7 +173,9 @@ it('returns public tasks with validated filters and stable newest-first ordering
 
   const filtered = await request(`${url}?status=failed&limit=2`);
   expect(filtered.statusCode).toBe(200);
-  expect(filtered.json().tasks).toEqual([second, first].map((id) => ({
+  // issue #38：返回的 Task DTO 现在也带 issue #110 的四个 sandbox* 字段（老测试里没有），
+  // 所以这里用 toMatchObject 断言「关心的字段」而不是全量 toEqual。
+  expect(filtered.json().tasks).toMatchObject([second, first].map((id) => ({
     id,
     conversationId,
     type: 'site',
@@ -191,11 +193,17 @@ it('returns public tasks with validated filters and stable newest-first ordering
     finishedAt: null,
   })));
 
-  for (const query of ['status=', 'status=unknown', 'status=done&status=failed',
-    'limit=', 'limit=0', 'limit=-1', 'limit=1.5', 'limit=1e2', 'limit=9007199254740992', 'limit=1&limit=2']) {
+  // issue #38：limit 不再是「非法值 → 400」，改成「非法值用默认、超上限 clamp」。
+  // 这里只保留**状态**相关的 400（那是真的参数错误）。
+  for (const query of ['status=', 'status=unknown', 'status=done&status=failed']) {
     const invalid = await request(`${url}?${query}`);
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json().error.code).toBe('BAD_REQUEST');
+  }
+  // 分页参数非法时不再 400（issue #38 的兼容要求）：一律 200
+  for (const query of ['limit=', 'limit=0', 'limit=-1', 'limit=1.5', 'limit=1e2', 'limit=9007199254740992', 'limit=1&limit=2']) {
+    const res = await request(`${url}?${query}`);
+    expect(res.statusCode, query).toBe(200);
   }
 });
 
@@ -232,6 +240,119 @@ it('counts UTC-day tasks and tokens, all states, users, and stored artifact byte
   } finally {
     clock.mockRestore();
   }
+});
+
+// issue #38：任务列表 keyset（cursor）分页。
+//
+// 关键断言（对应 issue 验收第 2 条）：
+//   - limit=20 返回 ≤20 条 + nextCursor
+//   - 用 nextCursor 翻 3 页：不重复、不遗漏（构造 45 条）
+//   - limit=999 clamp 到 100；limit=-1 / abc 用默认，**不 400**
+//   - 不传 limit 时返回默认 50 条（改造前的行为，真·向后兼容）
+describe('任务列表 cursor 分页（issue #38）', () => {
+  /** 固定时间戳基座：让 45 条任务的 created_at 严格递增，排序确定。 */
+  const baseTs = Date.parse('2040-06-01T00:00:00.000Z');
+  /** 本 describe 造的任务 id，统一登记到 taskIds 供 afterAll 清理。 */
+  const paginationIds: string[] = [];
+
+  beforeAll(async () => {
+    // 45 条：created_at 每秒一条，id 用稳定的 26 位形状（parseAdminTasksCursor 只认这种）
+    for (let i = 0; i < 45; i += 1) {
+      const id = `0000000000${fixtureId}${String(1000 + i).padStart(4, '0')}`.slice(0, 26);
+      paginationIds.push(id);
+      taskIds.add(id);
+      await mysql.execute(
+        `INSERT INTO tasks (id, conversation_id, user_id, type, status, prompt, created_at)
+         VALUES (?, ?, ?, 'site', 'done', ?, ?)`,
+        [id, conversationId, ordinary.user.id, `分页样例 ${i}`, new Date(baseTs + i * 1000)],
+      );
+    }
+  });
+
+  /** 翻页时只取本 describe 造的 45 条（其它用例也在同一个库里写任务）。 */
+  const onlyOurs = (tasks: Array<{ id: string }>): Array<{ id: string }> =>
+    tasks.filter((t) => paginationIds.includes(t.id));
+
+  it('limit=20 返回 ≤20 条，并给出 nextCursor', async () => {
+    const res = await request('/api/admin/tasks?limit=20');
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ tasks: Array<{ id: string }>; nextCursor: string | null }>();
+    expect(body.tasks.length).toBeLessThanOrEqual(20);
+    expect(body.nextCursor).toBeTypeOf('string');
+    // nextCursor = 本页最后一条的 id
+    expect(body.nextCursor).toBe(body.tasks.at(-1)!.id);
+  });
+
+  it('用 nextCursor 翻页：45 条不重复、不遗漏（不假设每页都只属于本批次）', async () => {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    // 库里有其它用例造的任务（时间也在这批附近），所以不能假设「20/20/5」正好三页；
+    // 而是持续翻，直到本批 45 条都收齐（或到底），并断言不重不漏。
+    while (pages < 10) {
+      const url: string = `/api/admin/tasks?limit=20${cursor ? `&cursor=${cursor}` : ''}`;
+      const res = await request(url);
+      expect(res.statusCode, url).toBe(200);
+      const body = res.json<{ tasks: Array<{ id: string }>; nextCursor: string | null }>();
+      seen.push(...onlyOurs(body.tasks).map((t) => t.id));
+      pages += 1;
+      cursor = body.nextCursor;
+      if (cursor === null || seen.length >= paginationIds.length) break;
+    }
+
+    expect(new Set(seen).size, '不应有重复').toBe(seen.length);
+    expect([...seen].sort(), '不应有遗漏').toEqual([...paginationIds].sort());
+    expect(pages, '翻页次数应当合理（45 条 + 20/页 → 不超过 5 页）').toBeLessThanOrEqual(5);
+  });
+
+  it('limit=999 被 clamp 到 100（不报错）', async () => {
+    const res = await request('/api/admin/tasks?limit=999');
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ tasks: unknown[]; nextCursor: string | null }>();
+    expect(body.tasks.length).toBeLessThanOrEqual(100);
+  });
+
+  it('limit=-1 / abc / 空 都退回默认，不 400', async () => {
+    for (const value of ['-1', 'abc', '', '0', '1.5']) {
+      const res = await request(`/api/admin/tasks?limit=${encodeURIComponent(value)}`);
+      expect(res.statusCode, `limit=${value}`).toBe(200);
+    }
+  });
+
+  it('不传 limit 时保持改造前的行为：默认 50 条（向后兼容）', async () => {
+    const res = await request('/api/admin/tasks');
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ tasks: unknown[] }>();
+    expect(body.tasks.length).toBeLessThanOrEqual(50);
+  });
+
+  it('非法 cursor 当作从头开始，不 400', async () => {
+    const res = await request('/api/admin/tasks?limit=5&cursor=not-a-real-id');
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ tasks: unknown[] }>();
+    expect(body.tasks.length).toBeGreaterThan(0); // 第一页
+  });
+
+  it('cursor 翻页不受新增任务影响（keyset 而非 OFFSET）', async () => {
+    // 取第一页
+    const first = await request('/api/admin/tasks?limit=10');
+    const page1 = first.json<{ tasks: Array<{ id: string }>; nextCursor: string | null }>();
+    const cursor = page1.nextCursor!;
+
+    // 在此期间插入一条「更新」的任务（时间戳比所有现有任务都新）
+    const newerId = `0000000000${fixtureId}9999`.slice(0, 26);
+    taskIds.add(newerId);
+    await mysql.execute(
+      `INSERT INTO tasks (id, conversation_id, user_id, type, status, prompt, created_at)
+       VALUES (?, ?, ?, 'site', 'done', '翻页期间新增', ?)`,
+      [newerId, conversationId, ordinary.user.id, new Date(baseTs + 60_000)],
+    );
+
+    // 用第一页的 cursor 取第二页：不应出现这条新任务（它比 cursor 新），也不应漏掉旧任务
+    const second = await request(`/api/admin/tasks?limit=10&cursor=${cursor}`);
+    const page2 = second.json<{ tasks: Array<{ id: string }> }>();
+    expect(page2.tasks.map((t) => t.id)).not.toContain(newerId);
+  });
 });
 
 // issue #77：后台的「按用户用量」只给邮箱 + 数字，不泄露任何对话内容。

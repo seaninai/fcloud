@@ -70,8 +70,16 @@ export interface AdminInvitesResponse {
   invites: Invite[];
 }
 
+/** GET /api/admin/tasks 的响应（issue #38 起带 cursor 分页）。 */
 export interface AdminTasksResponse {
   tasks: Task[];
+  /**
+   * 下一页的游标（= 本页最后一条的 id）；`null` = 到底了。
+   *
+   * 旧 api 没有这个字段（那时一次返回全部）：前端按 `undefined` 当「到底了」处理，
+   * 所以老后端也能正常显示一页。
+   */
+  nextCursor?: string | null;
 }
 
 // ---------- 重活记录（issue #115） ----------
@@ -188,11 +196,18 @@ export const adminApi = {
   invites: () => request<AdminInvitesResponse>('/api/admin/invites'),
   createInvite: (input: CreateInviteInput) =>
     request<CreateInviteResponse>('/api/admin/invites', { method: 'POST', body: input }),
-  /** status 为空字符串表示不筛选，此时不带 query（比传空串更贴合后端语义）。 */
-  tasks: (opts: { status?: TaskStatus | ''; limit?: number } = {}) => {
+  /**
+   * 任务列表（issue #38 起支持 cursor 分页）。
+   *
+   * `status` 为空字符串表示不筛选，此时不带 query（比传空串更贴合后端语义）。
+   * `cursor` 传上一页的 `nextCursor`；不传 = 第一页。
+   * 注意**不要**在这里限制 limit 的上限：服务端会 clamp（100），前端只负责传。
+   */
+  tasks: (opts: { status?: TaskStatus | ''; limit?: number; cursor?: string | null } = {}) => {
     const qs = new URLSearchParams();
     if (opts.status) qs.set('status', opts.status);
     if (opts.limit !== undefined) qs.set('limit', String(opts.limit));
+    if (opts.cursor) qs.set('cursor', opts.cursor);
     const query = qs.toString();
     return request<AdminTasksResponse>(`/api/admin/tasks${query ? `?${query}` : ''}`);
   },
