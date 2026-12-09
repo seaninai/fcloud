@@ -4,7 +4,7 @@
 > 部署在 生产节点（2C4G，k3s 单节点），同时是学习 K8s / RabbitMQ / MySQL / MinIO / Redis 的练手项目。
 
 - 状态：设计稿 v1
-- 仓库：独立**私有**仓库 `fcloud`，与 FinalCheck 主仓库完全分开（本仓库包含服务器域名和配置）
+- 仓库：独立仓库 `fcloud`，与 FinalCheck 主仓库分开。下文用 `<console-domain>`（控制台）和 `<files-domain>`（产物）代指实际域名。
 
 ---
 
@@ -25,28 +25,26 @@
 
 | 域名 | 用途 | DNS |
 |---|---|---|
-| `fcloud.cncloud.uk` | 控制台前端 + API | A → 生产节点，Cloudflare 橙云 |
-| `fcloud-files.cncloud.uk/p/<id>/` | 所有产物（网站、视频、报告） | A → 生产节点，橙云 |
-| `sub.cncloud.uk` | 代理订阅（已有） | 不变 |
+| `<console-domain>` | 控制台前端 + API | A → 生产节点，经 CDN 代理 |
+| `<files-domain>/p/<id>/` | 所有产物（网站、视频、报告） | A → 生产节点，经 CDN 代理 |
 
 - **产物域名和控制台必须分开**：生成的网站里的 JS 拿不到控制台的登录状态。
 - 产物按**路径**区分任务，不用通配子域名。
 - 子路径的坑：生成的网站必须使用相对路径（Vite `base: './'`），验收阶段检查资源有没有 404。
-- 访问控制：`fcloud.cncloud.uk` 前面放 **Cloudflare Access**（邮箱验证），第一版只有自己能用。
+- 访问控制：第一版在控制台前加一层零信任访问网关（邮箱验证），只有自己能用；之后改为邀请码注册。
 
 ---
 
 ## 3. 流量入口
 
 ```
-浏览器 ──https──▶ Cloudflare ──▶ 生产节点:443
-                                  │
-                        nginx stream（ssl_preread，按 SNI 分流）
-                        ├─ www.microsoft.com（Reality）→ xray（不动）
-                        └─ *.cncloud.uk               → nginx http 127.0.0.1:8443
-                                                          ├─ fcloud.cncloud.uk       → api   10.43.100.10:8000
-                                                          └─ fcloud-files.cncloud.uk → minio 10.43.100.20:9000
-                                                               /p/<id>/x → bucket sites/<id>/x
+浏览器 ──https──▶ CDN ──▶ 生产节点:443
+                             │
+                   nginx stream（ssl_preread，按 SNI 分流；同机其他服务各走各的 SNI）
+                   └─ fcloud 的域名 → nginx http 127.0.0.1:8443
+                                        ├─ <console-domain> → api   10.43.100.10:8000
+                                        └─ <files-domain>   → minio 10.43.100.20:9000
+                                             /p/<id>/x → bucket sites/<id>/x
 ```
 
 - k3s 安装时已经 `--disable traefik --disable servicelb`，**宿主机上的 nginx 是唯一入口**。
@@ -75,21 +73,21 @@
 | redis | Deployment ×1 | `redis:6379` | — | 64Mi | 进度推送、并发计数、限流 |
 | sandbox | 临时 Pod（worker 创建） | 无 | emptyDir | 配额共享 | 执行代码、构建、渲染、验收 |
 
-平台预估占用约 1.6～2G（含 k3s 系统组件、nginx、xray），留给沙箱约 1.5G。机器上另加 2G swap 防止 OOM。
+平台预估占用约 1.6～2G（含 k3s 系统组件、nginx 及同机其他服务），留给沙箱约 1.5G。机器上另加 2G swap 防止 OOM。
 
 ---
 
 ## 5. 组件间关系
 
 ```
-你 → fcloud.cncloud.uk → nginx → api ─┬─ 读写 ─▶ mysql
+你 → <console-domain> → nginx → api ─┬─ 读写 ─▶ mysql
                                      ├─ 放任务 ─▶ rabbitmq ──领任务──▶ worker
                                      └─ 订阅进度 ◀─ redis ◀──发布进度── worker
 worker ─┬─ 调 Claude API（外网）
         ├─ 创建 / exec / 删除 ─▶ sandbox（fcloud-sandbox）
         ├─ 上传产物、源码 ─▶ minio
         └─ 更新状态 ─▶ mysql
-你 → fcloud-files.cncloud.uk/p/<id>/ → nginx → minio（只读 sites/）
+你 → <files-domain>/p/<id>/ → nginx → minio（只读 sites/）
 ```
 
 - **沙箱和 MinIO 不直接联系**：沙箱里没有任何密钥，文件由 worker 进出搬运（exec 流式 tar）。
@@ -161,7 +159,7 @@ worker ─┬─ 调 Claude API（外网）
 | 沙箱没有 k8s 权限 | `automountServiceAccountToken: false`，非 root 运行 |
 | worker 权限最小 | ServiceAccount + Role：只能在 `fcloud-sandbox` 里 create / get / delete Pod、使用 `pods/exec` |
 | 产物与控制台隔离 | 不同域名 |
-| 控制台只给自己用 | Cloudflare Access |
+| 控制台只给自己用 | 零信任访问网关（邮箱验证） |
 | 上传文件不公开 | `uploads/`、`src/` 是私有 bucket，只有 `sites/` 能通过 nginx 读到 |
 
 以后开放给别人用时：沙箱改用 gVisor（runtimeClass），出站流量走白名单代理。
@@ -170,15 +168,15 @@ worker ─┬─ 调 Claude API（外网）
 
 ## 8.5 前端页面与后台
 
-| 页面 | 路径（`fcloud.cncloud.uk`） | 访问 |
+| 页面 | 路径（`<console-domain>`） | 访问 |
 |---|---|---|
 | 官网 / 落地页 | `/` | 公开 |
 | 登录 | `/login` | 公开 |
 | 工作台（类 Claude 网页端：左侧会话列表、中间对话流、右侧产物预览 iframe） | `/app` | 登录用户 |
-| 管理后台（用户、任务、token 用量与费用、失败率、MinIO 占用、队列长度） | `/admin` | 管理员（另加 Cloudflare Access 二次保护） |
+| 管理后台（用户、任务、token 用量与费用、失败率、MinIO 占用、队列长度） | `/admin` | 管理员（另加访问网关二次保护） |
 
 - 登录方式：**邀请码注册 + 邮箱 + 密码**（bcrypt 哈希），第一版不发邮件、不做邮箱验证；登录会话存 Redis。邀请码由管理员生成，限制用户数量。以后需要找回密码时再接发信服务（Resend / SES，需在 cncloud.uk 配 SPF/DKIM）。
-- 管理后台只展示**业务数据**；基础设施排障仍用命令行（kubectl logs / mysql / mc / rabbitmqctl）。以后可在 Hetzner 上加 Prometheus + Grafana 做监控。
+- 管理后台只展示**业务数据**；基础设施排障仍用命令行（kubectl logs / mysql / mc / rabbitmqctl）。以后可在第二节点 上加 Prometheus + Grafana 做监控。
 
 ---
 
@@ -269,32 +267,32 @@ fcloud/
 | 0 | 2G swap；两个 namespace；沙箱 ResourceQuota / NetworkPolicy；worker RBAC | `kubectl get ns,quota,netpol` 正常 |
 | 1 | MinIO + nginx `fcloud-files` 转发 + DNS | 手动上传一个 html，用网址能打开 |
 | 2 | MySQL + Redis + RabbitMQ | 三个组件 Running，用临时 Pod 能连上 |
-| 3 | api（第一版）：建任务、入队、查状态 + `fcloud.cncloud.uk` + Cloudflare Access | curl 提交任务，MySQL 里有记录，队列里有消息 |
+| 3 | api（第一版）：建任务、入队、查状态 + 控制台域名 + 访问网关 | curl 提交任务，MySQL 里有记录，队列里有消息 |
 | 4 | 假 worker：领任务 → 开沙箱 → 生成固定页面 → 上传 → 删沙箱 | **整条链路打通**：提交后拿到可访问的网址 |
 | 5 | 移植 FinalCheck agent 核心，接入 Claude | 一句话生成真实网站 |
 | 6 | 验收（无头浏览器截图）+ Redis 实时进度 + 控制台前端 | 网页上看到一步步的进度 |
 | 7 | Remotion 视频（render 队列）、幻灯片、代码审查（预签名上传） | 三种任务类型都能跑通 |
-| 8 | 进阶：KEDA 按队列长度扩缩 worker；WireGuard 把 Hetzner 加入集群作为第二节点（见下） | 多节点调度 |
+| 8 | 进阶：KEDA 按队列长度扩缩 worker；WireGuard 把第二台服务器加入集群作为第二节点（见下） | 多节点调度 |
 
-### 第二节点：Hetzner（阶段 8）
+### 第二节点（阶段 8）
 
-Hetzner 上跑着生产服务（xray、API 网关、个人网站、FinalCheck 官网），加入集群时要保护它们：
+第二台服务器上已有其他生产服务，加入集群时要保护它们：
 
-| 放 Hetzner | 不放 Hetzner |
+| 放第二节点 | 不放第二节点 |
 |---|---|
 | sandbox（构建、渲染，最吃资源，无状态） | mysql / minio / rabbitmq / redis（有状态，跨洋延迟约 150ms） |
 | worker 第 2 个副本（两地 worker 抢同一个队列 = 天然负载均衡） | api（nginx 入口在 生产节点） |
 
 - 组网：WireGuard（k3s flannel `wireguard-native` 后端）。
-- 隔离：给 Hetzner 节点打 taint，只有带对应 toleration 的 sandbox / worker 能调度上去；k3s agent 的资源预留（`--kube-reserved`）保证原有服务不被挤占。
-- 加入前先在 Hetzner 上只读检查内存余量和 Docker 的 iptables 规则，确认和 k3s 不冲突。
+- 隔离：给第二节点打 taint，只有带对应 toleration 的 sandbox / worker 能调度上去；k3s agent 的资源预留（`--kube-reserved`）保证原有服务不被挤占。
+- 加入前先在第二节点上只读检查内存余量和 Docker 的 iptables 规则，确认和 k3s 不冲突。
 
 ## 13. 待定事项
 
 - [ ] 评估 FinalCheck agent 核心的可复用程度（哪些模块可以直接抽出来）
 - [ ] 沙箱镜像的体积（Chromium 加 ffmpeg 大约 1G+，第一次拉取会很慢）
-- [ ] nginx stream 的 SNI map 改为让 `*.cncloud.uk` 进 web，同时确认不影响 Reality
-- [ ] Cloudflare Access 的配置方式
+- [ ] nginx stream 的 SNI map 让 fcloud 的域名进 web，同时确认不影响同机其他服务
+- [ ] 访问网关的配置方式
 - [ ] 每日 token 预算的具体数值
 
 ---
