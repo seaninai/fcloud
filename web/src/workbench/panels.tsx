@@ -54,7 +54,8 @@ export function TypeIcon({ type, size = 15 }: { type: TaskType; size?: number })
 }
 
 export function LogoMark({ size = 20 }: { size?: number }): React.JSX.Element {
-  // 几何与 FinalCheck 客户端图标一致（完整圆环 + 环内对勾 + 左侧 F），栅格图矢量化后的近似。
+  // 与 FinalCheck 官网 /favicon.svg 完全一致：圆角深底（竖向渐变 + 左上柔光 + 内描边）
+  // + 鎏金渐变标志。注意 C 是「开口朝右」的弧、对勾落在开口里，不是封闭圆环。
   return (
     <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true">
       <defs>
@@ -62,14 +63,20 @@ export function LogoMark({ size = 20 }: { size?: number }): React.JSX.Element {
         <linearGradient id="wb-la" gradientUnits="userSpaceOnUse" x1="130" y1="130" x2="440" y2="390">
           <stop offset="0" stopColor="#f0d29c" /><stop offset=".55" stopColor="#d9a95c" /><stop offset="1" stopColor="#b8843e" />
         </linearGradient>
+        <radialGradient id="wb-lgl" cx="0.3" cy="0.15" r="0.9">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.10" /><stop offset="0.6" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
       </defs>
       <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#wb-lb)" />
-      {/* viewBox 从 80,100 起的 430×340 内容，缩放进 512 圆角底 */}
-      <g fill="none" stroke="url(#wb-la)" strokeLinecap="round" strokeLinejoin="round" transform="translate(84 128) scale(0.86)">
-        <path d="M118 400 V196 q0 -58 58 -58 H204" strokeWidth="54" />
-        <path d="M118 286 H186" strokeWidth="54" />
-        <circle cx="338" cy="268" r="132" strokeWidth="48" />
-        <path d="M288 266 L324 302 L398 226" strokeWidth="44" />
+      <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#wb-lgl)" />
+      <rect x="17.5" y="17.5" width="477" height="477" rx="110.5" fill="none" stroke="#ffffff" strokeOpacity="0.09" strokeWidth="3" />
+      <g fill="none" stroke="url(#wb-la)" strokeWidth="30" strokeLinecap="round" strokeLinejoin="round" transform="translate(-14 0)">
+        {/* F */}
+        <path d="M140 362 V196 q0 -44 44 -44 H226" />
+        <path d="M140 258 H208" />
+        {/* C：开口朝右，开口里放对勾 */}
+        <path d="M392 200 A88 88 0 1 0 374 338" />
+        <path d="M356 272 L384 300 L436 240" />
       </g>
     </svg>
   );
