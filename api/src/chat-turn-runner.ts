@@ -364,10 +364,17 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       ok = result.ok;
       return result;
     } finally {
-      toolEvents.push(await emitter.tool({
-        name, summary: target ? `${name} ${target}` : name, ok, durationMs: Math.max(0, Date.now() - started),
-        ...(target ? { target } : {}),
-      }));
+      // 发事件失败不能影响工具结果：finally 里抛出会覆盖 try 的 return，异常冒泡到下面的
+      // catch 会把整轮判 failed —— 工具明明成功了，用户却看到「回复失败」。
+      // Redis 抖动（连接重置）是真实发生过的，这里只降级成一条 warn。
+      try {
+        toolEvents.push(await emitter.tool({
+          name, summary: target ? `${name} ${target}` : name, ok, durationMs: Math.max(0, Date.now() - started),
+          ...(target ? { target } : {}),
+        }));
+      } catch {
+        log.warn({ turnId: job.turnId, tool: name }, 'Could not publish chat tool event');
+      }
     }
   }
 

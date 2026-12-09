@@ -57,7 +57,7 @@ function fakeMysql(opts: { incognito?: boolean; memoryEnabled?: boolean } = {}) 
 }
 
 /** 够用的 Redis 替身：进度事件 pipeline、额度读、清 active 指针。 */
-function fakeRedis(delayToolCommit = false) {
+function fakeRedis(delayToolCommit = false, failToolPublish = false) {
   const replay: string[] = [];
   const published: string[] = [];
   function transaction() {
@@ -71,6 +71,8 @@ function fakeRedis(delayToolCommit = false) {
       incrby: () => pipe,
       async exec() {
         if (delayToolCommit && payload && JSON.parse(payload).kind === 'tool') await delay(25);
+        // 模拟 Redis 抖动（连接重置）：只让 tool 事件发布失败，其他事件照常。
+        if (failToolPublish && payload && JSON.parse(payload).kind === 'tool') throw new Error('Connection is closed.');
         if (payload) published.push(payload);
         if (logEntry) replay.push(logEntry);
         return [];
@@ -342,5 +344,40 @@ describe('executeTurn：工具事件直播、回放与消息历史', () => {
     const persisted = JSON.stringify({ messages: mysql.assistantMessages, replay: redis.replay });
     for (const sensitive of ['合成测试值', '联系人', '内部备注', ...credentialUrls]) expect(persisted).not.toContain(sensitive);
     expect(JSON.parse(redis.replay.at(-1)!).data.status).toBe('failed');
+  });
+
+  it('工具事件发布失败（Redis 抖动）不影响回合：结果仍回灌、回合仍是 done', async () => {
+    const query = 'redis 抖动时的搜索';
+    const mysql = fakeMysql();
+    // 只让 tool 事件发布失败，模拟 emitters 里 Redis 连接重置。
+    const redis = fakeRedis(false, true);
+    const fakeLlm = await startFakeLlm((request) => request === 0
+      ? { tools: [{ name: 'web_search', args: { query, count: 1 } }] }
+      : { deltas: ['按搜索结果回答。'] });
+    onTestFinished(() => fakeLlm.close());
+    const log = fakeLog();
+
+    const options = turnOptions(fakeLlm, mysql, redis);
+    options.webSearch = {
+      fetchImpl: async () => new Response(
+        '<li class="b_algo"><h2><a href="https://example.test/a">redis 抖动 搜索</a></h2><p>搜索结果摘要</p></li>',
+        { headers: { 'content-type': 'text/html' } },
+      ),
+      lookup: async () => [{ address: '93.184.216.34' }],
+    };
+
+    const turn = await executeTurn(options, { ...baseJob, turnId: TURN_ID }, log.logger);
+
+    // 关键：发事件失败不能把整轮判死，工具结果必须仍然回灌给模型。
+    expect(turn.status, turn.error ?? 'no error').toBe('done');
+    expect(turn.reply).toBe('按搜索结果回答。');
+    expect(fakeLlm.requests[1]!.messages.at(-1)?.content).toContain('搜索结果摘要');
+    // 降级成一条 warn，且 warn 里不带任何搜索内容。
+    expect(log.records.some((record) => record.tool === 'web_search')).toBe(true);
+    expect(JSON.stringify(log.records)).not.toContain(query);
+    // 没有 tool 事件被记下来（发布失败），但回合正常收尾。
+    expect(toolEvents(redis.replay)).toEqual([]);
+    expect(JSON.parse(redis.replay.at(-1)!).kind).toBe('done');
+    expect(JSON.parse(redis.replay.at(-1)!).data.status).toBe('done');
   });
 });
