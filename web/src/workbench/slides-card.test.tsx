@@ -162,9 +162,9 @@ describe('slides 模板不再把模型带回网页版', () => {
     expect(KIND_META.slides.hint).not.toContain('网页版');
   });
 
-  it('四个 PPT 模板的完整提示词都不含 index.html / Vite / 390px，且要求 .pptx', () => {
+  it('八个 PPT 模板的完整提示词都不含 index.html / Vite / 390px，且要求 .pptx', () => {
     const decks = templatesOf('slides');
-    expect(decks).toHaveLength(4);
+    expect(decks).toHaveLength(8);
     for (const deck of decks) {
       const prompt = fullPrompt(deck);
       expect(prompt).toContain('.pptx');

@@ -1,7 +1,7 @@
-// issue #79：模板库的「视频」标签与 4 个视频模板。
+// issue #79：模板库的「视频」标签与视频模板（2026-12 扩到 8 个）。
 //
 // 这组测试盯的是用户能看到、能点到的东西：
-//   1. 选择器里有「视频」标签，切过去正好 4 个模板；
+//   1. 选择器里有「视频」标签，切过去正好 8 个模板；
 //   2. 每个视频模板的「看演示」就地播 <video controls>（不新窗口、不 iframe），
 //      并且 src 指向仓库里真实存在的 mp4；
 //   3. 点模板卡片仍然是把提示词填进输入框（和网页 / PPT 一致的行为）。
@@ -20,7 +20,10 @@ const PUBLIC_FILES = Object.keys(import.meta.glob('../../public/templates/*.{web
 // vitest 配了 globals:false，testing-library 不会自动 cleanup；同一个文件里多次 render 会叠在一起。
 afterEach(cleanup);
 
-const VIDEO_IDS = ['video-promo-vertical', 'video-intro-title', 'video-data-story', 'video-explainer'];
+const VIDEO_IDS = [
+  'video-promo-vertical', 'video-intro-title', 'video-data-story', 'video-explainer',
+  'video-feature-tour', 'video-testimonial', 'video-map-route', 'video-countdown-launch',
+];
 
 describe('模板库的视频标签（#79）', () => {
   it('KIND_META 里有「视频」，且已就绪', () => {
@@ -32,7 +35,7 @@ describe('模板库的视频标签（#79）', () => {
     expect(Object.keys(KIND_META)).toEqual(['site', 'slides', 'video', 'docx', 'xlsx']);
   });
 
-  it('视频标签下正好 4 个模板，id 与预期一致', () => {
+  it('视频标签下正好 8 个模板，id 与预期一致', () => {
     expect(templatesOf('video').map((template) => template.id)).toEqual(VIDEO_IDS);
     // 每个模板都声明了属于自己的 kind，而不是复制了一份网页模板
     for (const template of TEMPLATES) {
@@ -77,7 +80,7 @@ describe('模板库的视频标签（#79）', () => {
 });
 
 describe('视频模板在选择器里的行为', () => {
-  it('切到「视频」标签能看到 4 个模板卡片', () => {
+  it('切到「视频」标签能看到 8 个模板卡片', () => {
     const onKind = vi.fn();
     const { rerender } = render(<TemplatePicker kind="site" onKind={onKind} onChoose={vi.fn()} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('tab', { name: '视频' }));
@@ -85,7 +88,7 @@ describe('视频模板在选择器里的行为', () => {
 
     rerender(<TemplatePicker kind={'video' as TemplateKind} onKind={onKind} onChoose={vi.fn()} onClose={vi.fn()} />);
     const cards = screen.getAllByRole('button', { name: /^使用模板：/ });
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(VIDEO_IDS.length);
     expect(screen.getByRole('tab', { name: '视频' }).getAttribute('aria-selected')).toBe('true');
     // 未就绪的提示不该出现（视频已经能真跑）
     expect(screen.queryByText(/还在接入中/)).toBeNull();
@@ -106,7 +109,7 @@ describe('视频模板在选择器里的行为', () => {
     // 播完能回到模板列表
     fireEvent.click(screen.getByRole('button', { name: '返回模板' }));
     expect(screen.queryByLabelText('演示：竖屏产品宣传')).toBeNull();
-    expect(screen.getAllByRole('button', { name: /^使用模板：/ })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: /^使用模板：/ })).toHaveLength(VIDEO_IDS.length);
   });
 
   it('每个视频模板的演示地址都不同，且都落在仓库里', () => {

@@ -54,6 +54,7 @@ export function TypeIcon({ type, size = 15 }: { type: TaskType; size?: number })
 }
 
 export function LogoMark({ size = 20 }: { size?: number }): React.JSX.Element {
+  // 几何与 FinalCheck 客户端图标一致（完整圆环 + 环内对勾 + 左侧 F），栅格图矢量化后的近似。
   return (
     <svg width={size} height={size} viewBox="0 0 512 512" aria-hidden="true">
       <defs>
@@ -63,9 +64,12 @@ export function LogoMark({ size = 20 }: { size?: number }): React.JSX.Element {
         </linearGradient>
       </defs>
       <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#wb-lb)" />
-      <g fill="none" stroke="url(#wb-la)" strokeWidth="34" strokeLinecap="round" strokeLinejoin="round" transform="translate(-14 0)">
-        <path d="M140 362 V196 q0 -44 44 -44 H226" /><path d="M140 258 H208" />
-        <path d="M392 200 A88 88 0 1 0 374 338" /><path d="M356 272 L384 300 L436 240" />
+      {/* viewBox 从 80,100 起的 430×340 内容，缩放进 512 圆角底 */}
+      <g fill="none" stroke="url(#wb-la)" strokeLinecap="round" strokeLinejoin="round" transform="translate(84 128) scale(0.86)">
+        <path d="M118 400 V196 q0 -58 58 -58 H204" strokeWidth="54" />
+        <path d="M118 286 H186" strokeWidth="54" />
+        <circle cx="338" cy="268" r="132" strokeWidth="48" />
+        <path d="M288 266 L324 302 L398 226" strokeWidth="44" />
       </g>
     </svg>
   );

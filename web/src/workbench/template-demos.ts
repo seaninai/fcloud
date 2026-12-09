@@ -9,11 +9,13 @@ export const TEMPLATE_DEMOS = new Set([
   'devtool-terminal', 'dashboard-data', 'blog-glass', 'app-glass',
   'event-playful', 'firm-paper', 'shop-swiss', 'explainer-cinema',
   'deck-report', 'deck-pitch', 'deck-lesson', 'deck-launch',
+  'deck-data-review', 'deck-onboarding', 'deck-brand', 'deck-quarterly-plan',
 ]);
 
 /** 视频模板：演示片就是这段 mp4 本身，封面是同一 id 的 webp（取中间一帧）。 */
 export const TEMPLATE_VIDEO_DEMOS = new Set([
   'video-promo-vertical', 'video-intro-title', 'video-data-story', 'video-explainer',
+  'video-feature-tour', 'video-testimonial', 'video-map-route', 'video-countdown-launch',
 ]);
 
 /** 视频演示的地址：直接指向文件，交给 <video src>，不经过播放页或 iframe。 */
