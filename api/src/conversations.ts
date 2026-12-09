@@ -5,6 +5,7 @@ import type { Redis } from 'ioredis';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { ulid } from 'ulid';
 import { authenticatedUser, createAuthHooks } from './auth.js';
+import { maybeAutoTitle } from './conversation-title.js';
 import { HttpError } from './http-error.js';
 import { findOwnedTask, isResourceId, taskColumns, toTask } from './task-data.js';
 import type { TaskRow } from './task-data.js';
@@ -396,6 +397,14 @@ export async function submitMessage(
   return submitted;
 }
 
+/** 2.7.0：首条消息后后台给会话起名（不 await，失败静默保留临时标题）。 */
+function autoTitle(options: ConversationOptions, log: FastifyBaseLogger, conversationId: string, userId: number, text: string): void {
+  void maybeAutoTitle(
+    { mysql: options.mysql, llm: options.llm, ...(options.fakeLlm !== undefined ? { fake: options.fakeLlm } : {}), log },
+    { conversationId, userId, text },
+  );
+}
+
 export function registerConversationTaskRoutes(app: FastifyInstance, options: ConversationOptions): void {
   const { mysql, redis } = options;
   const { requireUser } = createAuthHooks(options);
@@ -494,10 +503,12 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
     //     走现有的 agent + 验收流程（这条路径的语义在 #43 之前就存在，保持不变）
     if (data.taskType !== undefined) {
       const result = await submitMessage(options, userId, id, { ...data, taskType: data.taskType }, request.log);
+      autoTitle(options, request.log, id, userId, data.text);
       return reply.code(202).send(result);
     }
 
     const { message, turn } = await submitChatMessage(options, userId, id, data, request.log);
+    autoTitle(options, request.log, id, userId, data.text);
     // 回合在后台跑：先返回 202，前端拿 turn.id 订阅 SSE
     scheduleTurn(
       {

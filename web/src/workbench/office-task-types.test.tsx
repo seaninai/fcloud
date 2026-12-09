@@ -54,7 +54,7 @@ function renderTurn(type: TaskType, verification?: Verification, onPreview = vi.
       stopping={false}
       verification={verification}
       onPreview={onPreview}
-      onReplay={vi.fn()} onStop={vi.fn()}
+      onReplay={vi.fn()}
     />,
   );
   return container;
@@ -176,7 +176,7 @@ describe('成果卡：文档类给下载、网页类给预览', () => {
         }}
         stopping={false}
         onPreview={vi.fn()}
-        onReplay={vi.fn()} onStop={vi.fn()}
+        onReplay={vi.fn()}
       />,
     );
     expect(container.textContent).toContain('FinalCheck 验收通过');

@@ -41,6 +41,37 @@ export const statusName = (status: TaskStatus, lang: Lang): string => translate(
 export const conversationName = (conversation: Conversation, lang: Lang = 'zh'): string =>
   conversation.title.trim() || translate(lang, 'wb.defaultConversation');
 
+/**
+ * 侧栏会话标题（2.7.0）：标题在挂载之后变化（后台自动命名 / 重命名）时，像 ChatGPT 一样逐字打出来；
+ * 首次渲染和「减少动态效果」下直接显示。屏幕阅读器只读完整标题（打字中的半截用 aria-hidden 藏起来）。
+ */
+const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+function TypedTitle({ text }: { text: string }): React.JSX.Element {
+  const [shown, setShown] = useState(text);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const chars = [...text];
+    if (reduce || chars.length === 0) { setShown(text); return; }
+    let i = 0;
+    setShown('');
+    const step = Math.max(18, Math.min(45, 600 / chars.length));
+    const timer = setInterval(() => {
+      i += 1;
+      setShown(chars.slice(0, i).join(''));
+      if (i >= chars.length) clearInterval(timer);
+    }, step);
+    return () => clearInterval(timer);
+  }, [text]);
+  const typing = shown !== text;
+  return (
+    <span className={`tt${typing ? ' typing' : ''}`}>
+      {typing ? <><span aria-hidden>{shown}</span><span style={SR_ONLY}>{text}</span></> : text}
+    </span>
+  );
+}
+
 const kindText = (kind: TemplateKind, lang: Lang): { label: string; action: string; hint: string } => {
   const meta = KIND_META[kind];
   return lang === 'en'
@@ -244,7 +275,7 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
                   <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
                     {runningId === conversation.id && <span className="wb-dots sm" aria-label={t('sessions.running')}><i /><i /><i /></span>}
                   </span>
-                  <span className="tt">{conversationName(conversation, lang)}</span>
+                  <TypedTitle text={conversationName(conversation, lang)} />
                   <span className="tm">{relTime(conversation.updatedAt, Date.now(), lang)}</span>
                 </button>
                 <button
@@ -753,11 +784,10 @@ export interface TurnProps {
   cancelError?: string;
   onPreview: (taskId: string) => void;
   onReplay: (taskId: string) => void;
-  onStop: () => void;
 }
 
 export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): React.JSX.Element {
-  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay, onStop } = props;
+  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay } = props;
   const { lang, t } = useI18n();
   const active = !isTerminal(status);
   const entries = useMemo(() => buildEntries(events, lang), [events, lang]);
@@ -821,10 +851,6 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
           <span className="wb-dots" aria-hidden><i /><i /><i /></span>
           <span className="wt">{stopping ? t('timeline.stopping') : activity}</span>
           <Elapsed since={started} />
-          <button type="button" className="wb-stop" disabled={stopping} onClick={onStop} aria-label={stopping ? t('timeline.stopAriaBusy') : t('timeline.stopAria')}>
-            <span className="wb-stop-ic" aria-hidden><i /></span>
-            <span className="wb-stop-tx">{stopping ? t('timeline.stopBusy') : t('timeline.stop')}</span>
-          </button>
         </div>
       )}
       {active && connection && connection !== 'live' && (
