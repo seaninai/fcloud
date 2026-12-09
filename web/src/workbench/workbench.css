@@ -763,3 +763,29 @@ html:not(.dark) .wb .wb-file { background: rgb(255 255 255 / .62); }
 /* 侧栏时间分组 */
 .wb-grp { padding: 14px 10px 5px; font-size: 11.5px; font-weight: 500; letter-spacing: .06em; color: rgb(var(--mute) / .6); user-select: none; }
 .wb-grp:first-child { padding-top: 10px; }
+
+/* ---------- 2.9.0：模板搜索 / 侧栏搜索 / 消息编辑 ---------- */
+.wb-tsearch { display: flex; align-items: center; gap: 6px; height: 34px; width: 190px; flex-shrink: 0; padding: 0 10px; border-radius: 10px; background: rgb(var(--lift) / .05); box-shadow: inset 0 0 0 1px rgb(var(--lift) / .08); color: rgb(var(--mute) / .7); transition: box-shadow var(--d2) var(--ease), width var(--d3) var(--ease); }
+.wb-tsearch:focus-within { width: 240px; box-shadow: inset 0 0 0 1.5px rgb(var(--gold) / .6), 0 0 0 4px rgb(var(--gold) / .1); color: rgb(var(--gold-soft)); }
+.wb-tsearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: rgb(var(--ink)); }
+.wb-tsearch input::-webkit-search-cancel-button { display: none; }
+.wb-picker-empty { grid-column: 1 / -1; padding: 28px 8px; text-align: center; font-size: 13px; color: rgb(var(--mute) / .8); }
+@media (max-width: 640px) { .wb-tsearch { width: 120px; } .wb-tsearch:focus-within { width: 150px; } }
+.wb-ssearch { display: flex; align-items: center; gap: 7px; height: 34px; margin: 10px 12px 2px; padding: 0 10px; border-radius: 10px; background: rgb(var(--lift) / .05); box-shadow: inset 0 0 0 1px rgb(var(--lift) / .07); color: rgb(var(--mute) / .6); transition: box-shadow var(--d2) var(--ease), background-color var(--d2); }
+.wb-ssearch:focus-within { background: rgb(var(--base) / .8); box-shadow: inset 0 0 0 1.5px rgb(var(--gold) / .55), 0 0 0 4px rgb(var(--gold) / .1); color: rgb(var(--gold-soft)); }
+.wb-ssearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: rgb(var(--ink)); }
+.wb-ssearch input::-webkit-search-cancel-button { display: none; }
+.wb-ssearch kbd { font: 500 10.5px/1 var(--mono); padding: 3px 5px; border-radius: 5px; color: rgb(var(--mute) / .6); box-shadow: inset 0 0 0 1px rgb(var(--lift) / .12); }
+.wb .wb-ssearch .clr { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: rgb(var(--mute)); }
+.wb .wb-ssearch .clr:hover { background: rgb(var(--lift) / .08); color: rgb(var(--ink)); }
+.wb-a-acts { display: flex; gap: 2px; margin-top: 4px; margin-left: -6px; opacity: 0; transition: opacity var(--d2); }
+.wb-a:hover .wb-a-acts, .wb-a-acts:focus-within, .wb-a:last-child .wb-a-acts { opacity: 1; }
+.wb .wb-a-acts button { padding: 6px; border-radius: 6px; color: rgb(var(--mute) / .55); display: grid; transition: color var(--d1), background-color var(--d1), transform var(--d2) var(--spring); }
+.wb .wb-a-acts button:hover { color: rgb(var(--gold-soft)); background: rgb(var(--lift) / .05); }
+.wb .wb-a-acts button:active { transform: scale(.9); }
+.wb-u-edit { width: min(75%, 640px); border-radius: 18px; padding: 10px 12px 10px 16px; box-shadow: inset 0 0 0 1.5px rgb(var(--gold) / .45); animation: wb-pop var(--d2) var(--spring) both; }
+.wb-u-edit textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; font: inherit; line-height: 1.65; color: rgb(var(--ink)); max-height: 320px; }
+.wb-u-edit .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.wb-u-edit .hint { flex: 1; font-size: 11.5px; color: rgb(var(--mute) / .6); }
+.wb .wb-u-edit .row button { height: 30px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
+.wb .wb-ssearch input, .wb .wb-tsearch input, .wb .wb-ssearch input:focus, .wb .wb-tsearch input:focus { height: 100%; padding: 0; border: 0; border-radius: 0; outline: none; box-shadow: none; background: transparent; }

@@ -4,13 +4,13 @@ import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, EyeOff, ExternalLink, FileText,
-  FilePlus, FolderOpen, Globe, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
+  FilePlus, FolderOpen, Globe, History, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
 import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
 import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
-import { fullPrompt, KIND_META, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
+import { fullPrompt, KIND_META, recentTemplates, rememberTemplate, searchTemplates, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
 import { applyTemplateFields, templateFields, type TemplateField } from './template-fields.js';
 import type { ProgressConnection } from './progress.js';
@@ -423,20 +423,43 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
   );
 });
 
-export const AssistantText = memo(function AssistantText({ text, streaming }: { text: string; streaming?: boolean }): React.JSX.Element {
+export const AssistantText = memo(function AssistantText({ text, streaming, onRegenerate }: {
+  text: string;
+  streaming?: boolean;
+  /** 2.9.0：最后一条回复可以「重新生成」（把上一条用户消息再发一次）。 */
+  onRegenerate?: () => void;
+}): React.JSX.Element {
   const { t } = useI18n();
   const html = useMemo(() => renderMarkdown(text), [text]);
+  const [copied, setCopied] = useState(false);
   return (
     <section className="wb-a" aria-label={t('assistant.aria')}>
       <div className="md" dangerouslySetInnerHTML={{ __html: html }} />
       {streaming && <span className="wb-dots" aria-label={t('assistant.replying')}><i /><i /><i /></span>}
+      {!streaming && text && (
+        <div className="wb-a-acts">
+          <button
+            type="button" title={t('user.copy')} aria-label={t('assistant.copyAria')}
+            onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
+          >
+            {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+          </button>
+          {onRegenerate && (
+            <button type="button" title={t('assistant.regenerate')} aria-label={t('assistant.regenerate')} onClick={onRegenerate}>
+              <RotateCw size={13} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 });
 
 // ---------- 用户消息 ----------
-export const UserBubble = memo(function UserBubble({ text, pending, attachments, attachmentsStatus }: {
+export const UserBubble = memo(function UserBubble({ text, pending, attachments, attachmentsStatus, onEdit }: {
   text: string;
+  /** 2.9.0：编辑后重新发送（只给最后一条用户消息、且当前没有在跑的回合）。返回 false 表示没发出去，保持编辑态。 */
+  onEdit?: (text: string) => Promise<boolean>;
   pending?: boolean;
   /** 2026-12：这条消息带的附件（图片缩略图 / 文件名 + 大小）。 */
   attachments?: AttachmentView[];
@@ -449,6 +472,58 @@ export const UserBubble = memo(function UserBubble({ text, pending, attachments,
   const long = text.length > 360 || text.split('\n').length > 9;
   const [expanded, setExpanded] = useState(false);
   const clamped = long && !expanded;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const editRef = useRef<HTMLTextAreaElement>(null);
+  const fit = (): void => {
+    const el = editRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
+  };
+  useLayoutEffect(() => {
+    if (editing === null) return;
+    fit();
+  }, [editing]);
+  const startEdit = (): void => {
+    setEditing(text);
+    requestAnimationFrame(() => {
+      const el = editRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+  };
+  const commit = async (): Promise<void> => {
+    if (!onEdit || editing === null || saving) return;
+    const next = editing.trim();
+    if (!next) return;
+    setSaving(true);
+    const ok = await onEdit(next);
+    setSaving(false);
+    if (ok) setEditing(null);
+  };
+  if (editing !== null) {
+    return (
+      <div className="wb-u editing" aria-label={t('user.aria')}>
+        <div className="wb-u-edit glass-bubble">
+          <textarea
+            ref={editRef} value={editing} aria-label={t('user.editAria')} disabled={saving}
+            onChange={(event) => { setEditing(event.target.value); fit(); }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') { event.preventDefault(); setEditing(null); }
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void commit(); }
+            }}
+          />
+          <div className="row">
+            <span className="hint">{t('user.editHint')}</span>
+            <button type="button" className="btn-ghost" onClick={() => setEditing(null)} disabled={saving}>{t('common.cancel')}</button>
+            <button type="button" className="btn-primary" onClick={() => void commit()} disabled={saving || !editing.trim()}>{t('user.resend')}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`wb-u ${pending ? 'pending' : ''} ${attachments?.length ? 'has-atts' : ''}`} aria-label={t('user.aria')}>
       {text && (
@@ -474,6 +549,11 @@ export const UserBubble = memo(function UserBubble({ text, pending, attachments,
           >
             {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
           </button>
+          {onEdit && (
+            <button type="button" title={t('user.edit')} aria-label={t('user.editAria')} onClick={startEdit}>
+              <PencilLine size={13} aria-hidden />
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1191,18 +1271,37 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
   const ready = KIND_META[kind].ready;
   // issue #79：视频模板的演示片就地播放（<video controls>），不开新窗口、不嵌 iframe。
   const [watching, setWatching] = useState<Template | null>(null);
+  // 2.9.0：搜索（跨全部类型）+「最近」标签（localStorage，只在有记录时出现）
+  const [query, setQuery] = useState('');
+  const [recent] = useState(recentTemplates);
+  const [showRecent, setShowRecent] = useState(false);
+  const searching = query.trim() !== '';
+  const list = searching ? searchTemplates(query) : showRecent ? recent : templatesOf(kind);
   // 换标签就收起播放器，免得停在一个跟当前标签无关的片子上
-  useEffect(() => { setWatching(null); }, [kind]);
+  useEffect(() => { setWatching(null); }, [kind, showRecent]);
   return (
     <div className="wb-picker glass-pop" role="dialog" aria-label={t('templates.dialog')}>
       <div className="wb-picker-h">
         <div role="tablist" aria-label={t('templates.kindsAria')}>
+          {recent.length > 0 && (
+            <button type="button" role="tab" aria-selected={!searching && showRecent} onClick={() => { setQuery(''); setShowRecent(true); }}>
+              <History size={14} strokeWidth={1.8} aria-hidden />{t('templates.recent')}
+            </button>
+          )}
           {(Object.keys(KIND_META) as TemplateKind[]).map((item) => (
-            <button key={item} type="button" role="tab" aria-selected={item === kind} onClick={() => onKind(item)}>
+            <button key={item} type="button" role="tab" aria-selected={!searching && !showRecent && item === kind} onClick={() => { setQuery(''); setShowRecent(false); onKind(item); }}>
               <KindIcon kind={item} size={14} />{kindText(item, lang).label}
             </button>
           ))}
         </div>
+        <label className="wb-tsearch">
+          <Search size={14} strokeWidth={1.9} aria-hidden />
+          <input
+            type="search" value={query} placeholder={t('templates.search')} aria-label={t('templates.search')}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.stopPropagation(); setQuery(''); } }}
+          />
+        </label>
         <button type="button" className="icon-btn" aria-label={t('templates.close')} onClick={onClose}><X size={15} aria-hidden /></button>
       </div>
       {!ready && <p className="wb-picker-note">{t('templates.soon', { label: kindText(kind, lang).label })}</p>}
@@ -1220,7 +1319,8 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
         </div>
       ) : (
         <div className="wb-picker-grid" role="tabpanel">
-          {templatesOf(kind).map((template) => (
+          {searching && list.length === 0 && <p className="wb-picker-empty">{t('templates.noMatch', { q: query.trim() })}</p>}
+          {list.map((template) => (
             <div key={template.id} className="wb-tile">
               <button type="button" className="wb-tcard" onClick={() => onChoose(template)} disabled={!ready} aria-label={t('templates.useAria', { name: templateName(template, lang) })}>
                 <Thumb template={template} />
@@ -1464,6 +1564,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
 
   function choose(template: Template): void {
     setPicker(null);
+    rememberTemplate(template.id);
     // 2.8.0：不再把整段提示词塞进输入框，只显示模板卡 + 变量输入项
     setDraft({ template, values: {} });
     requestAnimationFrame(() => {
@@ -1591,6 +1692,11 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
             event.preventDefault();
             void submit();
           }
+          // 2.9.0：运行中在输入框按 Esc = 停止（模板弹窗开着时 Esc 先关弹窗）
+          if (event.key === 'Escape' && stopMode && !stopping && !picker) {
+            event.preventDefault();
+            onStop();
+          }
         }}
       />
       <div className="wb-tools">
@@ -1623,6 +1729,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
           type="button"
           className={`wb-send btn-primary${stopMode ? ' is-stop' : ''}${stopping ? ' is-stopping' : ''}`}
           aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
+          title={stopMode && !stopping ? t('composer.stopHint') : undefined}
           disabled={stopMode ? stopping : disabled || sending || (!text.trim() && !draft) || uploading || failed} onClick={() => void submit()}
         >
           {/* 发送 ↔ 停止：两个图标常驻，用 CSS 交叉变形，不重新挂载，切换才顺滑 */}

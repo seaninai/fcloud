@@ -66,8 +66,8 @@ afterEach(() => {
 });
 
 describe('模板与风格的英文元数据', () => {
-  it('42 个模板都有英文名和简介，KIND_META 五个类型都有英文标签', () => {
-    expect(TEMPLATES).toHaveLength(42);
+  it('50 个模板都有英文名和简介，KIND_META 五个类型都有英文标签', () => {
+    expect(TEMPLATES).toHaveLength(50);
     for (const template of TEMPLATES) {
       expect(template.nameEn?.trim()).toBeTruthy();
       expect(template.descEn?.trim()).toBeTruthy();

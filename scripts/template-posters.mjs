@@ -1,4 +1,4 @@
-// 生成模板高清封面 webp：2.5.0 的 8 个（4 视频 + 4 PPT），2.8.0 补 6 个文档 / 表格。
+// 生成模板高清封面 webp：2.5.0 的 8 个（4 视频 + 4 PPT），2.8.0 补 6 个文档 / 表格，2.9.0 再补 8 个。
 // 封面是专门为缩略图设计的一帧：大字、少元素，缩到选择器卡片尺寸也看得清。
 // 用法：node scripts/template-posters.mjs [id ...]（不带参数 = 全部；需要 playwright 与 ffmpeg）。
 import { chromium } from 'playwright';
@@ -66,7 +66,7 @@ td.rn{width:44px;background:#f5f6f8;color:#8a909c;font-size:14px;text-align:cent
 
 const rows = (cols, data) => '<tr><th></th>' + cols.map((c) => `<th>${c}</th>`).join('') + '</tr>'
   + data.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((c) => `<td class="${i === 0 ? 'h' : /^[-¥0-9.,%+]+$/.test(c) ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('');
-const bars = (vals, color, labels) => `<svg viewBox="0 0 290 230" width="290" height="230" style="margin-top:10px">${vals.map((v, i) => `<rect x="${14 + i * (260 / vals.length)}" y="${200 - v * 1.8}" width="${260 / vals.length - 14}" height="${v * 1.8}" rx="5" fill="${color}" opacity="${0.45 + 0.55 * v / Math.max(...vals)}"/><text x="${14 + i * (260 / vals.length) + (260 / vals.length - 14) / 2}" y="222" font-size="13" fill="#8a909c" text-anchor="middle">${labels[i]}</text>`).join('')}</svg>`;
+const bars = (vals, color, labels) => `<svg viewBox="0 0 290 230" width="290" height="230" style="margin-top:10px">${vals.map((v, i) => `<rect x="${14 + i * (260 / vals.length)}" y="${200 - 170 * v / Math.max(...vals)}" width="${260 / vals.length - 14}" height="${170 * v / Math.max(...vals)}" rx="5" fill="${color}" opacity="${0.45 + 0.55 * v / Math.max(...vals)}"/><text x="${14 + i * (260 / vals.length) + (260 / vals.length - 14) / 2}" y="222" font-size="13" fill="#8a909c" text-anchor="middle">${labels[i]}</text>`).join('')}</svg>`;
 
 const POSTERS = {
   'video-feature-tour': base(1280, 720, 'radial-gradient(120% 90% at 80% 10%,#1d2540 0%,#0f1420 60%)', '#f2f5ff', `
@@ -238,6 +238,46 @@ const POSTERS = {
     fx: '=SUMIFS(D:D,B:B,"Q1")',
     html: rows(['A', 'B', 'C', 'D'], [['产品', '1 月', '2 月', '3 月'], ['旗舰款', '128,400', '142,900', '168,300'], ['轻享款', '86,200', '91,500', '97,800'], ['礼盒装', '42,600', '88,100', '51,700'], ['配件', '18,900', '20,300', '22,600'], ['合计', '276,100', '342,800', '340,400']]),
   }, '<b>月度销售额（万）</b>' + bars([27.6, 34.3, 34.0, 38.2, 41.5, 45.1], '#d9711f', ['1月', '2月', '3月', '4月', '5月', '6月'])),
+
+  'doc-minutes': doc('linear-gradient(135deg,#e3f0f2,#f5fafb)', '#127c8a', '#1b2428', '会议<br>纪要', '议题 · 结论<br>待办与负责人', `
+    <h2>产品周会纪要</h2><div class="meta">2026.12.08 14:00 · 3 号会议室 · 记录 周宁</div><div class="rule"></div>
+    <h3><i></i>会议结论</h3><ul><li><b>新版首页 12 月 20 日灰度</b></li><li>暂停海外渠道投放两周</li></ul>
+    <h3><i></i>待办事项</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;color:#4a5060">${[['事项', '负责人', '截止'], ['首页灰度方案', '陈默', '12/15'], ['投放数据复盘', '李想', '12/12'], ['客服话术更新', '王一', '12/18']].map((r, i) => `<tr>${r.map((c) => `<td style="border:1px solid #dfe6e8;padding:8px 10px;${i === 0 ? 'background:#e3f0f2;font-weight:700;color:#1b2428' : ''}">${c}</td>`).join('')}</tr>`).join('')}</table>`),
+  'doc-resume': doc('linear-gradient(135deg,#e7e8f5,#f7f7fb)', '#3a3f8f', '#1d1e26', '个人<br>简历', '一页纸 · 经历量化<br>重点突出', `
+    <div style="font-size:40px;font-weight:800">林 一</div><div class="meta" style="font-size:16px;color:#3a3f8f;font-weight:600">高级前端工程师 · 6 年经验</div>
+    <div class="meta">138-0000-0000 · lin@example.com · 杭州</div><div class="rule"></div>
+    <h3><i></i>工作经历</h3><p style="font-weight:700;color:#1d2230">某电商平台 · 前端负责人　2022 – 至今</p>
+    <ul><li>主导交易链路重构，首屏耗时 −42%</li><li>搭建组件库，覆盖 30+ 业务线</li></ul>
+    <h3><i></i>教育背景</h3><div class="ln" style="width:80%"></div>
+    <h3><i></i>技能</h3><div class="ln" style="width:90%"></div><div class="ln" style="width:62%"></div>`),
+  'doc-contract': doc('linear-gradient(135deg,#ece7dc,#f9f7f2)', '#5b4a2e', '#211d17', '合作<br>协议', '条款编号 · 付款节点<br>违约责任 · 签章', `
+    <h2 style="text-align:center">技术服务合作协议</h2><div class="meta" style="text-align:center">合同编号：FC-2026-1209</div><div class="rule" style="margin-left:auto;margin-right:auto"></div>
+    <p><b style="color:#1d2230">甲方：</b>示例科技有限公司</p><p><b style="color:#1d2230">乙方：</b>示例设计工作室</p>
+    <h3><i></i>第一条　合作内容</h3><div class="ln" style="width:94%"></div><div class="ln" style="width:80%"></div>
+    <h3><i></i>第二条　费用与支付</h3><div class="ln" style="width:88%"></div>
+    <div style="display:flex;gap:40px;margin-top:34px"><div style="flex:1;border-top:1.5px solid #c9c2b4;padding-top:10px;font-size:14px;color:#7b8190">甲方（盖章）</div><div style="flex:1;border-top:1.5px solid #c9c2b4;padding-top:10px;font-size:14px;color:#7b8190">乙方（盖章）</div></div>`),
+  'doc-retro': doc('linear-gradient(135deg,#efe5f6,#faf7fc)', '#7a3fb0', '#221a2a', '项目<br>复盘', '目标 vs 实际<br>得失 · 改进行动', `
+    <h2>会员体系上线复盘</h2><div class="meta">2026.09 – 2026.11 · 项目组</div><div class="rule"></div>
+    <h3><i></i>一、目标回顾</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;color:#4a5060">${[['指标', '目标', '实际', ''], ['付费会员', '2 万', '2.6 万', '达成'], ['次月留存', '45%', '39%', '未达成'], ['客单价', '+15%', '+18%', '达成']].map((r, i) => `<tr>${r.map((c, j) => `<td style="border:1px solid #e6dfee;padding:8px 10px;${i === 0 ? 'background:#efe5f6;font-weight:700;color:#221a2a' : j === 3 ? (c === '达成' ? 'color:#1f8a4c;font-weight:700' : 'color:#c0392b;font-weight:700') : ''}">${c}</td>`).join('')}</tr>`).join('')}</table>
+    <h3><i></i>三、做得好的</h3><div class="ln" style="width:86%"></div><div class="ln" style="width:70%"></div>`),
+  'xls-timetable': sheet('linear-gradient(135deg,#fdf1d6,#fffaf0)', '#e0a100', '#fff4d6', '#2a2416', '课程表', '一周课表 · 科目自动上色', {
+    fx: '=COUNTIF(B2:F9,"数学")',
+    html: '<tr><th></th>' + ['A', 'B', 'C', 'D', 'E', 'F'].map((c) => `<th>${c}</th>`).join('') + '</tr>' + [['节次', '周一', '周二', '周三', '周四', '周五'], ['1 · 8:00', '语文', '数学', '英语', '物理', '数学'], ['2 · 8:55', '数学', '英语', '语文', '数学', '历史'], ['3 · 10:00', '英语', '物理', '数学', '语文', '英语'], ['4 · 10:55', '体育', '语文', '生物', '英语', '美术'], ['5 · 14:00', '物理', '历史', '体育', '音乐', '语文']].map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((c, j) => { const col = { 语文: '#fde2e2', 数学: '#dbe8ff', 英语: '#dff3e4', 物理: '#efe1fb', 体育: '#fff1c9', 历史: '#f6e7d8', 生物: '#d9f2f2', 音乐: '#fbe3f1', 美术: '#e8ecf1' }[c]; return `<td class="${i === 0 || j === 0 ? 'h' : ''}" style="${col ? `background:${col};text-align:center` : ''}">${c}</td>`; }).join('')}</tr>`).join(''),
+  }, '<b>每周节数</b>' + bars([6, 6, 5, 4, 3], '#e0a100', ['语文', '数学', '英语', '物理', '体育'])),
+  'xls-inventory': sheet('linear-gradient(135deg,#e2eef8,#f5f9fc)', '#1d6fa5', '#e1eef8', '#18222b', '库存管理', '出入库流水 · 低库存预警', {
+    fx: '=SUMIFS(流水!D:D,流水!B:B,A3,流水!C:C,"入库")',
+    html: rows(['A', 'B', 'C', 'D'], [['商品', '库存', '安全库存', '状态'], ['A4 打印纸', '126', '50', '正常'], ['墨盒 黑', '8', '20', '需补货'], ['订书钉', '64', '30', '正常'], ['白板笔', '12', '40', '需补货'], ['文件夹', '230', '100', '正常']]).replace(/<td class="">需补货<\/td>/g, '<td style="background:#fde4e4;color:#c0392b;font-weight:700">需补货</td>'),
+  }, '<b>库存 vs 安全库存</b>' + bars([126, 8, 64, 12, 115].map((v) => v / 1.4), '#1d6fa5', ['纸', '墨盒', '订书钉', '白板笔', '文件夹'])),
+  'xls-okr': sheet('linear-gradient(135deg,#e1f2ec,#f4faf8)', '#13886b', '#e0f2ec', '#17241f', 'OKR 目标', '目标 · 关键结果 · 进度汇总', {
+    fx: '=(F3-D3)/(E3-D3)',
+    html: rows(['A', 'B', 'C', 'D'], [['关键结果', '起始', '目标', '进度'], ['O1 · 提升新用户留存', '', '', '62%'], ['KR1 次日留存 40%→50%', '40%', '50%', '70%'], ['KR2 引导完成率 → 80%', '55%', '80%', '48%'], ['O2 · 降低客服成本', '', '', '35%'], ['KR1 自助解决率 → 60%', '30%', '60%', '35%']]),
+  }, `<b>目标进度</b><svg viewBox="0 0 290 230" width="290" height="230" style="margin-top:10px">${[['O1', 62], ['KR1', 70], ['KR2', 48], ['O2', 35], ['KR1', 35]].map(([l, v], i) => `<text x="0" y="${30 + i * 42}" font-size="13" fill="#8a909c">${l}</text><rect x="40" y="${16 + i * 42}" width="240" height="20" rx="6" fill="#eef3f1"/><rect x="40" y="${16 + i * 42}" width="${2.4 * v}" height="20" rx="6" fill="${v < 40 ? '#e5484d' : v >= 60 ? '#13886b' : '#e0a100'}"/>`).join('')}</svg>`),
+  'xls-attendance': sheet('linear-gradient(135deg,#f8e3e9,#fdf6f8)', '#b8325a', '#f9e3ea', '#2a1a20', '考勤统计', '月度打卡 · 迟到缺勤自动统计', {
+    fx: '=NETWORKDAYS(DATE(2027,1,1),EOMONTH(DATE(2027,1,1),0))',
+    html: '<tr><th></th>' + ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((c) => `<th>${c}</th>`).join('') + '</tr>' + [['姓名', '1', '2', '3', '4', '5', '6', '7'], ['周宁', '√', '√', '迟', '√', '√', '', ''], ['陈默', '√', '假', '假', '√', '√', '', ''], ['李想', '√', '√', '√', '缺', '√', '', ''], ['王一', '迟', '√', '√', '√', '√', '', ''], ['赵晴', '√', '√', '√', '√', '迟', '', '']].map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((c, j) => { const col = { 迟: '#fff1c9', 缺: '#fde2e2', 假: '#dbe8ff' }[c]; return `<td class="${i === 0 || j === 0 ? 'h' : ''}" style="text-align:center;${col ? `background:${col};font-weight:700` : ''}${j >= 6 && i > 0 ? 'background:#f1f2f4' : ''}">${c}</td>`; }).join('')}</tr>`).join(''),
+  }, '<b>本月迟到 / 缺勤</b>' + bars([2, 0, 1, 1, 3], '#b8325a', ['周宁', '陈默', '李想', '王一', '赵晴'])),
 };
 
 const only = process.argv.slice(2);
