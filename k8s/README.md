@@ -48,8 +48,8 @@ kubectl -n fcloud-sandbox get networkpolicy sandbox-isolation \
   -o jsonpath='{.spec.egress[1].to[0].ipBlock.except[-1]}{"\n"}'
 ```
 
-**其它不要写真实地址的地方**：`docs/DESIGN.md` 里的域名（`fcloud.cncloud.uk` 等）是**架构说明**，
-属于公开设计文档，不是部署配置；`nginx/*.conf` 里的域名与证书路径同样由维护者在宿主机上维护。
+**其它不要写真实地址的地方**：`docs/DESIGN.md` 只用 `<console-domain>` / `<files-domain>` 占位，
+不写真实域名；`nginx/*.conf` 里的域名与证书路径同样由维护者在宿主机上维护。
 真正的部署值只从 `k8s/*.yaml` + Secret 来。
 
 > 说明：`nginx/fcloud.conf` 里那一串 IP 段是 **Cloudflare 官方公开的 CDN 段**
