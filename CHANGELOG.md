@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 2.10.0 — 2026-12-09
+
+### 中文
+
+**移动端**
+- 模板弹窗：搜索框单独一行，分类标签单独一行横向滑动，修复标签被压扁、文字溢出高亮底色的问题；卡片间距更紧凑。
+- 模板填写卡在手机上改为单列；搜索框、填写项、编辑框字号统一为 16px，iOS 聚焦时不再自动放大页面。
+- 触屏设备上消息的「复制 / 编辑 / 重新生成」按钮常显（没有悬停也能点到）；隐藏手机上无用的 Ctrl K 提示。
+
+### English
+
+**Mobile**
+- Template picker: search gets its own row and the kind tabs scroll on a separate row, fixing squashed tabs whose label spilled outside the highlight; tighter card spacing.
+- The template draft card uses a single column on phones; search, field and edit inputs use 16px text so iOS no longer zooms in on focus.
+- On touch devices, Copy / Edit / Regenerate on messages are always visible; the Ctrl K hint is hidden on phones.
+
 ## 2.9.0 — 2026-12-09
 
 ### 中文
