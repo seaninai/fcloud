@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation, TaskType } from '@fcloud/shared';
-import { LayoutDashboard, LogOut, Menu, Moon, Plus, Settings, Sun } from 'lucide-react';
+import { LayoutDashboard, LogOut, Menu, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiRequestError, type ChatTurnRef } from '../api.js';
 import { applyTheme, readTheme, type Theme } from '../components/ThemeToggle.js';
@@ -22,6 +22,8 @@ interface WorkbenchProps {
 }
 
 const NEW = 'new';
+/** 快捷键提示里的修饰键：Mac 显示 ⌘，其它显示 Ctrl。 */
+const SHORTCUT_MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
 
 export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: WorkbenchProps): React.JSX.Element {
   const { lang, t } = useI18n();
@@ -258,6 +260,29 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
 
   const isDraft = conversations !== null && !selected;
 
+  // 2.9.0：侧栏搜索会话（按标题）+ 快捷键：⌘/Ctrl+K 搜索，⌘/Ctrl+Shift+O 新对话
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const q = query.trim().toLowerCase();
+  const shown = conversations && q ? conversations.filter((item) => conversationName(item, lang).toLowerCase().includes(q)) : conversations;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k' && !event.shiftKey) {
+        event.preventDefault();
+        setShowSettings(false);
+        if (window.matchMedia('(max-width: 820px)').matches) setDrawer(true);
+        requestAnimationFrame(() => { searchRef.current?.focus(); searchRef.current?.select(); });
+      } else if (key === 'o' && event.shiftKey) {
+        event.preventDefault();
+        if (conversations) select(NEW);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [conversations, select]);
+
   /** 新对话的无痕开关（Composer 用）。 */
   const incognito = { value: incognitoState, onChange: setIncognito };
   /** 从「已用记忆」小标里删一条记忆：成功 / 失败都交给 MemorySources 处理（失败要给人话，预审第 3 条） */
@@ -280,12 +305,27 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
           <span>fcloud</span>
           <small>{t('wb.brandSub')}</small>
         </Link>
-        <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)}>
+        <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)} title={t('wb.newChatHint', { key: `${SHORTCUT_MOD}⇧O` })}>
           <Plus size={15} aria-hidden /> {t('wb.newChat')}
         </button>
-        {conversations ? (
+        {conversations && conversations.length > 0 && (
+          <label className="wb-ssearch">
+            <Search size={14} strokeWidth={1.9} aria-hidden />
+            <input
+              ref={searchRef} type="search" value={query} placeholder={t('wb.searchChats')} aria-label={t('wb.searchChats')}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Escape') { setQuery(''); event.currentTarget.blur(); } }}
+            />
+            {query ? (
+              <button type="button" className="clr" aria-label={t('wb.clearSearch')} onClick={() => { setQuery(''); searchRef.current?.focus(); }}><X size={13} aria-hidden /></button>
+            ) : <kbd aria-hidden>{SHORTCUT_MOD}K</kbd>}
+          </label>
+        )}
+        {shown && q && shown.length === 0 ? (
+          <p className="wb-empty-list">{t('wb.noChatMatch', { q: query.trim() })}</p>
+        ) : shown ? (
           <SessionList
-            conversations={conversations} selectedId={selectedId} runningId={runningId} busy={busy}
+            conversations={shown} selectedId={selectedId} runningId={runningId} busy={busy}
             onSelect={select} onDelete={requestDelete} onRenameRequest={(conversation) => setPendingRename(conversation)}
           />
         ) : loadError ? (

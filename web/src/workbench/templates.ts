@@ -691,6 +691,58 @@ App 名：[App 名]
 
 格式：红色发文单位标题 + 编号；正文按「一、二、三」分条；落款单位与日期右对齐；仿宋正文、黑体小标题，一页内。`,
   },
+  {
+    id: 'doc-minutes', kind: 'docx', name: '会议纪要', desc: '议题、结论、待办与负责人', nameEn: 'Meeting Minutes', descEn: 'Topics, decisions, action items and owners',
+    palette: ['#ffffff', '#f1f6f8', '#127c8a', '#1b2428'], layout: 'doc', image: '/templates/doc-minutes.webp',
+    prompt: `帮我写一份会议纪要（Word）。
+
+会议名称：[会议名称]
+时间地点：[时间、地点 / 线上]
+参会人：[参会人]
+讨论内容：[议题与讨论要点，可以直接粘贴速记]
+
+格式：标题 + 基本信息表格（时间、地点、主持、记录、参会、缺席）；「议题与讨论 / 会议结论 / 待办事项」三个二级标题；待办做成表格（事项、负责人、截止日期、状态）；结论加粗；一到两页，微软雅黑正文小四。`,
+  },
+  {
+    id: 'doc-resume', kind: 'docx', name: '个人简历', desc: '一页纸，经历量化、重点突出', nameEn: 'Résumé', descEn: 'One page, quantified experience, clear focus',
+    palette: ['#ffffff', '#f4f4f6', '#3a3f8f', '#1d1e26'], layout: 'doc', image: '/templates/doc-resume.webp',
+    prompt: `帮我写一份一页纸的个人简历（Word）。
+
+姓名：[姓名]
+求职意向：[例如 高级前端工程师]
+联系方式：[电话、邮箱、城市]
+工作经历：[公司、职位、时间、做过的事]
+教育背景：[学校、专业、学历、时间]
+技能与证书：[技能、证书]
+
+要求：顶部姓名大字 + 求职意向 + 联系方式一行；「工作经历 / 项目经历 / 教育背景 / 技能」分区，左侧细色条做分区标记；每段经历 2–4 条要点，用「动词 + 做了什么 + 量化结果」写；严格一页 A4，窄边距，不放照片。`,
+  },
+  {
+    id: 'doc-contract', kind: 'docx', name: '合作协议', desc: '甲乙方、条款、付款、违约、签章', nameEn: 'Service Agreement', descEn: 'Parties, terms, payment, breach, signatures',
+    palette: ['#ffffff', '#f5f3ee', '#5b4a2e', '#211d17'], layout: 'doc', image: '/templates/doc-contract.webp',
+    prompt: `帮我起草一份合作协议（Word）。
+
+甲方：[甲方名称]
+乙方：[乙方名称]
+合作内容：[服务或交付内容]
+金额与付款方式：[金额、分几期、什么节点付]
+合作期限：[起止时间]
+
+结构：标题 → 甲乙双方信息 → 鉴于条款 → 第一条起按「第 X 条」编号：合作内容、双方权利义务、交付与验收、费用与支付（表格列出付款节点）、保密、知识产权、违约责任、争议解决、其他 → 签章区（甲乙双方并排：单位盖章、代表签字、日期）。宋体正文，条款标题加粗。文末注明「本模板仅供参考，正式签署前请咨询专业律师」。`,
+  },
+  {
+    id: 'doc-retro', kind: 'docx', name: '项目复盘', desc: '目标回顾、过程、得失、改进', nameEn: 'Project Retrospective', descEn: 'Goals vs results, what went well, what to improve',
+    palette: ['#ffffff', '#f7f2fb', '#7a3fb0', '#221a2a'], layout: 'doc', image: '/templates/doc-retro.webp',
+    prompt: `帮我写一份项目复盘报告（Word）。
+
+项目：[项目名]
+周期：[起止时间]
+目标：[当初定的目标]
+结果：[实际结果与数据]
+过程中的关键事件：[关键事件]
+
+结构：「一、目标回顾」用表格对比目标 vs 实际（达成 / 未达成用颜色区分）；「二、过程回顾」按时间线写关键节点；「三、做得好的」「四、待改进的」各 3–5 条，写清原因；「五、改进行动」做成表格（行动、负责人、截止时间）。两到三页，标题分级清晰。`,
+  },
 
   // ---------------- 表格（#44 支持后开放） ----------------
   {
@@ -724,6 +776,52 @@ App 名：[App 名]
 （没有真实数据就生成合理的示例数据，并在表头注明「示例数据」）
 
 要求：「明细」表（日期、产品、地区、数量、单价、金额公式）；「月度汇总」用 SUMIFS 按月按产品汇总；「排名」表用公式排出产品销售额排名；条件格式数据条；一张月度趋势折线图。`,
+  },
+  {
+    id: 'xls-timetable', kind: 'xlsx', name: '课程表', desc: '一周课表，按科目自动上色', nameEn: 'Class Timetable', descEn: 'A weekly timetable, colored by subject',
+    palette: ['#ffffff', '#fff7e6', '#e0a100', '#2a2416'], layout: 'sheet', image: '/templates/xls-timetable.webp',
+    prompt: `帮我做一个课程表 Excel。
+
+适用对象：[例如 初二（3）班 / 我自己]
+作息时间：[每天几节课、每节起止时间]
+课程安排：[周一到周五每天的课，没给就按常见课表生成示例]
+
+要求：「课表」表：行是节次（含时间），列是周一到周五，午休单独一行合并单元格；不同科目用条件格式自动上不同的浅色；「科目统计」表用 COUNTIF 统计每门课每周节数；打印设置为一页 A4 横向；冻结首行首列。`,
+  },
+  {
+    id: 'xls-inventory', kind: 'xlsx', name: '库存管理', desc: '出入库流水、实时库存、低库存预警', nameEn: 'Inventory', descEn: 'Stock in/out log, live stock, low-stock alerts',
+    palette: ['#ffffff', '#eaf4fb', '#1d6fa5', '#18222b'], layout: 'sheet', image: '/templates/xls-inventory.webp',
+    prompt: `帮我做一个库存管理 Excel。
+
+商品：[商品列表，含规格和单价]
+安全库存：[每种商品的最低库存]
+（没有真实数据就生成合理的示例数据，并在表头注明「示例数据」）
+
+要求：「商品」表（编号、名称、规格、单价、安全库存）；「出入库流水」表（日期、编号下拉、类型下拉 入库/出库、数量、经手人）；「库存」表用 SUMIFS 算每种商品当前库存和库存金额，低于安全库存的整行标红并显示「需补货」；顶部汇总商品数、库存总额、需补货数量。`,
+  },
+  {
+    id: 'xls-okr', kind: 'xlsx', name: 'OKR 目标', desc: '目标、关键结果、进度自动汇总', nameEn: 'OKR Tracker', descEn: 'Objectives, key results, rolled-up progress',
+    palette: ['#ffffff', '#eef7f4', '#13886b', '#17241f'], layout: 'sheet', image: '/templates/xls-okr.webp',
+    prompt: `帮我做一个 OKR 跟踪 Excel。
+
+团队 / 个人：[团队或姓名]
+周期：[例如 2027 Q1]
+目标：[1–3 个目标，每个目标下 2–4 个关键结果]
+
+要求：OKR 表（目标、关键结果、负责人、起始值、目标值、当前值、进度公式 =(当前-起始)/(目标-起始)、信心指数下拉 1–10、备注）；目标行的进度用关键结果进度的平均值；进度用条件格式数据条，低于 30% 标红、高于 70% 标绿；「周更新」表记录每周进展；一张目标进度条形图。`,
+  },
+  {
+    id: 'xls-attendance', kind: 'xlsx', name: '考勤统计', desc: '月度打卡、迟到缺勤自动统计', nameEn: 'Attendance', descEn: 'Monthly check-ins with lateness and absence totals',
+    palette: ['#ffffff', '#f9eef1', '#b8325a', '#2a1a20'], layout: 'sheet', image: '/templates/xls-attendance.webp',
+    prompt: `帮我做一个月度考勤统计 Excel。
+
+部门：[部门]
+月份：[例如 2027 年 1 月]
+人员：[员工名单]
+上班时间：[例如 9:00–18:00]
+（没有真实数据就生成合理的示例数据，并在表头注明「示例数据」）
+
+要求：「打卡记录」表（日期、姓名、上班打卡、下班打卡）；「月度汇总」表按人统计：应出勤天数（NETWORKDAYS）、实际出勤、迟到次数、早退次数、缺勤天数、加班小时；「考勤日历」表：行是人、列是 1–31 日，用符号 √ / 迟 / 缺 / 假 表示并按类型上色；周末列灰底。`,
   },
 
   // ---------------- 视频（issue #79） ----------------
@@ -886,3 +984,41 @@ export const fullPrompt = (template: Template): string => {
 };
 
 export const templatesOf = (kind: TemplateKind): Template[] => TEMPLATES.filter((template) => template.kind === kind);
+
+// ---------- 2.9.0：模板搜索 + 最近使用 ----------
+const RECENT_KEY = 'fcloud.recentTemplates';
+const RECENT_MAX = 8;
+
+/** 最近用过的模板（新的在前，最多 8 个；读不到 localStorage 时返回空）。 */
+export function recentTemplates(): Template[] {
+  try {
+    const ids = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(ids)) return [];
+    return ids.flatMap((id) => TEMPLATES.filter((template) => template.id === id));
+  } catch {
+    return [];
+  }
+}
+
+export function rememberTemplate(id: string): void {
+  try {
+    const ids = recentTemplates().map((template) => template.id).filter((item) => item !== id);
+    localStorage.setItem(RECENT_KEY, JSON.stringify([id, ...ids].slice(0, RECENT_MAX)));
+  } catch {
+    // 隐私模式 / 存储满：最近使用只是锦上添花，忽略
+  }
+}
+
+/** 按名称、简介（中英文）搜索全部模板；多个关键词用空格分开，需全部命中。 */
+export function searchTemplates(query: string): Template[] {
+  const words = query.toLowerCase().split(/s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  // 名称命中的排前面（搜「表」先出表格模板，再出简介里带「表单」的网页模板）
+  const scored = TEMPLATES.flatMap((template) => {
+    const name = [template.name, template.nameEn ?? '', KIND_META[template.kind].label, KIND_META[template.kind].labelEn].join(' ').toLowerCase();
+    const hay = `${name} ${template.desc} ${template.descEn ?? ''}`.toLowerCase();
+    if (!words.every((word) => hay.includes(word))) return [];
+    return [{ template, score: words.filter((word) => name.includes(word)).length }];
+  });
+  return scored.sort((x, y) => y.score - x.score).map((item) => item.template);
+}

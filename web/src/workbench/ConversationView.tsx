@@ -508,6 +508,15 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                   // 排在任务时间线前面，所以用户消息挂的任务先压住，遇到下一条用户消息或该任务的结果再放出来。
                   const nodes: React.ReactNode[] = [];
                   let deferred: string | undefined;
+                  // 2.9.0：最后一条用户文字消息可编辑重发；最后一条（且是整段对话最后的）助手文字回复可重新生成。
+                  // 有回合 / 任务在跑、或刚发出还没落库时都不给，避免并发提交。
+                  const busy = Boolean(pending) || Boolean(turn && !turn.finishedAt) || Boolean(activeView);
+                  const textMessages = detail.messages.filter((m) => m.content.type === 'text');
+                  const lastUser = [...textMessages].reverse().find((m) => m.role === 'user');
+                  const lastMessage = textMessages[textMessages.length - 1];
+                  const canRegenerate = !busy && !turn && lastUser !== undefined && lastMessage !== undefined
+                    && lastMessage.role === 'assistant' && lastMessage.id > lastUser.id && !taskOfMessage.get(lastUser.id);
+                  const lastUserText = lastUser ? textOf(lastUser, t) : '';
                   const flush = (): void => {
                     if (deferred) nodes.push(<div key={`turn-${deferred}`} style={{ display: 'contents' }}>{renderTurn(deferred)}</div>);
                     deferred = undefined;
@@ -526,6 +535,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                       const view = ids ? attachmentView(ids) : undefined;
                       nodes.push(<UserBubble
                         key={message.id} text={textOf(message, t)}
+                        {...(!busy && message.id === lastUser?.id ? { onEdit: (next: string) => send(next) } : {})}
                         {...(view ? { attachments: view.items, ...(view.status ? { attachmentsStatus: view.status } : {}) } : {})}
                       />);
                       deferred = taskOfMessage.get(message.id);
@@ -551,7 +561,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     } else if (text && saved && saved.text.trim()) {
                       nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);
                     }
-                    if (text) nodes.push(<AssistantText key={message.id} text={text} />);
+                    if (text) nodes.push(<AssistantText key={message.id} text={text} {...(canRegenerate && message.id === lastMessage?.id ? { onRegenerate: () => void send(lastUserText) } : {})} />);
                     // issue #82：这条回复用到了哪些记忆 / 过去的对话（ChatGPT Sources 的做法）
                     const used = message.content.type === 'text' ? message.content.sources : undefined;
                     if (used && used.length > 0) {
@@ -574,7 +584,12 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     {...(turn.activity ? { activity: turn.activity } : {})}
                     {...(turn.finishedAt ? { finishedAt: turn.finishedAt } : {})} />
                 ) : turn?.thought ? <TurnThought thought={turn.thought} /> : null}
-                {turn?.text && <AssistantText text={turn.text} streaming={!turn.finishedAt} />}
+                {turn?.text && (() => {
+                  // 刚跑完的回合（回复还挂在 turn 上）也能重新生成：重发最后一条用户文字消息
+                  const lastUser = [...detail.messages].reverse().find((m) => m.role === 'user' && m.content.type === 'text');
+                  const regen = turn.finishedAt && !pending && !activeView && lastUser ? () => void send(textOf(lastUser, t)) : undefined;
+                  return <AssistantText text={turn.text} streaming={!turn.finishedAt} {...(regen ? { onRegenerate: regen } : {})} />;
+                })()}
               </>
             )}
           </div>
