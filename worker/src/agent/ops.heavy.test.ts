@@ -143,7 +143,11 @@ describe('令牌排队耗时 / 降级（迁移 008）', () => {
     const gate: OpsHeavyGate = { isHeavy: () => true, async acquire() { return async () => {}; } };
     const recorder = createOpsRecorder(db, { warn() {} }, gate);
     await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
-    expect(written[0]!.tokenWaitMs).toBe(0);
+    // acquire 立即返回时通常记 0。CI 上机器繁忙时 Date.now() 可能跨 1ms，
+    // 断言严格等于 0 会偶发失败（曾经红过 main），所以放宽到「几乎为 0」；
+    // 仍然断言不是 null —— 「0 是有效样本、不是不适用」这条语义不能丢。
+    expect(written[0]!.tokenWaitMs).not.toBeNull();
+    expect(written[0]!.tokenWaitMs!).toBeLessThan(20);
     expect(written[0]!.tokenDegraded).toBe(false);
   });
 
