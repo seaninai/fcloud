@@ -53,7 +53,7 @@ function renderSlides(v: Verification | undefined = verification): HTMLElement {
       stopping={false}
       verification={v}
       onPreview={vi.fn()}
-      onReplay={vi.fn()} onStop={vi.fn()}
+      onReplay={vi.fn()}
     />,
   );
   return container;
@@ -82,7 +82,7 @@ describe('slides 成果卡', () => {
     const onPreview = vi.fn();
     const { container } = render(
       <AssistantTurn task={task} status="done" url={task.url} events={[]} summary="已完成" title="季度复盘"
-        stopping={false} verification={verification} onPreview={onPreview} onReplay={vi.fn()} onStop={vi.fn()} />,
+        stopping={false} verification={verification} onPreview={onPreview} onReplay={vi.fn()} />,
     );
     fireEvent.click(container.querySelector('.wb-office-shot.slide')!);
     expect(onPreview).toHaveBeenCalledWith(TASK_ID);
@@ -97,7 +97,7 @@ describe('slides 成果卡', () => {
     const legacyUrl = `${BASE}/`;
     const { container } = render(
       <AssistantTurn task={{ ...task, url: legacyUrl }} status="done" url={legacyUrl} events={[]} summary="已完成"
-        title="旧幻灯片" stopping={false} verification={{ checks: [], screenshots: [] }} onPreview={vi.fn()} onReplay={vi.fn()} onStop={vi.fn()} />,
+        title="旧幻灯片" stopping={false} verification={{ checks: [], screenshots: [] }} onPreview={vi.fn()} onReplay={vi.fn()} />,
     );
     // 卡片本身不渲染 iframe；旧任务走「预览 / 打开」按钮（预览面板才用 iframe）
     expect(container.querySelector('iframe')).toBeNull();
@@ -109,7 +109,7 @@ describe('slides 成果卡', () => {
     const task = makeSlidesTask();
     const { container } = render(
       <AssistantTurn task={task} status="done" url={task.url} events={[]} summary="已完成" title="季度复盘"
-        stopping={false} onPreview={vi.fn()} onReplay={vi.fn()} onStop={vi.fn()} />,
+        stopping={false} onPreview={vi.fn()} onReplay={vi.fn()} />,
     );
     const links = [...container.querySelectorAll<HTMLAnchorElement>('.btns a')];
     expect(links.map((a) => a.textContent?.trim())).toEqual(['下载 PDF', '下载 PPTX']);

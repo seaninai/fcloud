@@ -654,7 +654,7 @@ App 名：[App 名]
   // ---------------- 文档（#44 支持后开放） ----------------
   {
     id: 'doc-weekly', kind: 'docx', name: '周报', desc: '本周完成、数据、问题、下周计划', nameEn: 'Weekly Report', descEn: 'What was done, metrics, issues, next week',
-    palette: ['#ffffff', '#f4f6f9', '#2b5fd9', '#1f2430'], layout: 'doc',
+    palette: ['#ffffff', '#f4f6f9', '#2b5fd9', '#1f2430'], layout: 'doc', image: '/templates/doc-weekly.webp',
     prompt: `帮我写一份 Word 周报。
 
 姓名 / 部门：[姓名、部门]
@@ -668,7 +668,7 @@ App 名：[App 名]
   },
   {
     id: 'doc-proposal', kind: 'docx', name: '方案书', desc: '背景、目标、方案、排期、预算', nameEn: 'Proposal', descEn: 'Background, goals, plan, schedule, budget',
-    palette: ['#ffffff', '#f6f4ef', '#8a5a14', '#22201c'], layout: 'doc',
+    palette: ['#ffffff', '#f6f4ef', '#8a5a14', '#22201c'], layout: 'doc', image: '/templates/doc-proposal.webp',
     prompt: `帮我写一份项目方案书（Word）。
 
 项目：[项目名]
@@ -681,7 +681,7 @@ App 名：[App 名]
   },
   {
     id: 'doc-notice', kind: 'docx', name: '通知 / 公文', desc: '规范格式的通知或说明', nameEn: 'Notice / Memo', descEn: 'A formal notice or announcement',
-    palette: ['#ffffff', '#fbf7f7', '#c0392b', '#1f1f1f'], layout: 'doc',
+    palette: ['#ffffff', '#fbf7f7', '#c0392b', '#1f1f1f'], layout: 'doc', image: '/templates/doc-notice.webp',
     prompt: `帮我写一份通知（Word）。
 
 发文单位：[单位]
@@ -695,7 +695,7 @@ App 名：[App 名]
   // ---------------- 表格（#44 支持后开放） ----------------
   {
     id: 'xls-budget', kind: 'xlsx', name: '月度预算', desc: '收入支出分类、合计与图表', nameEn: 'Monthly Budget', descEn: 'Income and expense categories, totals, charts',
-    palette: ['#ffffff', '#eef6f0', '#1f8a4c', '#1c2420'], layout: 'sheet',
+    palette: ['#ffffff', '#eef6f0', '#1f8a4c', '#1c2420'], layout: 'sheet', image: '/templates/xls-budget.webp',
     prompt: `帮我做一个月度预算 Excel。
 
 月份：[月份]
@@ -706,7 +706,7 @@ App 名：[App 名]
   },
   {
     id: 'xls-tracker', kind: 'xlsx', name: '项目进度表', desc: '任务、负责人、状态、甘特条', nameEn: 'Project Tracker', descEn: 'Tasks, owners, status, Gantt bars',
-    palette: ['#ffffff', '#eef2fb', '#3557c5', '#1b2030'], layout: 'sheet',
+    palette: ['#ffffff', '#eef2fb', '#3557c5', '#1b2030'], layout: 'sheet', image: '/templates/xls-tracker.webp',
     prompt: `帮我做一个项目进度跟踪 Excel。
 
 项目：[项目名]
@@ -716,7 +716,7 @@ App 名：[App 名]
   },
   {
     id: 'xls-sales', kind: 'xlsx', name: '销售统计', desc: '按月 / 按产品汇总与排名', nameEn: 'Sales Report', descEn: 'Monthly and per-product rollups with ranking',
-    palette: ['#ffffff', '#fdf3ea', '#d9711f', '#26201a'], layout: 'sheet',
+    palette: ['#ffffff', '#fdf3ea', '#d9711f', '#26201a'], layout: 'sheet', image: '/templates/xls-sales.webp',
     prompt: `帮我做一个销售统计 Excel。
 
 产品：[产品列表]

@@ -29,7 +29,7 @@ afterEach(async () => {
 
 async function draw(events: ProgressEvent[], status: Task['status'] = 'running'): Promise<void> {
   await act(async () => root.render(
-    <AssistantTurn task={{ ...task, status }} status={status} url={null} events={events} title="t" stopping={false} onPreview={() => undefined} onReplay={() => undefined} onStop={() => undefined} />,
+    <AssistantTurn task={{ ...task, status }} status={status} url={null} events={events} title="t" stopping={false} onPreview={() => undefined} onReplay={() => undefined} />,
   ));
 }
 const rows = (): string[] => [...host.querySelectorAll('.wb-ent')].map((li) =>

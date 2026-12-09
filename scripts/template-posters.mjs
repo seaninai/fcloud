@@ -1,6 +1,6 @@
-// 生成 2.5.0 新增 8 个模板（4 视频 + 4 PPT）的高清封面 webp。
+// 生成模板高清封面 webp：2.5.0 的 8 个（4 视频 + 4 PPT），2.8.0 补 6 个文档 / 表格。
 // 封面是专门为缩略图设计的一帧：大字、少元素，缩到选择器卡片尺寸也看得清。
-// 用法：node scripts/template-posters.mjs（需要 playwright 与 ffmpeg）。
+// 用法：node scripts/template-posters.mjs [id ...]（不带参数 = 全部；需要 playwright 与 ffmpeg）。
 import { chromium } from 'playwright';
 import { spawnSync } from 'node:child_process';
 import { mkdir, rm } from 'node:fs/promises';
@@ -23,6 +23,50 @@ const deck = (bg, page, ink, css, slide) => base(1200, 750, bg, ink, `
 .nav{position:absolute;left:60px;right:60px;bottom:30px;display:flex;align-items:center;justify-content:space-between;font-size:15px;opacity:.6;font-variant-numeric:tabular-nums}
 .nav b{display:inline-grid;place-items:center;width:34px;height:30px;border:1.5px solid currentColor;border-radius:8px;margin-left:8px;font-weight:500}
 ${css}`, `<div class="page">${slide}</div><div class="nav"><span>← → 翻页</span><span>01 / 10<b>→</b></span></div>`);
+
+
+// 文档封面：桌面底色上一张竖版 A4（下沿出画），右侧大字标题 + .docx 标
+const doc = (bg, accent, ink, title, sub, page) => base(1200, 750, bg, ink, `
+.a4{position:absolute;left:96px;top:70px;width:520px;height:735px;background:#fff;border-radius:10px 10px 0 0;box-shadow:0 30px 80px rgba(20,24,40,.22),0 0 0 1px rgba(0,0,0,.05);padding:54px 56px;color:#1d2230}
+.a4 h2{font-size:34px;font-weight:800;letter-spacing:.01em}
+.a4 .meta{font-size:15px;color:#7b8190;margin-top:10px}
+.a4 .rule{height:4px;width:84px;background:${accent};border-radius:2px;margin:22px 0 26px}
+.a4 h3{font-size:19px;font-weight:700;margin:22px 0 12px;display:flex;align-items:center;gap:10px}
+.a4 h3 i{width:6px;height:19px;border-radius:3px;background:${accent}}
+.a4 p,.a4 li{font-size:16px;line-height:1.75;color:#4a5060}
+.a4 ul{list-style:none}
+.a4 li{display:flex;gap:10px}
+.a4 li:before{content:"";width:7px;height:7px;border-radius:50%;background:${accent};margin-top:10px;flex-shrink:0}
+.a4 .ln{height:9px;border-radius:5px;background:#e8eaef;margin:11px 0}
+.side{position:absolute;left:690px;right:70px;top:210px}
+.tag{display:inline-flex;align-items:center;gap:8px;font-size:20px;font-weight:700;letter-spacing:.08em;color:${accent};background:${accent}1a;border-radius:10px;padding:8px 16px}
+.side h1{font-size:104px;line-height:1.05;font-weight:800;letter-spacing:-.02em;margin-top:26px}
+.side .sub{font-size:26px;line-height:1.5;color:${ink}99;margin-top:22px}`,
+`<div class="a4">${page}</div><div class="side"><span class="tag">DOCX · 可下载</span><h1>${title}</h1><div class="sub">${sub}</div></div>`);
+
+// 表格封面：一扇电子表格窗口（列头 A–F、冻结表头、图表），左上角大字标题
+const sheet = (bg, accent, tint, ink, title, sub, grid, chart) => base(1200, 750, bg, ink, `
+.t{position:absolute;left:70px;top:58px}
+.t .tag{display:inline-flex;font-size:18px;font-weight:700;letter-spacing:.08em;color:${accent};background:${accent}1a;border-radius:9px;padding:6px 14px}
+.t h1{font-size:76px;line-height:1.05;font-weight:800;letter-spacing:-.02em;margin-top:16px}
+.t .sub{font-size:23px;color:${ink}99;margin-top:12px}
+.win{position:absolute;left:70px;right:70px;top:300px;bottom:-30px;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 30px 80px rgba(20,30,25,.18),0 0 0 1px rgba(0,0,0,.05);overflow:hidden}
+.fx{height:46px;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid #e6e8ec;font-size:16px;color:#6b7280;font-family:${MONO}}
+.fx b{color:${accent};font-weight:700}
+table{border-collapse:collapse;width:100%;font-size:18px;font-variant-numeric:tabular-nums}
+th{background:#f5f6f8;color:#8a909c;font-weight:500;font-size:14px;height:30px;border:1px solid #e6e8ec}
+td{height:44px;border:1px solid #eceef1;padding:0 14px;color:#2a2f3a;white-space:nowrap}
+td.h{background:${tint};font-weight:700;color:${ink}}
+td.n{text-align:right}
+td.rn{width:44px;background:#f5f6f8;color:#8a909c;font-size:14px;text-align:center;padding:0}
+.chart{position:absolute;right:28px;top:66px;width:330px;height:300px;background:#fff;border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.05);padding:18px 20px}
+.chart b{font-size:16px;color:#2a2f3a}`,
+`<div class="t"><span class="tag">XLSX · 带公式与图表</span><h1>${title}</h1><div class="sub">${sub}</div></div>
+<div class="win"><div class="fx"><b>fx</b>${grid.fx}</div><table>${grid.html}</table><div class="chart">${chart}</div></div>`);
+
+const rows = (cols, data) => '<tr><th></th>' + cols.map((c) => `<th>${c}</th>`).join('') + '</tr>'
+  + data.map((r, i) => `<tr><td class="rn">${i + 1}</td>${r.map((c) => `<td class="${i === 0 ? 'h' : /^[-¥0-9.,%+]+$/.test(c) ? 'n' : ''}">${c}</td>`).join('')}</tr>`).join('');
+const bars = (vals, color, labels) => `<svg viewBox="0 0 290 230" width="290" height="230" style="margin-top:10px">${vals.map((v, i) => `<rect x="${14 + i * (260 / vals.length)}" y="${200 - v * 1.8}" width="${260 / vals.length - 14}" height="${v * 1.8}" rx="5" fill="${color}" opacity="${0.45 + 0.55 * v / Math.max(...vals)}"/><text x="${14 + i * (260 / vals.length) + (260 / vals.length - 14) / 2}" y="222" font-size="13" fill="#8a909c" text-anchor="middle">${labels[i]}</text>`).join('')}</svg>`;
 
 const POSTERS = {
   'video-feature-tour': base(1280, 720, 'radial-gradient(120% 90% at 80% 10%,#1d2540 0%,#0f1420 60%)', '#f2f5ff', `
@@ -165,12 +209,43 @@ const POSTERS = {
     <div class="pr"><b>58%</b>主目标进度</div>
     <div class="tl"><div class="track"><div class="fill"></div><div class="dots"><i></i><i></i><i class="off"></i></div></div>
       <div class="ms"><div class="m on"><b>M1 · 1 月</b>接口联调</div><div class="m on" style="text-align:center"><b>M2 · 2 月</b>灰度上线</div><div class="m" style="text-align:right"><b>M3 · 3 月</b>全量 + 复盘</div></div></div></div>`),
+  'doc-weekly': doc('linear-gradient(135deg,#e9effb,#f6f8fc)', '#2b5fd9', '#1f2430', '工作<br>周报', '本周完成 · 关键数据<br>问题 · 下周计划', `
+    <h2>产品部 · 第 49 周周报</h2><div class="meta">2026.12.01 – 12.07 · 汇报人 林一</div><div class="rule"></div>
+    <h3><i></i>本周完成</h3><ul><li>新版注册流程上线，转化 +12%</li><li>完成 3 场用户访谈并整理纪要</li></ul>
+    <h3><i></i>关键数据</h3><div class="ln" style="width:92%"></div><div class="ln" style="width:78%"></div>
+    <h3><i></i>下周计划</h3><div class="ln" style="width:88%"></div><div class="ln" style="width:64%"></div>`),
+  'doc-proposal': doc('linear-gradient(135deg,#f1ebe0,#faf7f1)', '#8a5a14', '#22201c', '项目<br>方案书', '背景 · 目标 · 方案<br>排期 · 预算', `
+    <h2>门店数字化升级方案</h2><div class="meta">版本 v1.2 · 2026 年 12 月</div><div class="rule"></div>
+    <h3><i></i>一、项目背景</h3><div class="ln" style="width:94%"></div><div class="ln" style="width:86%"></div>
+    <h3><i></i>二、目标</h3><ul><li>3 个月内 20 家门店接入</li><li>排队时长降低 30%</li></ul>
+    <h3><i></i>三、排期与预算</h3><div class="ln" style="width:90%"></div><div class="ln" style="width:58%"></div>`),
+  'doc-notice': doc('linear-gradient(135deg,#f6e9e7,#fcf8f7)', '#c0392b', '#1f1f1f', '通知<br>公文', '规范格式 · 红头标题<br>事由 · 时间 · 要求', `
+    <div style="text-align:center;color:#c0392b;font-size:36px;font-weight:800;letter-spacing:.18em">示例单位文件</div>
+    <div style="height:3px;background:#c0392b;margin:18px 0 6px"></div><div style="height:1px;background:#c0392b;margin-bottom:30px"></div>
+    <h2 style="text-align:center;font-size:28px">关于举办年终总结会的通知</h2>
+    <p style="margin-top:24px">各部门：</p><div class="ln" style="width:96%"></div><div class="ln" style="width:90%"></div><div class="ln" style="width:72%"></div>
+    <h3><i></i>时间地点</h3><div class="ln" style="width:84%"></div>
+    <h3><i></i>参会要求</h3><div class="ln" style="width:88%"></div><div class="ln" style="width:60%"></div>`),
+  'xls-budget': sheet('linear-gradient(135deg,#e6f2ea,#f5faf6)', '#1f8a4c', '#e3f2e8', '#1c2420', '月度预算', '收入 · 支出分类 · 自动合计', {
+    fx: '=SUM(C3:C7)',
+    html: rows(['A', 'B', 'C', 'D'], [['分类', '预算', '实际', '差额'], ['房租', '4,500', '4,500', '0'], ['餐饮', '2,000', '1,760', '+240'], ['交通', '600', '820', '-220'], ['娱乐', '800', '540', '+260'], ['储蓄', '3,000', '3,000', '0']]),
+  }, '<b>支出构成</b>' + bars([45, 18, 8, 5, 30], '#1f8a4c', ['房租', '餐饮', '交通', '娱乐', '储蓄'])),
+  'xls-tracker': sheet('linear-gradient(135deg,#e7ecfa,#f6f8fd)', '#3557c5', '#e5ebfa', '#1b2030', '项目进度表', '任务 · 负责人 · 状态 · 甘特条', {
+    fx: '=NETWORKDAYS(D3,E3)',
+    html: rows(['A', 'B', 'C', 'D'], [['任务', '负责人', '状态', '进度'], ['需求评审', '周宁', '已完成', '100%'], ['接口开发', '陈默', '进行中', '65%'], ['联调测试', '李想', '进行中', '30%'], ['灰度上线', '王一', '未开始', '0%'], ['复盘', '周宁', '未开始', '0%']]),
+  }, `<b>甘特图 · 12 月</b><svg viewBox="0 0 290 230" width="290" height="230" style="margin-top:10px">${[[0, 70, 1], [50, 120, .85], [110, 90, .6], [190, 60, .35], [240, 40, .25]].map(([x, w, o], i) => `<rect x="${10 + x * .95}" y="${16 + i * 42}" width="${w * .95}" height="24" rx="6" fill="#3557c5" opacity="${o}"/>`).join('')}<line x1="150" y1="6" x2="150" y2="226" stroke="#e5484d" stroke-width="2" stroke-dasharray="4 4"/></svg>`),
+  'xls-sales': sheet('linear-gradient(135deg,#fbeadb,#fdf7f1)', '#d9711f', '#fcebdc', '#26201a', '销售统计', '按月 / 按产品汇总 · 排名', {
+    fx: '=SUMIFS(D:D,B:B,"Q1")',
+    html: rows(['A', 'B', 'C', 'D'], [['产品', '1 月', '2 月', '3 月'], ['旗舰款', '128,400', '142,900', '168,300'], ['轻享款', '86,200', '91,500', '97,800'], ['礼盒装', '42,600', '88,100', '51,700'], ['配件', '18,900', '20,300', '22,600'], ['合计', '276,100', '342,800', '340,400']]),
+  }, '<b>月度销售额（万）</b>' + bars([27.6, 34.3, 34.0, 38.2, 41.5, 45.1], '#d9711f', ['1月', '2月', '3月', '4月', '5月', '6月'])),
 };
 
+const only = process.argv.slice(2);
 await rm(TMP, { recursive: true, force: true });
 await mkdir(TMP, { recursive: true });
 const browser = await chromium.launch();
 for (const [id, html] of Object.entries(POSTERS)) {
+  if (only.length && !only.includes(id)) continue;
   const [w, h] = id.startsWith('video-') ? [1280, 720] : [1200, 750];
   // 2 倍渲染再缩回原尺寸：边缘更干净，缩略图里小字不糊
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });

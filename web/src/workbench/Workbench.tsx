@@ -181,7 +181,32 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     return submission;
   }, []);
 
-  // 新任务：第一次发送时才建会话，标题取任务描述开头
+  // 2.8.0 会话自动命名：首条消息后 api 在后台让模型起标题。这里按退避间隔拉几次列表，
+  // 标题一变就只替换这条会话的 title（不动排序 / updatedAt），侧栏 TypedTitle 负责逐字打出来。
+  const titleTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => () => { for (const timer of titleTimers.current) clearTimeout(timer); }, []);
+  const watchTitle = useCallback((id: string, provisional: string) => {
+    const delays = [1500, 2500, 4000, 6000, 9000, 14000];
+    const attempt = (index: number): void => {
+      if (index >= delays.length) return;
+      const timer = setTimeout(() => {
+        titleTimers.current.delete(timer);
+        void api.conversations().then(({ conversations: latest }) => {
+          const fresh = latest.find((item) => item.id === id);
+          if (!fresh) return;
+          if (fresh.title !== provisional) {
+            setConversations((current) => current?.map((item) => item.id === id ? { ...item, title: fresh.title } : item) ?? current);
+            return;
+          }
+          attempt(index + 1);
+        }).catch(() => attempt(index + 1));
+      }, delays[index]);
+      titleTimers.current.add(timer);
+    };
+    attempt(0);
+  }, []);
+
+  // 新任务：第一次发送时才建会话，标题取任务描述开头（临时标题，随后由模型自动命名替换）
   // incognito（issue #82）：无痕会话——不读不写记忆、也不被搜索过去对话
   // uploadIds（2026-12）：附件已经在输入框里直传完成，这里只把 id 随消息提交
   const startTask = useCallback(async (text: string, type?: TaskType, incognito = false, uploadIds?: string[]): Promise<boolean> => {
@@ -205,6 +230,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
         setError(describeRequestError(cause, 'conv.sendFailed'));
       });
       select(conversation.id);
+      watchTitle(conversation.id, conversation.title);
       return true;
     } catch (cause) {
       setError(describeRequestError(cause, 'conv.newFailed'));
@@ -212,7 +238,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     } finally {
       mutating.current = false;
     }
-  }, [describeRequestError, select, submit]);
+  }, [describeRequestError, select, submit, watchTitle]);
 
   const claimTurn = useCallback((id: string): ChatTurnRef | undefined => {
     const turn = turns.current.get(id);
@@ -257,7 +283,6 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
         <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)}>
           <Plus size={15} aria-hidden /> {t('wb.newChat')}
         </button>
-        <div className="wb-sec">{t('wb.recent')}</div>
         {conversations ? (
           <SessionList
             conversations={conversations} selectedId={selectedId} runningId={runningId} busy={busy}

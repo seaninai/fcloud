@@ -1,5 +1,5 @@
 // 工作台的展示组件（#36）：照 FinalCheck 桌面端还原。设计稿 docs/design/workbench-prototype.html。
-import { isValidElement, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, isValidElement, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
@@ -12,6 +12,7 @@ import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
+import { applyTemplateFields, templateFields, type TemplateField } from './template-fields.js';
 import type { ProgressConnection } from './progress.js';
 import { planTimelineWindow } from './timeline-window.js';
 import { queueLabel, useQueuePosition } from './queue-position.js';
@@ -40,6 +41,37 @@ export const statusName = (status: TaskStatus, lang: Lang): string => translate(
 
 export const conversationName = (conversation: Conversation, lang: Lang = 'zh'): string =>
   conversation.title.trim() || translate(lang, 'wb.defaultConversation');
+
+/**
+ * 侧栏会话标题（2.8.0）：标题在挂载之后变化（后台自动命名 / 重命名）时，像 ChatGPT 一样逐字打出来；
+ * 首次渲染和「减少动态效果」下直接显示。屏幕阅读器只读完整标题（打字中的半截用 aria-hidden 藏起来）。
+ */
+const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };
+function TypedTitle({ text }: { text: string }): React.JSX.Element {
+  const [shown, setShown] = useState(text);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const chars = [...text];
+    if (reduce || chars.length === 0) { setShown(text); return; }
+    let i = 0;
+    setShown('');
+    const step = Math.max(18, Math.min(45, 600 / chars.length));
+    const timer = setInterval(() => {
+      i += 1;
+      setShown(chars.slice(0, i).join(''));
+      if (i >= chars.length) clearInterval(timer);
+    }, step);
+    return () => clearInterval(timer);
+  }, [text]);
+  const typing = shown !== text;
+  return (
+    <span className={`tt${typing ? ' typing' : ''}`}>
+      {typing ? <><span aria-hidden>{shown}</span><span style={SR_ONLY}>{text}</span></> : text}
+    </span>
+  );
+}
 
 const kindText = (kind: TemplateKind, lang: Lang): { label: string; action: string; hint: string } => {
   const meta = KIND_META[kind];
@@ -189,6 +221,21 @@ export function RenameDialog({ conversation, onCancel, onSave }: {
   );
 }
 
+/** 侧栏按时间分组（2.8.0，仿 ChatGPT）：按本地日历日算，不按 24 小时滚动。 */
+export type ConversationGroup = 'today' | 'yesterday' | 'week' | 'month' | 'older';
+const GROUP_KEYS: Record<ConversationGroup, MessageKey> = {
+  today: 'wb.groupToday', yesterday: 'wb.groupYesterday', week: 'wb.groupWeek', month: 'wb.groupMonth', older: 'wb.groupOlder',
+};
+export function conversationGroup(iso: string, now = Date.now()): ConversationGroup {
+  const day = (ms: number): number => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const diff = Math.round((day(now) - day(Date.parse(iso))) / 86_400_000);
+  if (diff <= 0) return 'today';
+  if (diff === 1) return 'yesterday';
+  if (diff <= 7) return 'week';
+  if (diff <= 30) return 'month';
+  return 'older';
+}
+
 export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete, onRenameRequest }: {
   conversations: Conversation[];
   selectedId: string | null;
@@ -200,6 +247,7 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
 }): React.JSX.Element {
   const { lang, t } = useI18n();
   const [menu, setMenu] = useState<string | null>(null);
+  const now = Date.now();
   // 打开弹窗后菜单会消失；先把焦点放回这一行的「更多」，关闭弹窗时焦点有处可回
   const more = useRef(new Map<string, HTMLButtonElement>());
 
@@ -232,10 +280,14 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
   return (
     <nav aria-label={t('sessions.aria')} style={{ display: 'contents' }}>
       <ul className="wb-list">
-          {conversations.map((conversation) => {
+          {conversations.map((conversation, index) => {
             const on = conversation.id === selectedId;
+            const group = conversationGroup(conversation.updatedAt, now);
+            const header = index === 0 || conversationGroup(conversations[index - 1]!.updatedAt, now) !== group;
             return (
-              <li key={conversation.id} className={`wb-row ${on ? 'on' : ''}`}>
+              <Fragment key={conversation.id}>
+              {header && <li className="wb-grp" role="presentation">{t(GROUP_KEYS[group])}</li>}
+              <li className={`wb-row ${on ? 'on' : ''}`}>
                 <button
                   type="button" aria-current={on ? 'page' : undefined}
                   onClick={() => onSelect(conversation.id)}
@@ -244,7 +296,7 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
                   <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
                     {runningId === conversation.id && <span className="wb-dots sm" aria-label={t('sessions.running')}><i /><i /><i /></span>}
                   </span>
-                  <span className="tt">{conversationName(conversation, lang)}</span>
+                  <TypedTitle text={conversationName(conversation, lang)} />
                   <span className="tm">{relTime(conversation.updatedAt, Date.now(), lang)}</span>
                 </button>
                 <button
@@ -281,6 +333,7 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
                   </ul>
                 )}
               </li>
+              </Fragment>
             );
           })}
         </ul>
@@ -392,9 +445,20 @@ export const UserBubble = memo(function UserBubble({ text, pending, attachments,
 }): React.JSX.Element {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  // 2.8.0：模板发出的长提示词默认折叠成几行，点「展开全文」再看
+  const long = text.length > 360 || text.split('\n').length > 9;
+  const [expanded, setExpanded] = useState(false);
+  const clamped = long && !expanded;
   return (
     <div className={`wb-u ${pending ? 'pending' : ''} ${attachments?.length ? 'has-atts' : ''}`} aria-label={t('user.aria')}>
-      {text && <div className="b glass-bubble">{text}</div>}
+      {text && (
+        <div className={`b glass-bubble${clamped ? ' clamped' : ''}`}>{text}</div>
+      )}
+      {text && long && (
+        <button type="button" className="wb-u-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? t('user.less') : t('user.more')}<ChevronDown size={12} strokeWidth={2.2} aria-hidden />
+        </button>
+      )}
       {attachments && attachments.length > 0 && (
         <MessageAttachments items={attachments} status={attachmentsStatus} pending={pending} />
       )}
@@ -753,11 +817,10 @@ export interface TurnProps {
   cancelError?: string;
   onPreview: (taskId: string) => void;
   onReplay: (taskId: string) => void;
-  onStop: () => void;
 }
 
 export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): React.JSX.Element {
-  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay, onStop } = props;
+  const { task, status, url, events, summary, verification, title, connection, stopping, cancelError, onPreview, onReplay } = props;
   const { lang, t } = useI18n();
   const active = !isTerminal(status);
   const entries = useMemo(() => buildEntries(events, lang), [events, lang]);
@@ -821,10 +884,6 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
           <span className="wb-dots" aria-hidden><i /><i /><i /></span>
           <span className="wt">{stopping ? t('timeline.stopping') : activity}</span>
           <Elapsed since={started} />
-          <button type="button" className="wb-stop" disabled={stopping} onClick={onStop} aria-label={stopping ? t('timeline.stopAriaBusy') : t('timeline.stopAria')}>
-            <span className="wb-stop-ic" aria-hidden><i /></span>
-            <span className="wb-stop-tx">{stopping ? t('timeline.stopBusy') : t('timeline.stop')}</span>
-          </button>
         </div>
       )}
       {active && connection && connection !== 'live' && (
@@ -1189,6 +1248,60 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
   );
 }
 
+// ---------- 模板填写卡（2.8.0） ----------
+interface TemplateDraft { template: Template; values: Record<string, string> }
+
+/**
+ * 选了模板后在输入框上方显示的卡片：模板名 + 各个 [变量] 的输入项。
+ * 留空的变量由模型合理设定；「编辑完整提示词」退回旧的纯文本方式。
+ */
+function TemplateDraftCard({ draft, fields, onChange, onRemove, onExpand, firstRef }: {
+  draft: TemplateDraft;
+  fields: TemplateField[];
+  onChange: (key: string, value: string) => void;
+  onRemove: () => void;
+  onExpand: () => void;
+  firstRef: React.RefObject<HTMLInputElement | null>;
+}): React.JSX.Element {
+  const { lang, t } = useI18n();
+  const { template, values } = draft;
+  const filled = fields.filter((field) => values[field.key]?.trim()).length;
+  return (
+    <div className="wb-tdraft" role="group" aria-label={t('tplDraft.aria', { name: templateName(template, lang) })}>
+      <div className="wb-tdraft-h">
+        <span className="ic"><Thumb template={template} /></span>
+        <span className="nm">
+          <b>{templateName(template, lang)}</b>
+          <small><KindIcon kind={template.kind} size={11} />{kindText(template.kind, lang).label}{fields.length > 0 && <> · {t('tplDraft.progress', { n: filled, total: fields.length })}</>}</small>
+        </span>
+        <button type="button" className="wb-tdraft-link" onClick={onExpand}>{t('tplDraft.expand')}</button>
+        <button type="button" className="icon-btn" aria-label={t('tplDraft.remove')} title={t('tplDraft.remove')} onClick={onRemove}><X size={14} aria-hidden /></button>
+      </div>
+      {fields.length > 0 && (
+        <div className="wb-tdraft-f">
+          {fields.map((field, index) => (
+            <label key={field.key}>
+              <span>{field.label}</span>
+              <input
+                ref={index === 0 ? firstRef : undefined} type="text" value={values[field.key] ?? ''}
+                placeholder={field.example ? t('tplDraft.example', { text: field.example }) : t('tplDraft.blank')}
+                onChange={(event) => onChange(field.key, event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter 跳到下一项；最后一项跳回正文输入框（再按 Enter 发送）
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  event.preventDefault();
+                  const inputs = [...(event.currentTarget.closest('.wb-composer')?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('.wb-tdraft-f input, textarea') ?? [])];
+                  inputs[inputs.indexOf(event.currentTarget) + 1]?.focus({ preventScroll: true });
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- 输入框 ----------
 /** 和桌面端一样不选模式：发什么由模型自己判断，要不要动手、做哪类产物（#43）。 */
 export function Composer({ disabled, running, stopping, onSend, onStop, pickerRequest, incognito, upload = uploadFile }: {
@@ -1208,6 +1321,9 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
   const { t } = useI18n();
   const [text, setText] = useState('');
   const [picker, setPicker] = useState<TemplateKind | null>(null);
+  const [draft, setDraft] = useState<TemplateDraft | null>(null);
+  const draftFields = useMemo(() => draft ? templateFields(fullPrompt(draft.template)) : [], [draft?.template]);
+  const firstField = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [notice, setNotice] = useState<{ key: MessageKey; vars?: Record<string, string | number> }>();
@@ -1348,7 +1464,20 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
 
   function choose(template: Template): void {
     setPicker(null);
-    setText(fullPrompt(template));
+    // 2.8.0：不再把整段提示词塞进输入框，只显示模板卡 + 变量输入项
+    setDraft({ template, values: {} });
+    requestAnimationFrame(() => {
+      const first = firstField.current ?? ref.current;
+      first?.focus({ preventScroll: true });
+    });
+  }
+
+  /** 「编辑完整提示词」：退回旧方式，把（已代入变量的）提示词放进输入框。 */
+  function expandDraft(): void {
+    if (!draft) return;
+    const filled = applyTemplateFields(fullPrompt(draft.template), draft.values, text, false);
+    setDraft(null);
+    setText(filled);
     requestAnimationFrame(() => {
       autosize();
       const el = ref.current;
@@ -1369,7 +1498,9 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
   const readyIds = attachments.flatMap((item) => item.status === 'ready' && item.uploadId ? [item.uploadId] : []);
   async function submit(): Promise<void> {
     if (stopMode) { onStop(); return; }
-    const value = text.trim();
+    const sentDraft = draft;
+    const extra = text;
+    const value = sentDraft ? applyTemplateFields(fullPrompt(sentDraft.template), sentDraft.values, extra) : text.trim();
     // 上传中 / 失败时不能发：失败附件必须重试或移除，否则用户以为发出去了而实际没有。
     if (!value || sending || disabled || uploading || failed) return;
     setSending(true);
@@ -1387,9 +1518,10 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     });
     setSending(false);
     if (!ok) {
-      setText(value);
+      setText(sentDraft ? extra : value);
       requestAnimationFrame(autosize);
     } else {
+      if (sentDraft) setDraft(null);
       clearAttachments();
     }
     // 同上：发送后把焦点还给输入框，但不能让浏览器为了“可见”去滚动 .wb
@@ -1424,6 +1556,14 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     >
       {picker && <TemplatePicker kind={picker} onKind={setPicker} onChoose={choose} onClose={() => setPicker(null)} />}
       {dragging && <div className="wb-drop" aria-hidden><Paperclip size={16} strokeWidth={1.7} />{t('attach.drop')}</div>}
+      {draft && (
+        <TemplateDraftCard
+          draft={draft} fields={draftFields} firstRef={firstField}
+          onChange={(key, value) => setDraft((current) => current && { ...current, values: { ...current.values, [key]: value } })}
+          onRemove={() => { setDraft(null); ref.current?.focus({ preventScroll: true }); }}
+          onExpand={expandDraft}
+        />
+      )}
       <AttachmentStrip items={attachments} onRemove={removeAttachment} onRetry={retryAttachment} />
       {notice && <p className="wb-atts-notice" role="alert">{t(notice.key, notice.vars)}</p>}
       <input
@@ -1437,7 +1577,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
       />
       <textarea
         ref={ref} rows={1} aria-label={t('composer.aria')} value={text} disabled={disabled} enterKeyHint="send"
-        placeholder={t('composer.placeholder')}
+        placeholder={draft ? t('tplDraft.extra') : t('composer.placeholder')}
         onChange={(event) => { setText(event.target.value); autosize(); }}
         onPaste={(event) => {
           // 粘贴截图（剪贴板里的文件）直接进附件条，不塞进正文
@@ -1483,7 +1623,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
           type="button"
           className={`wb-send btn-primary${stopMode ? ' is-stop' : ''}${stopping ? ' is-stopping' : ''}`}
           aria-label={stopMode ? (stopping ? t('composer.stopping') : t('composer.stop')) : t('composer.send')}
-          disabled={stopMode ? stopping : disabled || sending || !text.trim() || uploading || failed} onClick={() => void submit()}
+          disabled={stopMode ? stopping : disabled || sending || (!text.trim() && !draft) || uploading || failed} onClick={() => void submit()}
         >
           {/* 发送 ↔ 停止：两个图标常驻，用 CSS 交叉变形，不重新挂载，切换才顺滑 */}
           <span className="wb-send-ic up" aria-hidden><ArrowUp size={17} strokeWidth={2.4} /></span>
