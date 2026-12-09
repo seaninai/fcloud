@@ -562,7 +562,7 @@ describe('工作台', () => {
     expect(panel.querySelector('img')?.getAttribute('src')).toBe(hasPreview ? image : undefined);
   });
 
-  it('点空态的「做网页」打开模板，选模板后提示词进输入框，发送时不带类型（模型自己判断）', async () => {
+  it('点空态的「做网页」打开模板，选模板后显示模板卡和填写项，发送时代入变量且不带类型（模型自己判断）', async () => {
     vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] });
     const create = vi.spyOn(api, 'createConversation').mockResolvedValue({ conversation: { ...first, id: 'n1', title: '帮我做一个咖啡馆的介绍网站。' } });
     const submit = vi.spyOn(api, 'submitMessage').mockResolvedValue({ message, task });
@@ -574,11 +574,25 @@ describe('工作台', () => {
     await click('使用模板：街角咖啡馆');
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息"]')!;
-    expect(area.value).toContain('[店名]');
+    // 2.8.0：提示词不再塞进输入框，而是模板卡 + [变量] 输入项
+    expect(area.value).toBe('');
+    const card = host.querySelector('[role="group"][aria-label="模板「街角咖啡馆」的填写项"]')!;
+    expect(card).not.toBeNull();
+    const shop = [...card.querySelectorAll('label')].find((label) => label.textContent?.startsWith('店名'))!.querySelector('input')!;
+    await fill(shop, '拾光咖啡');
+    await type('门头要有暖色灯箱');
     await click('发送');
     expect(create).toHaveBeenCalled();
     expect(submit.mock.calls[0]?.[2]).toBeUndefined();
-    expect(submit.mock.calls[0]?.[1]).toContain('咖啡馆');
+    const sent = submit.mock.calls[0]?.[1] as string;
+    expect(sent).toContain('咖啡馆');
+    expect(sent).toContain('拾光咖啡');
+    expect(sent).not.toContain('[店名]');
+    expect(sent).toContain('补充要求：门头要有暖色灯箱');
+    // 没填的变量保留方括号，并提示模型合理设定
+    expect(sent).toContain('[地址]');
+    expect(sent).toContain('请结合上下文合理设定');
+    expect(host.querySelector('.wb-tdraft')).toBeNull();
   });
 
   it('助手的普通回复按 Markdown 渲染并转义 HTML', async () => {

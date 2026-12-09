@@ -283,7 +283,6 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
         <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)}>
           <Plus size={15} aria-hidden /> {t('wb.newChat')}
         </button>
-        <div className="wb-sec">{t('wb.recent')}</div>
         {conversations ? (
           <SessionList
             conversations={conversations} selectedId={selectedId} runningId={runningId} busy={busy}
