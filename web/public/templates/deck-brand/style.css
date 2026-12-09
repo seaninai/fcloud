@@ -1,0 +1,31 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #f6f1ea; color: #2b2620;
+  font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  min-height: 100vh; display: grid; place-items: center; padding: 24px;
+}
+.deck { width: min(100%, 1120px); }
+.stage { position: relative; aspect-ratio: 16 / 9; background: #e9e0d3; border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,.28); }
+.slide { position: absolute; inset: 0; padding: clamp(28px, 5vw, 64px); display: flex; flex-direction: column; gap: 22px; overflow: auto; }
+.slide[hidden] { display: none; }
+.eyebrow { font-size: clamp(11px, 1.1vw, 13px); letter-spacing: .16em; text-transform: uppercase; color: #b5654a; }
+h1 { font-size: clamp(30px, 5.4vw, 62px); line-height: 1.06; letter-spacing: -.02em; font-weight: 700; }
+h2 { font-size: clamp(20px, 2.6vw, 32px); line-height: 1.2; letter-spacing: -.01em; font-weight: 650; }
+.cover { justify-content: center; }
+.cover .desc { font-size: clamp(13px, 1.5vw, 18px); line-height: 1.6; max-width: 34em; opacity: .78; }
+.cf { display: flex; align-items: center; gap: 14px; font-size: clamp(11px, 1.1vw, 13px); opacity: .62; }
+.cf .rule { flex: 1; height: 1px; background: currentColor; opacity: .4; }
+.sh { display: flex; flex-direction: column; gap: 8px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: clamp(12px, 1.4vw, 17px); }
+.tbl th, .tbl td { text-align: left; padding: clamp(8px, 1.2vw, 16px) clamp(8px, 1vw, 14px); border-bottom: 1px solid currentColor; }
+.tbl th { font-weight: 600; opacity: .55; font-size: .88em; letter-spacing: .04em; }
+.tbl tbody tr:last-child td { border-bottom: 0; }
+.tbl .num { font-variant-numeric: tabular-nums; }
+.tbl td.num { color: #b5654a; }
+.pts { display: flex; flex-direction: column; gap: clamp(10px, 1.4vw, 18px); font-size: clamp(13px, 1.6vw, 20px); line-height: 1.55; }
+.pts li { display: flex; gap: 12px; }
+.pts li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: .55em; border-radius: 50%; background: #b5654a; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; font-size: 13px; font-variant-numeric: tabular-nums; opacity: .7; }
+.bar button { background: none; border: 1px solid currentColor; color: inherit; border-radius: 8px; padding: 7px 15px; cursor: pointer; font-size: 14px; }
+.bar button:disabled { opacity: .3; cursor: default; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

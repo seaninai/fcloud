@@ -215,19 +215,23 @@ test.describe('工作台完整链路', () => {
       '网页', 'PPT', '视频', '文档', '表格',
     ]);
 
-    // 视频标签（#79）：4 个模板，演示是就地播放的 <video controls>，不是 iframe
+    // 视频标签（#79）：模板数量会随版本增减（2026-12 从 4 个扩到 8 个），
+    // 这里只断言「至少 4 个、每张都带使用模板按钮」，不写死具体数字，
+    // 否则每次加模板都要改这条 e2e。演示仍然是就地播放的 <video controls>，不是 iframe。
     await workbench.templateTab(page, '视频').click();
     const cards = workbench.templateDialog(page).getByRole('button', { name: /^使用模板：/ });
-    await expect(cards).toHaveCount(4);
+    await expect(cards.first()).toBeVisible();
+    expect(await cards.count()).toBeGreaterThanOrEqual(4);
     await workbench.demoPlay(page, '竖屏产品宣传').click();
     const video = workbench.demoVideo(page, '竖屏产品宣传');
     await expect(video).toBeVisible();
     expect(await video.evaluate((el) => el.tagName)).toBe('VIDEO');
     expect(await video.getAttribute('src')).toBe('/templates/video-promo-vertical.mp4');
     expect(await workbench.templateDialog(page).locator('iframe').count()).toBe(0);
-    // 播放器能收起来，回到模板列表
+    // 播放器能收起来，回到模板列表（卡片数量不变）
     await workbench.templateDialog(page).getByRole('button', { name: '返回模板' }).click();
-    await expect(cards).toHaveCount(4);
+    await expect(cards.first()).toBeVisible();
+    expect(await cards.count()).toBeGreaterThanOrEqual(4);
 
     // 关掉后对话框消失，输入框仍然可用。
     await workbench.closeTemplate(page).click();
