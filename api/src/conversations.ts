@@ -397,7 +397,7 @@ export async function submitMessage(
   return submitted;
 }
 
-/** 2.7.0：首条消息后后台给会话起名（不 await，失败静默保留临时标题）。 */
+/** 2.8.0：首条消息后后台给会话起名（不 await，失败静默保留临时标题）。 */
 function autoTitle(options: ConversationOptions, log: FastifyBaseLogger, conversationId: string, userId: number, text: string): void {
   void maybeAutoTitle(
     { mysql: options.mysql, llm: options.llm, ...(options.fakeLlm !== undefined ? { fake: options.fakeLlm } : {}), log },

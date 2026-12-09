@@ -1,5 +1,33 @@
 # 更新日志 / Changelog
 
+## 2.8.0 — 2026-12-09
+
+### 中文
+
+**对话**
+- 会话自动命名（类似 ChatGPT）：发出第一条消息后，模型在后台读一遍，起一个 4～12 字的主题标题（如「高端香水品牌官网」「Q3季度复盘PPT」），侧栏里逐字打出来替换临时标题。手动改过名、不是第一条消息、或模型出错时都保留原标题，不影响对话本身。
+- 去掉对话时间线里的「停止」按钮，停止统一用输入框右下角的按钮。
+- 侧栏会话按「今天 / 昨天 / 近 7 天 / 近 30 天 / 更早」分组。
+- 很长的用户消息（例如模板发出的提示词）默认折叠成几行，点「展开全文」查看。
+
+**模板**
+- 选模板后不再把一两千字的提示词塞进输入框，改成在输入框上方显示模板卡：列出模板里要填的项（店名、地址、价格……），留空的由 AI 合理设定；输入框里写补充要求。需要时可以点「编辑完整提示词」回到原来的纯文本方式。
+- 文档模板「周报 / 方案书 / 通知公文」和表格模板「月度预算 / 项目进度表 / 销售统计」换上高清封面，之前只有占位图。
+- `scripts/template-posters.mjs` 支持按 id 只生成部分封面：`node scripts/template-posters.mjs doc-weekly xls-sales`。
+
+### English
+
+**Chat**
+- Automatic conversation titles, ChatGPT-style: after your first message the model reads it in the background and picks a short topic title (e.g. "Q3 Review Deck"), which types itself into the sidebar in place of the temporary title. Titles you renamed yourself, later messages, and model errors leave the title alone and never block the chat.
+- Removed the Stop button from the conversation timeline; stopping now lives only in the composer's button.
+- The sidebar groups conversations into Today / Yesterday / Previous 7 days / Previous 30 days / Older.
+- Very long user messages (such as prompts sent from a template) are collapsed to a few lines, with a Show more toggle.
+
+**Templates**
+- Picking a template no longer dumps a long prompt into the composer. A template card above the composer lists the fields to fill in (name, address, prices…); blanks are left for the AI to fill sensibly, and the composer takes any extra requests. "Edit full prompt" switches back to the old plain-text way.
+- Sharp covers for the Doc templates Weekly Report / Proposal / Notice and the Sheet templates Monthly Budget / Project Tracker / Sales Report, which only had placeholders before.
+- `scripts/template-posters.mjs` can render a subset of covers by id: `node scripts/template-posters.mjs doc-weekly xls-sales`.
+
 ## 2.6.0 — 2026-12-09
 
 ### 中文

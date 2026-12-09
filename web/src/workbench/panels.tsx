@@ -43,7 +43,7 @@ export const conversationName = (conversation: Conversation, lang: Lang = 'zh'):
   conversation.title.trim() || translate(lang, 'wb.defaultConversation');
 
 /**
- * 侧栏会话标题（2.7.0）：标题在挂载之后变化（后台自动命名 / 重命名）时，像 ChatGPT 一样逐字打出来；
+ * 侧栏会话标题（2.8.0）：标题在挂载之后变化（后台自动命名 / 重命名）时，像 ChatGPT 一样逐字打出来；
  * 首次渲染和「减少动态效果」下直接显示。屏幕阅读器只读完整标题（打字中的半截用 aria-hidden 藏起来）。
  */
 const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' };

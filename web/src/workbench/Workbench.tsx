@@ -181,7 +181,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     return submission;
   }, []);
 
-  // 2.7.0 会话自动命名：首条消息后 api 在后台让模型起标题。这里按退避间隔拉几次列表，
+  // 2.8.0 会话自动命名：首条消息后 api 在后台让模型起标题。这里按退避间隔拉几次列表，
   // 标题一变就只替换这条会话的 title（不动排序 / updatedAt），侧栏 TypedTitle 负责逐字打出来。
   const titleTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => () => { for (const timer of titleTimers.current) clearTimeout(timer); }, []);

@@ -30,7 +30,7 @@ const list = (title: string) => (
 );
 const shown = (): string => host.querySelector('.wb-row .tt [aria-hidden]')?.textContent ?? host.querySelector('.wb-row .tt')?.textContent ?? '';
 
-describe('会话自动命名（2.7.0）', () => {
+describe('会话自动命名（2.8.0）', () => {
   it('首次渲染直接显示标题，不打字', async () => {
     await act(async () => root.render(list('帮我做一个高端香水品牌的官网')));
     expect(host.querySelector('.wb-row .tt.typing')).toBeNull();
