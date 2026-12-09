@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, Link } from 'react-router-dom';
 import { Check, Copy, Pencil, Plus, RefreshCw, RotateCcw, Save } from 'lucide-react';
 import { LIMITS } from '@fcloud/shared';
@@ -915,9 +915,90 @@ function UserLimitsEditor({
 
 // ---------- 任务 ----------
 
+/** 每页条数（issue #38：20）。与 api 的 ADMIN_TASKS_PAGE_SIZE 一致。 */
+const TASKS_PAGE_SIZE = 20;
+
+/**
+ * 任务页（issue #38）。
+ *
+ * 三件事：
+ *   1. **cursor 分页**：首屏 20 条，点「加载更多」用 `nextCursor` 追加下一页。
+ *      追加而不是替换 —— 用户已经滚到的位置不能跳。
+ *   2. **筛选切换回到第一页**：换状态等于换数据集，旧的 cursor 不能再用。
+ *   3. **加载更多不整页转圈**：只有底部按钮进入 loading，表格本身保持可见。
+ *
+ * 状态全放在这里（而不是 TaskList 里），因为「已显示 N 条 / 还有更多」「展开了哪个任务的
+ * 重活面板」这些跨表格与卡片的关注点需要一处管理。
+ */
 function TasksTab(): React.JSX.Element {
   const [status, setStatus] = useState<string>('');
-  const { data, loading, error, reload } = useFetch(() => adminApi.tasks({ status: status as never }), [status]);
+  /** 已加载的任务（跨页累加）。 */
+  const [tasks, setTasks] = useState<Task[]>([]);
+  /** 下一页游标；null / undefined = 到底了。 */
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string>();
+  /** 当前展开重活面板的任务 id（同一时间只展开一个，issue #38）。 */
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  /** 本页数据到达后自增，用来触发「新行淡入」动画（只在追加时变）。 */
+  const [appendToken, setAppendToken] = useState(0);
+
+  /** 拉第一页；筛选变化 / 手动刷新都走它。 */
+  const loadFirstPage = useCallback(async (signal: { cancelled: boolean }): Promise<void> => {
+    setLoading(true);
+    setError(undefined);
+    setExpandedId(null);
+    try {
+      const res = await adminApi.tasks({ status: status as never, limit: TASKS_PAGE_SIZE });
+      if (signal.cancelled) return;
+      setTasks(res.tasks);
+      setCursor(res.nextCursor ?? null);
+      // 首屏不用淡入（否则一进页面就在动）
+      setAppendToken(0);
+    } catch (cause) {
+      if (signal.cancelled) return;
+      setError(cause instanceof ApiRequestError ? cause.message : '加载失败，请稍后再试');
+    } finally {
+      if (!signal.cancelled) setLoading(false);
+    }
+  }, [status]);
+
+  useEffect(() => {
+    const signal = { cancelled: false };
+    void loadFirstPage(signal);
+    return () => {
+      signal.cancelled = true;
+    };
+  }, [loadFirstPage]);
+
+  /** 追加下一页：只有底部按钮 loading，表格不清空。 */
+  const loadMore = useCallback(async (): Promise<void> => {
+    if (cursor === null || loadingMore) return;
+    setLoadingMore(true);
+    setError(undefined);
+    try {
+      const res = await adminApi.tasks({ status: status as never, limit: TASKS_PAGE_SIZE, cursor });
+      // 追加；按 id 去重（万一后端在翻页期间改动了排序也不会出现两行一样的）
+      setTasks((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...prev, ...res.tasks.filter((t) => !seen.has(t.id))];
+      });
+      setCursor(res.nextCursor ?? null);
+      setAppendToken((n) => n + 1);
+    } catch (cause) {
+      setError(cause instanceof ApiRequestError ? cause.message : '加载更多失败，请稍后再试');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, loadingMore, status]);
+
+  const toggleOps = useCallback((taskId: string): void => {
+    // 同一时间只展开一个：点同一个就收起，点别的就换过去
+    setExpandedId((prev) => (prev === taskId ? null : taskId));
+  }, []);
+
+  const hasMore = cursor !== null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -937,22 +1018,100 @@ function TasksTab(): React.JSX.Element {
             </option>
           ))}
         </select>
-        <button type="button" onClick={reload} className={buttonClass('ghost', 'px-3 py-2')}>
+        <button
+          type="button"
+          onClick={() => void loadFirstPage({ cancelled: false })}
+          className={buttonClass('ghost', 'px-3 py-2')}
+          disabled={loading || loadingMore}
+        >
           <RefreshCw className="h-4 w-4" aria-hidden />
           刷新
         </button>
+        {/* issue #38：已显示 N 条 / 还有更多 */}
+        {tasks.length > 0 ? (
+          <span className="text-[13px] text-fg-subtle tabular-nums" role="status">
+            已显示 {tasks.length} 条{hasMore ? ' · 还有更多' : ' · 已到底'}
+          </span>
+        ) : null}
       </div>
 
-      <Section loading={loading} error={error} onRetry={reload}>
-        {data && data.tasks.length === 0 ? (
-          <EmptyState
-            title={status ? '这个状态下没有任务' : '还没有任务'}
-            hint={status ? '换个状态试试。' : '用户在工作台提交任务后会出现在这里。'}
+      {/* 首屏加载：骨架屏（不是整页转圈，issue #38 第 3 条） */}
+      {loading ? <TableSkeleton /> : null}
+
+      {error && !loading ? (
+        <div className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
+          <p className="break-anywhere">{error}</p>
+          <button type="button" onClick={() => void loadFirstPage({ cancelled: false })} className={buttonClass('secondary', 'mt-3')}>
+            <RefreshCw className="h-4 w-4" aria-hidden />
+            重试
+          </button>
+        </div>
+      ) : null}
+
+      {!loading && !error && tasks.length === 0 ? (
+        <EmptyState
+          title={status ? '这个状态下没有任务' : '还没有任务'}
+          hint={status ? '换个状态试试。' : '用户在工作台提交任务后会出现在这里。'}
+        />
+      ) : null}
+
+      {!loading && tasks.length > 0 ? (
+        <>
+          <TaskList
+            tasks={tasks}
+            expandedId={expandedId}
+            onToggleOps={toggleOps}
+            appendToken={appendToken}
           />
-        ) : (
-          data && <TaskList tasks={data.tasks} />
-        )}
-      </Section>
+
+          {/* 加载更多：只在有下一页时出现；加载中禁用 + 文案变化，不做整页骨架 */}
+          {hasMore ? (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+                className={buttonClass('secondary', 'min-w-[9rem] px-4 py-2 text-[13px]')}
+                aria-busy={loadingMore}
+              >
+                {loadingMore ? '加载中…' : '加载更多'}
+              </button>
+            </div>
+          ) : (
+            <p className="pt-1 text-center text-[12px] text-fg-subtle">已经到底了（共 {tasks.length} 条）</p>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** 表格骨架：3–5 行灰色条，形状与真实行对齐（避免数据到达时跳动）。 */
+function TableSkeleton(): React.JSX.Element {
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-surface" aria-hidden>
+      {/* 表头形状 */}
+      <div className="flex gap-4 border-b border-line bg-surface-2 px-4 py-2.5">
+        {[38, 16, 12, 16, 14, 14, 16, 12, 18, 12].map((w, i) => (
+          <div
+            key={i}
+            className="h-3 rounded-sm bg-fg-subtle/25 motion-safe:animate-pulse"
+            style={{ width: `${w}%`, animationDelay: `${i * 40}ms` }}
+          />
+        ))}
+      </div>
+      {/* 4 行骨架 */}
+      {[0, 1, 2, 3].map((row) => (
+        <div key={row} className="flex gap-4 border-b border-line px-4 py-3 last:border-b-0">
+          {[38, 16, 12, 16, 14, 14, 16, 12, 18, 12].map((w, i) => (
+            <div
+              key={i}
+              className="h-3 rounded-sm bg-fg-subtle/15 motion-safe:animate-pulse"
+              style={{ width: `${w}%`, animationDelay: `${(row * 10 + i) * 30}ms` }}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
@@ -960,123 +1119,282 @@ function TasksTab(): React.JSX.Element {
 // ---------- 重活记录（issue #115） ----------
 
 /**
- * 一个任务的重活记录：点开才请求（任务列表一页 50 行，不该先拉全部 ops）。
- * `compact` 用在桌面表格的窄列里，只显示摘要按钮。
+ * 一个任务的重活记录**面板**（issue #38 改造）。
+ *
+ * 旧版把记录铺在单元格里，10 列 + 多条记录会把表格撑破、「重活」列挤成竖排。
+ * 现在它只是**表格下方的全宽面板**（由 TaskList 控制展开/收起），自身只管内容：
+ *   - `max-h-[18rem] overflow-auto`：记录再多也不撑高表格
+ *   - 内容按「kind · CPU · 峰值 · 用时」横向排列，窄屏自动换行
+ *
+ * 数据仍是「展开时才请求」（一页 20 行，不该先拉全部 ops）。
  */
-function TaskOps({ taskId, compact = false }: { taskId: string; compact?: boolean }): React.JSX.Element {
-  const [open, setOpen] = useState(false);
-  const [ops, setOps] = useState<TaskOp[] | null>(null);
-  const [error, setError] = useState<string>();
-  const [loading, setLoading] = useState(false);
-
-  const toggle = (): void => {
-    const next = !open;
-    setOpen(next);
-    // 已经加载过 / 正在加载就不重复请求
-    if (!next || ops !== null || loading) return;
-    setLoading(true);
-    setError(undefined);
-    void adminApi.taskOps(taskId)
-      .then(({ ops: list }) => setOps(list))
-      .catch((cause: unknown) => setError(cause instanceof ApiRequestError ? cause.message : '无法加载重活记录'))
-      .finally(() => setLoading(false));
-  };
-
-  const label = ops === null ? '展开' : `${ops.length} 条`;
+function TaskOpsPanel({ task, ops, loading, error }: {
+  task: Task;
+  ops: TaskOp[] | null;
+  loading: boolean;
+  error?: string;
+}): React.JSX.Element {
   return (
-    <div className={compact ? 'flex flex-col items-start gap-1' : 'mt-2'}>
-      <button
-        type="button"
-        className={buttonClass('ghost', 'px-2 py-1 text-[12px]')}
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        {open ? '收起' : label}
-      </button>
-      {open && (
-        <div className="w-full">
-          {loading && <p className="text-[12px] text-fg-subtle">加载中…</p>}
-          {error && <p className="text-[12px] text-red-500">{error}</p>}
-          {ops && ops.length === 0 && <p className="text-[12px] text-fg-subtle">这个任务没有记录到重活。</p>}
-          {ops && ops.length > 0 && (
-            <ul className="mt-1 flex flex-col gap-1">
-              {ops.map((op) => (
-                <li key={op.id} className="text-[12px] text-fg-muted">
-                  <span className={op.ok ? 'text-fg' : 'text-red-500'}>{OP_KIND_LABELS[op.kind] ?? op.kind}</span>
-                  {' · '}CPU {formatCpuMs(op.cpuMs)}
-                  {' · '}峰值 {formatBytes(op.memPeakBytes)}
-                  {' · '}用时 {formatCpuMs(op.wallMs)}
-                  {op.detail && <span className="text-fg-subtle"> · {op.detail}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
+    <div
+      id={`ops-panel-${task.id}`}
+      role="region"
+      aria-label={`任务 ${task.id} 的重活记录`}
+      className="max-h-[18rem] overflow-auto border-t border-line bg-surface-2/60 px-4 py-3"
+    >
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-[13px] font-medium text-fg">重活记录</h3>
+        <code className="break-all font-mono text-[11px] text-fg-subtle">{task.id}</code>
+      </div>
+      {loading ? (
+        <div className="flex flex-col gap-1.5" aria-hidden>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-3 w-2/3 rounded-sm bg-fg-subtle/15 motion-safe:animate-pulse" />
+          ))}
         </div>
-      )}
+      ) : null}
+      {error ? <p className="text-[12px] text-danger">{error}</p> : null}
+      {ops && ops.length === 0 ? <p className="text-[12px] text-fg-subtle">这个任务没有记录到重活。</p> : null}
+      {ops && ops.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {ops.map((op) => (
+            <li key={op.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-fg-muted">
+              <span className={op.ok ? 'text-fg' : 'text-danger'}>{OP_KIND_LABELS[op.kind] ?? op.kind}</span>
+              <span className="tabular-nums whitespace-nowrap">CPU {formatCpuMs(op.cpuMs)}</span>
+              <span className="tabular-nums whitespace-nowrap">峰值 {formatBytes(op.memPeakBytes)}</span>
+              <span className="tabular-nums whitespace-nowrap">用时 {formatCpuMs(op.wallMs)}</span>
+              {op.detail ? <span className="break-anywhere text-fg-subtle">{op.detail}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
 
-function TaskList({ tasks }: { tasks: Task[] }): React.JSX.Element {
+/**
+ * 表格列宽（`table-fixed` 下每列固定宽，数据变化时列不左右摇摆）。
+ *
+ * **合计必须小于容器宽度**（1440px 视口下容器约 982px）：`table-fixed` 在给定宽度之和
+ * 超过表格宽度时，会按比例把所有列一起压缩 —— 实测「任务」列被压到 62px，提示只剩「做...」。
+ * 所以这里固定列合计约 728px，剩下的给「任务」列（24%），留出余量。
+ * 单元格内边距用 px-3（不是 px-4）：10 列 × 32px = 320px 的内边距会把可用宽度吃光。
+ */
+const TASK_COL_WIDTHS = {
+  task: 'w-[22%]',
+  status: 'w-[5.5rem]',
+  type: 'w-[3.5rem]',
+  tokens: 'w-[4.5rem]',
+  cpuAgent: 'w-[5.5rem]',
+  cpuVerify: 'w-[5.5rem]',
+  mem: 'w-[5rem]',
+  wall: 'w-[4.5rem]',
+  created: 'w-[8rem]',
+  ops: 'w-[5.5rem]',
+} as const;
+
+/**
+ * 任务列表（issue #38）。
+ *
+ * 桌面：`table-fixed` + 每列固定宽 + `overflow-x-auto`（窄屏横滚而不是切掉内容）。
+ *   「重活」列**只放按钮**；记录在表格下方的全宽面板里（同一时间只展开一个）。
+ * 窄屏（< sm）：卡片布局，重活面板在卡片内展开（同样是全宽）。
+ *
+ * `expandedId` / `onToggleOps` 由 TasksTab 持有 —— 保证「同一时间只展开一个」。
+ * `appendToken` 变化时新追加的行做一次淡入（首屏不变，避免一进页面就动）。
+ */
+function TaskList({
+  tasks,
+  expandedId,
+  onToggleOps,
+  appendToken,
+}: {
+  tasks: Task[];
+  expandedId: string | null;
+  onToggleOps: (taskId: string) => void;
+  appendToken: number;
+}): React.JSX.Element {
+  /**
+   * 每行的 ops 缓存：`undefined` = 还没请求，`null` = 请求中，数组 = 已有结果。
+   * 放在 TaskList 一层，切展开目标时不用重新请求已经拿过的任务。
+   */
+  const [opsCache, setOpsCache] = useState<Record<string, { ops: TaskOp[] | null; loading: boolean; error?: string }>>({});
+  /** 上一批已知的任务 id（用来判断哪些是"新追加"的行）。 */
+  const prevIdsRef = useRef<Set<string>>(new Set());
+  /**
+   * 本轮需要淡入的 id 集合。
+   *
+   * 用 **state** 而不是 ref：`rowAnim()` 在 render 时读值，而 ref 的更新发生在 effect 里 ——
+   * React 的顺序是 render → effect，所以 ref 永远落后一拍，动画一次都放不出来（实测 freshRows=0）。
+   * 用 state 会在 effect 里触发一次额外 render，那一轮就能读到正确的集合。
+   * effect 只依赖 [tasks, appendToken]，改 freshIds 不会引起循环。
+   */
+  const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const prev = prevIdsRef.current;
+    const next = new Set(tasks.map((t) => t.id));
+    // 首屏（prev 为空）不算新增，避免一进页面整表淡入
+    setFreshIds(prev.size > 0 && appendToken > 0 ? new Set([...next].filter((id) => !prev.has(id))) : new Set());
+    prevIdsRef.current = next;
+  }, [tasks, appendToken]);
+
+  const ensureOps = useCallback((taskId: string): void => {
+    setOpsCache((prev) => {
+      const existing = prev[taskId];
+      // 已经有结果 / 正在加载 → 不发第二次
+      if (existing && (existing.loading || existing.ops !== null)) return prev;
+      void adminApi.taskOps(taskId)
+        .then(({ ops }) => {
+          setOpsCache((now) => ({ ...now, [taskId]: { ops, loading: false } }));
+        })
+        .catch((cause: unknown) => {
+          setOpsCache((now) => ({
+            ...now,
+            [taskId]: { ops: null, loading: false, error: cause instanceof ApiRequestError ? cause.message : '无法加载重活记录' },
+          }));
+        });
+      return { ...prev, [taskId]: { ops: null, loading: true } };
+    });
+  }, []);
+
+  const handleToggle = (taskId: string): void => {
+    const willOpen = expandedId !== taskId;
+    onToggleOps(taskId);
+    if (willOpen) ensureOps(taskId);
+  };
+
+  /** 一行是否该做淡入（新追加的行）。 */
+  const isFresh = (taskId: string): boolean => freshIds.has(taskId);
+
+  const rowAnim = (taskId: string): string =>
+    isFresh(taskId) ? 'task-row-fresh' : '';
+
   return (
     <>
+      {/* ---------- 窄屏：卡片 ---------- */}
       <ul className="flex flex-col gap-3 sm:hidden">
-        {tasks.map((task) => (
-          <li key={task.id} className="rounded-xl border border-line bg-surface p-4">
-            <div className="flex items-start justify-between gap-2">
-              <code className="break-all font-mono text-[12px] text-fg-muted">{task.id}</code>
-              <StatusBadge status={task.status} />
-            </div>
-            <p className="mt-2 break-anywhere text-sm text-fg">{task.prompt}</p>
-            <p className="mt-1.5 text-[12px] text-fg-subtle">
-              {task.type} · {new Date(task.createdAt).toLocaleString('zh-CN')} · token {task.tokensIn + task.tokensOut}
-            </p>
-            <p className="mt-1 text-[12px] text-fg-subtle">
-              沙箱 {formatCpuMs(task.sandboxCpuMs)} agent · {formatCpuMs(task.sandboxVerifyCpuMs)} 验收 · 峰值 {formatBytes(task.sandboxMemPeakBytes)} · 用时 {formatCpuMs(task.sandboxWallMs)}
-            </p>
-            <TaskOps taskId={task.id} />
-          </li>
-        ))}
+        {tasks.map((task) => {
+          const entry = opsCache[task.id];
+          const open = expandedId === task.id;
+          return (
+            <li key={task.id} className={`overflow-hidden rounded-xl border border-line bg-surface ${rowAnim(task.id)}`}>
+              <div className="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <code className="break-all font-mono text-[12px] text-fg-muted">{task.id}</code>
+                  <StatusBadge status={task.status} />
+                </div>
+                <p className="mt-2 break-anywhere text-sm text-fg">{task.prompt}</p>
+                <p className="mt-1.5 text-[12px] text-fg-subtle">
+                  {task.type} · {new Date(task.createdAt).toLocaleString('zh-CN')} · token {task.tokensIn + task.tokensOut}
+                </p>
+                <p className="mt-1 text-[12px] text-fg-subtle">
+                  沙箱 {formatCpuMs(task.sandboxCpuMs)} agent · {formatCpuMs(task.sandboxVerifyCpuMs)} 验收 · 峰值{' '}
+                  {formatBytes(task.sandboxMemPeakBytes)} · 用时 {formatCpuMs(task.sandboxWallMs)}
+                </p>
+                <button
+                  type="button"
+                  className={buttonClass('ghost', 'mt-2 px-2 py-1 text-[12px]')}
+                  aria-expanded={open}
+                  aria-controls={open ? `ops-panel-${task.id}` : undefined}
+                  onClick={() => handleToggle(task.id)}
+                >
+                  {open ? '收起重活' : entry?.ops === null || entry?.ops === undefined ? '展开重活' : `${entry.ops.length} 条重活`}
+                </button>
+              </div>
+              {/* issue #38：面板在全宽容器里展开（grid-rows 过渡，不动 height） */}
+              <div className={`task-ops-collapse ${open ? 'is-open' : ''}`} aria-hidden={!open}>
+                <div className="task-ops-collapse-inner">
+                  {open ? (
+                    <TaskOpsPanel
+                      task={task}
+                      ops={entry?.ops ?? null}
+                      loading={entry?.loading ?? false}
+                      error={entry?.error}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </li>
+          );
+        })}
       </ul>
 
-      <div className="hidden overflow-hidden rounded-xl border border-line sm:block">
-        <table className="w-full border-collapse text-sm">
+      {/* ---------- 桌面：表格 ---------- */}
+      <div className="hidden overflow-x-auto rounded-xl border border-line sm:block">
+        <table className="w-full min-w-[64rem] table-fixed border-collapse text-sm">
           <thead className="bg-surface-2 text-left text-[13px] text-fg-muted">
             <tr>
-              <th scope="col" className="px-4 py-2.5 font-medium">任务</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">状态</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">类型</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">tokens</th>
-              <th scope="col" className="px-4 py-2.5 font-medium" title="agent 阶段 CPU（写代码、等模型）">CPU agent</th>
-              <th scope="col" className="px-4 py-2.5 font-medium" title="验收阶段 CPU（截图 / 转 PDF / 渲染）">CPU 验收</th>
-              <th scope="col" className="px-4 py-2.5 font-medium" title="cgroup memory.peak">内存峰值</th>
-              <th scope="col" className="px-4 py-2.5 font-medium" title="任务 wall time">用时</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">创建时间</th>
-              <th scope="col" className="px-4 py-2.5 font-medium" title="每一次重活的实测占用（issue #115）">重活</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.task}`}>任务</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.status}`}>状态</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.type}`}>类型</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium tabular-nums ${TASK_COL_WIDTHS.tokens}`}>tokens</th>
+              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuAgent}`} title="agent 阶段 CPU（写代码、等模型）">CPU agent</th>
+              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuVerify}`} title="验收阶段 CPU（截图 / 转 PDF / 渲染）">CPU 验收</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.mem}`} title="cgroup memory.peak">内存峰值</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.wall}`} title="任务 wall time">用时</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.created}`}>创建时间</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.ops}`} title="每一次重活的实测占用（issue #115）">重活</th>
             </tr>
           </thead>
           <tbody>
-            {tasks.map((task) => (
-              <tr key={task.id} className="border-t border-line">
-                <td className="max-w-[22rem] px-4 py-2.5">
-                  <p className="truncate text-fg">{task.prompt}</p>
-                  <code className="font-mono text-[11px] text-fg-subtle">{task.id}</code>
-                </td>
-                <td className="px-4 py-2.5">
-                  <StatusBadge status={task.status} />
-                </td>
-                <td className="px-4 py-2.5 text-fg-muted">{task.type}</td>
-                <td className="px-4 py-2.5 tabular-nums text-fg-muted">{task.tokensIn + task.tokensOut}</td>
-                <td className="px-4 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxCpuMs)}</td>
-                <td className="px-4 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxVerifyCpuMs)}</td>
-                <td className="px-4 py-2.5 tabular-nums text-fg-muted">{formatBytes(task.sandboxMemPeakBytes)}</td>
-                <td className="px-4 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxWallMs)}</td>
-                <td className="px-4 py-2.5 text-fg-muted">{new Date(task.createdAt).toLocaleString('zh-CN')}</td>
-                <td className="px-4 py-2.5">
-                  <TaskOps taskId={task.id} compact />
-                </td>
-              </tr>
-            ))}
+            {tasks.map((task) => {
+              const entry = opsCache[task.id];
+              const open = expandedId === task.id;
+              return (
+                <Fragment key={task.id}>
+                  <tr className={`border-t border-line task-row ${rowAnim(task.id)} ${open ? 'is-expanded' : ''}`}>
+                    <td className="px-3 py-2.5">
+                      <p className="truncate text-fg" title={task.prompt}>{task.prompt}</p>
+                      <code className="block truncate font-mono text-[11px] text-fg-subtle">{task.id}</code>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <StatusBadge status={task.status} />
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{task.type}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{task.tokensIn + task.tokensOut}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxCpuMs)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxVerifyCpuMs)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatBytes(task.sandboxMemPeakBytes)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxWallMs)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{new Date(task.createdAt).toLocaleString('zh-CN')}</td>
+                    {/* 「重活」列只放按钮：记录不在这里铺开（issue #38） */}
+                    <td className="px-3 py-2.5">
+                      <button
+                        type="button"
+                        className={buttonClass('ghost', 'px-2 py-1 text-[12px]')}
+                        aria-expanded={open}
+                        aria-controls={open ? `ops-panel-${task.id}` : undefined}
+                        onClick={() => handleToggle(task.id)}
+                      >
+                        <span className="whitespace-nowrap">
+                          {open ? '收起' : entry?.ops === null || entry?.ops === undefined ? '展开' : `${entry.ops.length} 条`}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                  {/*
+                    全宽面板：单独一行 colSpan=10，放在表格内部（issue #38 要求「表格下方」）。
+                    用隐藏行 + grid-rows 过渡，避免展开/收起时表格高度突变（不动 height 属性）。
+                  */}
+                  <tr className="border-0">
+                    <td colSpan={10} className="p-0">
+                      <div className={`task-ops-collapse ${open ? 'is-open' : ''}`} aria-hidden={!open}>
+                        <div className="task-ops-collapse-inner">
+                          {open ? (
+                            <TaskOpsPanel
+                              task={task}
+                              ops={entry?.ops ?? null}
+                              loading={entry?.loading ?? false}
+                              error={entry?.error}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

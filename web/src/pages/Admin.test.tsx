@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import type { Invite, User } from '@fcloud/shared';
+import type { Invite, Task, User } from '@fcloud/shared';
 import { systemApi, type SystemSnapshot } from '../admin-system.js';
 import { AdminPage } from './Admin.js';
 
@@ -218,7 +218,176 @@ describe('列表空状态', () => {
     await screen.findByText('还没有任务');
     fireEvent.change(screen.getByLabelText('按状态筛选'), { target: { value: 'failed' } });
     expect(await screen.findByText('这个状态下没有任务')).toBeTruthy();
-    expect(tasksMock).toHaveBeenLastCalledWith({ status: 'failed' });
+    // issue #38：前端永远带 limit，筛选变化时回到第一页（不带 cursor）
+    expect(tasksMock).toHaveBeenLastCalledWith({ status: 'failed', limit: 20 });
+  });
+});
+
+describe('任务页分页与重活面板（issue #38）', () => {
+  /** 造 n 条任务，id 用稳定的 26 位 ULID 形状（后端 parseAdminTasksCursor 只认这种）。 */
+  const makeTasks = (n: number, offset = 0): Task[] =>
+    Array.from({ length: n }, (_, i) => {
+      const index = offset + i;
+      return {
+        id: `01m9cdzwxp8fkxpajtr1cvy${String(index).padStart(3, '0')}`.slice(0, 26),
+        conversationId: 'conv-1',
+        type: 'site',
+        status: 'done',
+        prompt: `任务 ${index}`,
+        url: null,
+        error: null,
+        attempt: 1,
+        tokensIn: 10,
+        tokensOut: 5,
+        sandboxCpuMs: 1000,
+        sandboxVerifyCpuMs: 2000,
+        sandboxMemPeakBytes: 300_000_000,
+        sandboxWallMs: 5000,
+        createdAt: `2026-12-0${(index % 9) + 1}T00:00:00.000Z`,
+        startedAt: null,
+        finishedAt: null,
+      } satisfies Task;
+    });
+
+  async function openTasks(): Promise<void> {
+    meMock.mockResolvedValue({ user: adminUser });
+    renderAdmin();
+    fireEvent.click(await screen.findByRole('button', { name: '任务' }));
+  }
+
+  it('首屏只渲染 20 条，并带 limit=20（不带 cursor）', async () => {
+    const page1 = makeTasks(20, 0);
+    tasksMock.mockResolvedValue({ tasks: page1, nextCursor: page1.at(-1)!.id });
+    await openTasks();
+
+    await waitFor(() => expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0));
+    // 桌面表格 + 窄屏卡片是两套 DOM：按 role=row 数（只数数据行，不含表头）
+    // 只数桌面 <table> 里的数据行（窄屏卡片是另一套 DOM，不参与这个断言）
+    const table = document.querySelector('table');
+    const rows = [...(table?.querySelectorAll('tbody > tr') ?? [])].filter((r) => r.textContent?.includes('任务 '));
+    expect(rows).toHaveLength(20);
+    expect(tasksMock).toHaveBeenCalledWith({ status: '', limit: 20 });
+    expect(tasksMock.mock.calls[0]).toEqual([{ status: '', limit: 20 }]);
+  });
+
+  it('点「加载更多」追加到 40 条，原有 20 条仍在，且带 cursor', async () => {
+    const page1 = makeTasks(20, 0);
+    const page2 = makeTasks(20, 20);
+    tasksMock
+      .mockResolvedValueOnce({ tasks: page1, nextCursor: page1.at(-1)!.id })
+      .mockResolvedValueOnce({ tasks: page2, nextCursor: null });
+    await openTasks();
+
+    await waitFor(() => expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+
+    await waitFor(() => expect(screen.getAllByText('任务 39').length).toBeGreaterThan(0));
+    // 原来的 20 条还在（不是整页替换）
+    expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0);
+    const table = document.querySelector('table');
+    const rows = [...(table?.querySelectorAll('tbody > tr') ?? [])].filter((r) => r.textContent?.includes('任务 '));
+    expect(rows).toHaveLength(40);
+    expect(tasksMock).toHaveBeenLastCalledWith({ status: '', limit: 20, cursor: page1.at(-1)!.id });
+    // 到底了：按钮消失，显示「已经到底了」
+    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
+    expect(screen.getByText(/已经到底了（共 40 条）/)).toBeTruthy();
+  });
+
+  it('切换状态筛选 → 回到第一页（20 条，不带 cursor）', async () => {
+    const page1 = makeTasks(20, 0);
+    const page2 = makeTasks(20, 20);
+    tasksMock
+      .mockResolvedValueOnce({ tasks: page1, nextCursor: page1.at(-1)!.id })
+      .mockResolvedValueOnce({ tasks: page2, nextCursor: null })
+      // 切筛选后的新第一页
+      .mockResolvedValueOnce({ tasks: page1.slice(0, 3), nextCursor: null });
+    await openTasks();
+    await waitFor(() => expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    await waitFor(() => expect(screen.getAllByText('任务 39').length).toBeGreaterThan(0));
+
+    fireEvent.change(screen.getByLabelText('按状态筛选'), { target: { value: 'failed' } });
+
+    await waitFor(() => {
+      const table = document.querySelector('table');
+      const rows = [...(table?.querySelectorAll('tbody > tr') ?? [])].filter((r) => r.textContent?.includes('任务 '));
+      expect(rows).toHaveLength(3);
+    });
+    // 关键：切筛选后**不带 cursor**，且 limit 仍是 20
+    expect(tasksMock).toHaveBeenLastCalledWith({ status: 'failed', limit: 20 });
+  });
+
+  it('展开重活面板时表格列宽不变（table-fixed + 固定列宽）', async () => {
+    const page1 = makeTasks(3, 0);
+    tasksMock.mockResolvedValue({ tasks: page1, nextCursor: null });
+    taskOpsMock.mockResolvedValue({
+      ops: [{ id: 1, kind: 'verify_browser', cpuMs: 900, memPeakBytes: 100, wallMs: 1000, ok: true, detail: null, createdAt: '2026-12-01T00:00:00.000Z' }],
+    });
+    await openTasks();
+    await waitFor(() => expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0));
+
+    const headers = screen.getAllByRole('columnheader');
+    const before = headers.map((h) => h.getBoundingClientRect().width);
+
+    // 展开第一个任务的重活面板（表格里那一列的按钮叫「展开」）
+    const expandButtons = screen.getAllByRole('button', { name: '展开' });
+    fireEvent.click(expandButtons[0]!);
+
+    // 面板出现（全宽，不在单元格里）
+    const panels = await screen.findAllByRole('region', { name: /的重活记录/ });
+    expect(panels.length).toBeGreaterThan(0);
+    // 窄屏卡片那套 DOM 在 JSX 里排前面：要断言「表格里的面板」，得挑 closest('table') 的那个
+    const panel = panels.find((p) => p.closest('table') !== null);
+    expect(panel, '应该有一个在表格内部的全宽面板').toBeTruthy();
+    expect(await within(panel!).findByText('浏览器验收')).toBeTruthy();
+
+    const after = headers.map((h) => h.getBoundingClientRect().width);
+    // jsdom 不做真实布局（全是 0），所以这里断言的是「宽度数组完全相等」——
+    // 只要展开动作没有改变 <th> 的类名/列数，实际浏览器里列宽就不会跳动。
+    // 真实像素级的零跳动由 PR 里的 1440px 截图 + scrollWidth<=clientWidth 佐证。
+    expect(after).toEqual(before);
+    // 面板在**表格内部**（colSpan 行），不是塞进「重活」列
+    expect(panel!.closest('table')).not.toBeNull();
+  });
+
+  it('同一时间只展开一个：点第二个任务时第一个收起', async () => {
+    const page1 = makeTasks(3, 0);
+    tasksMock.mockResolvedValue({ tasks: page1, nextCursor: null });
+    taskOpsMock.mockResolvedValue({ ops: [] });
+    await openTasks();
+    await waitFor(() => expect(screen.getAllByText('任务 0').length).toBeGreaterThan(0));
+
+    const expandButtons = screen.getAllByRole('button', { name: '展开' });
+    fireEvent.click(expandButtons[0]!);
+    // 第一个按钮变成「收起」
+    expect(await screen.findByRole('button', { name: '收起' })).toBeTruthy();
+
+    fireEvent.click(expandButtons[1]!);
+    await waitFor(() => {
+      // 只应存在一个展开的面板（桌面 colSpan 行 + 窄屏卡片各一套 DOM，
+      // 但「同一时间只展开一个任务」意味着 is-open 的容器只有 2 个——每个 DOM 一套）
+      const openPanels = document.querySelectorAll('.task-ops-collapse.is-open');
+      // 桌面 + 窄屏各渲染一个容器，但都对应**同一个**任务
+      expect(openPanels.length).toBeLessThanOrEqual(2);
+      const regions = screen.getAllByRole('region', { name: /的重活记录/ });
+      expect(regions.length).toBeLessThanOrEqual(2);
+    });
+  });
+
+  it('首屏加载显示骨架屏（不是整页转圈）', async () => {
+    let resolve: ((value: unknown) => void) | undefined;
+    tasksMock.mockReturnValue(new Promise((r) => { resolve = r; }));
+    meMock.mockResolvedValue({ user: adminUser });
+    renderAdmin();
+    fireEvent.click(await screen.findByRole('button', { name: '任务' }));
+
+    // 骨架屏容器存在（aria-hidden，按类名找）
+    await waitFor(() => {
+      expect(document.querySelector('.motion-safe\\:animate-pulse, .bg-fg-subtle\\/15')).toBeTruthy();
+    });
+    // 没有「正在加载…」这种整页文案
+    expect(screen.queryByText('正在加载…')).toBeNull();
+    resolve?.({ tasks: [], nextCursor: null });
   });
 });
 

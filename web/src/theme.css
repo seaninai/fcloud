@@ -41,6 +41,17 @@
   --fc-nav: rgba(247, 245, 240, 0.82);
 
   color-scheme: light;
+
+  /*
+   * 动效 token（issue #38）：
+   *   --fc-ease-standard —— 标准缓动（快出慢入，和首页/工作台的手感一致）
+   *   --fc-dur-fast / --fc-dur-base / --fc-dur-slow —— 120 / 200 / 320ms
+   * 用法上只动 transform / opacity / grid-template-rows，不动 height / top / margin。
+   */
+  --fc-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --fc-dur-fast: 120ms;
+  --fc-dur-base: 200ms;
+  --fc-dur-slow: 320ms;
 }
 
 .dark {
@@ -204,6 +215,75 @@
 }
 .dark .eyebrow-gold {
   color: var(--fc-gold);
+}
+
+/* ---------- issue #38：管理后台任务页的动效 ---------- */
+
+/*
+ * 展开/收起重活面板。
+ *
+ * 用 `grid-template-rows: 0fr → 1fr` 而不是动 `height`：
+ *   - height 过渡需要知道具体像素值（内容异步加载时高度会变，动画会抖）；
+ *   - grid-rows 的 0fr → 1fr 是由浏览器按内容算的，内容变化也能自然过渡；
+ *   - 只动 grid-template-rows 与 opacity（都可合成/低成本），不动 layout 属性之外的其它量。
+ * 子项必须 `min-height: 0`，否则 0fr 时内容会把行撑开。
+ */
+.task-ops-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--fc-ease-standard, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity 160ms var(--fc-ease-standard, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.task-ops-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.task-ops-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/*
+ * 「加载更多」追加的新行淡入：opacity + translateY(4px)，120–200ms。
+ * 首屏不用（否则一进页面整表在动）。
+ */
+.task-row-fresh {
+  animation: fc-row-in 180ms var(--fc-ease-standard, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+@keyframes fc-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * 表格行的 hover：极淡的背景提亮（不是整行变色，也不改字色）。
+ * 用 surface-2 的半透明版本，深浅两套主题都自然。
+ */
+.task-row:hover {
+  background: color-mix(in srgb, var(--fc-surface-2) 55%, transparent);
+}
+
+/* 展开面板期间，被展开的行给一个更淡的底，帮助用户对上「这行对应的面板」 */
+.task-row.is-expanded {
+  background: color-mix(in srgb, var(--fc-gold) 6%, transparent);
+}
+
+/* prefers-reduced-motion：面板直接出现/消失，新行不淡入（issue #38 第 5 条） */
+@media (prefers-reduced-motion: reduce) {
+  .task-ops-collapse {
+    transition: none;
+  }
+  .task-row-fresh {
+    animation: none;
+  }
 }
 
 /* F✓C 标志：颜色跟随主题（浅色时用深金，深色时用亮金） */
