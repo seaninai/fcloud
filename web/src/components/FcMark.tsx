@@ -1,39 +1,43 @@
-// F✓C 标志（换用 FinalCheck 客户端图标：完整圆环 + 环内对勾 + 左侧 F）。
-// 抽成组件是为了让 SiteHeader 和 favicon 用同一份路径数据，不各写一遍。
+// F✓C 标志 —— 直接采用 FinalCheck 官网（https://finalcheck.cncloud.uk/）的官方矢量源
+// （/favicon.svg 与 /logo.svg 内容相同，512×512 画布）。
 //
-// 几何参照 desktop/build/icon.png（512×512 画布）：F 竖笔在左侧、圆环占右侧大半、
-// 对勾落在圆环中心。这里只取线条部分，viewBox 裁到内容边界，供无底色的顶栏使用；
-// 副作用是描边比例比旧版更粗（与原图标一致）。
+// 关键几何：F 在左侧；C 是「开口朝右」的弧，对勾落在开口里（= Final Check）。
+// 上一版把它画成完整封闭圆环，是从 client icon.png 栅格图目视判读错了 —— 官方是开口 C。
+//
+// 抽成组件是为了让 SiteHeader / 工作台 / favicon / index.html 用同一份路径数据。
 
-/** 标志的路径（viewBox 80 100 430 340）。favicon 也引用这份常量。 */
-export const FC_MARK_PATHS = [
-  'M118 400 V196 q0 -58 58 -58 H204',
-  'M118 286 H186',
-  'M288 266 L324 302 L398 226',
+/** F：竖笔 + 横笔（官方坐标）。 */
+export const FC_MARK_F = [
+  'M140 362 V196 q0 -44 44 -44 H226',
+  'M140 258 H208',
 ] as const;
 
-/** 圆环单独列出来：favicon 需要用 <circle> 才能保证正圆。 */
-export const FC_MARK_RING = { cx: 338, cy: 268, r: 132 } as const;
+/** C：开口朝右的弧 + 开口里的对勾（官方坐标）。 */
+export const FC_MARK_C = 'M392 200 A88 88 0 1 0 374 338';
+export const FC_MARK_CHECK = 'M356 272 L384 300 L436 240';
 
-export const FC_MARK_VIEWBOX = '80 100 430 340';
+/** 内容包围盒（官方 g 的 translate(-14 0) 之后再收一点，供无底色顶栏使用）。 */
+export const FC_MARK_VIEWBOX = '96 122 372 270';
 
-/** 各段描边宽度（按原图标比例，相对上面 430×340 的 viewBox）。 */
-export const FC_MARK_STROKE = { f: 54, ring: 48, check: 44 } as const;
+/** 官方描边宽度（512 画布上是 30，这里等比放大到上面的 viewBox）。 */
+export const FC_MARK_STROKE = 33;
+
+/** 官网的金色渐变（三档：#f0d29c → #d9a95c → #b8843e）。 */
+export const FC_MARK_GOLD = '#d9a95c';
 
 export function FcMark({ className = 'h-6 w-6' }: { className?: string }): React.JSX.Element {
   return (
     <svg viewBox={FC_MARK_VIEWBOX} className={`fc-mark ${className}`} aria-hidden="true" fill="none">
-      <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-        {/* F：竖笔 + 横笔 */}
-        <path d={FC_MARK_PATHS[0]} strokeWidth={FC_MARK_STROKE.f} />
-        <path d={FC_MARK_PATHS[1]} strokeWidth={FC_MARK_STROKE.f} />
-        {/* C：完整圆环 */}
-        <circle
-          cx={FC_MARK_RING.cx} cy={FC_MARK_RING.cy} r={FC_MARK_RING.r}
-          strokeWidth={FC_MARK_STROKE.ring}
-        />
-        {/* ✓：环内对勾 */}
-        <path d={FC_MARK_PATHS[2]} strokeWidth={FC_MARK_STROKE.check} />
+      <g
+        stroke="currentColor"
+        strokeWidth={FC_MARK_STROKE}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        transform="translate(-14 0)"
+      >
+        {FC_MARK_F.map((d) => <path key={d} d={d} />)}
+        <path d={FC_MARK_C} />
+        <path d={FC_MARK_CHECK} />
       </g>
     </svg>
   );
@@ -43,28 +47,33 @@ export function FcMark({ className = 'h-6 w-6' }: { className?: string }): React
 export const SITE_TITLE = 'fcloud — 说一句话，得到一个验收过的网站';
 
 /**
- * favicon 的 SVG 源码（深色底 + 鎏金标志）。
- * 用 data URL 内联到 <link rel="icon">，避免多一个静态文件请求。
- * 颜色写死：#111113 底、#d6a85c 描边（深色主题下的金，放在深底上对比度最好）。
- * 几何与 FcMark 一致，按 512 画布缩放（scale ≈ 0.138，translate 抵消 viewBox 偏移）。
+ * favicon 的 SVG 源码 —— 与 FinalCheck 官网 /favicon.svg 同款：
+ * 圆角深底（竖向渐变 #2a2a30→#151518）+ 左上柔光 + 1px 内描边 + 鎏金标志。
+ * 用 data URL 内联到 <link rel="icon">，省一个静态文件请求。
+ * 这里用「静态金色」代替官网的三档渐变：16px 下渐变几乎看不出来，纯色反而更清晰。
  */
 export function faviconDataUrl(): string {
-  const scale = 0.138;
-  const offsetX = -80 * scale + 5;
-  const offsetY = -100 * scale + 4;
-  const strokeF = FC_MARK_STROKE.f * scale;
-  const strokeRing = FC_MARK_STROKE.ring * scale;
-  const strokeCheck = FC_MARK_STROKE.check * scale;
-  const paths = [
-    `<path d="${FC_MARK_PATHS[0]}" stroke="#d6a85c" stroke-width="${strokeF}" stroke-linecap="round" stroke-linejoin="round"/>`,
-    `<path d="${FC_MARK_PATHS[1]}" stroke="#d6a85c" stroke-width="${strokeF}" stroke-linecap="round" stroke-linejoin="round"/>`,
-    `<circle cx="${FC_MARK_RING.cx}" cy="${FC_MARK_RING.cy}" r="${FC_MARK_RING.r}" stroke="#d6a85c" stroke-width="${strokeRing}" stroke-linecap="round"/>`,
-    `<path d="${FC_MARK_PATHS[2]}" stroke="#d6a85c" stroke-width="${strokeCheck}" stroke-linecap="round" stroke-linejoin="round"/>`,
-  ].join('');
+  const stroke = FC_MARK_STROKE;
+  const mark =
+    FC_MARK_F.map((d) => `<path d="${d}"/>`).join('') +
+    `<path d="${FC_MARK_C}"/><path d="${FC_MARK_CHECK}"/>`;
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
-    `<rect width="64" height="64" rx="12" fill="#111113"/>` +
-    `<g transform="translate(${offsetX.toFixed(2)} ${offsetY.toFixed(2)}) scale(${scale})" fill="none">${paths}</g>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` +
+    `<defs>` +
+    `<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0" stop-color="#2a2a30"/><stop offset="1" stop-color="#151518"/>` +
+    `</linearGradient>` +
+    `<radialGradient id="glow" cx="0.3" cy="0.15" r="0.9">` +
+    `<stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>` +
+    `<stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>` +
+    `</radialGradient>` +
+    `</defs>` +
+    `<rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>` +
+    `<rect x="16" y="16" width="480" height="480" rx="112" fill="url(#glow)"/>` +
+    `<rect x="17.5" y="17.5" width="477" height="477" rx="110.5" fill="none" ` +
+    `stroke="#ffffff" stroke-opacity="0.09" stroke-width="3"/>` +
+    `<g fill="none" stroke="${FC_MARK_GOLD}" stroke-width="${stroke}" ` +
+    `stroke-linecap="round" stroke-linejoin="round" transform="translate(-14 0)">${mark}</g>` +
     `</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
