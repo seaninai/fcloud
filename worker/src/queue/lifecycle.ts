@@ -34,6 +34,8 @@ import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
 import { MAX_TASK_ATTEMPTS } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
 import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
+import { prepareReviewBaseline } from '../tools/review-baseline.js';
+import { WORKSPACE } from '../sandbox/paths.js';
 import { verifyFailureDetail } from '../verify/report.js';
 import { toolsForTask } from '../tools/index.js';
 import {
@@ -487,6 +489,22 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
       const restored = await deps.store.restoreSourceArchive(sandbox, { conversationId: task.conversationId });
       if (restored) await progress.log('已从 src 恢复上一轮的源码');
+
+      // issue #32：给 review_diff 准备一个基线快照（在 /tmp，不进 /workspace）。
+      //
+      // 为什么必须在**这里**做：沙箱的 /workspace 是空目录、不是 git 仓库，agent 从零写文件。
+      // review_diff 要能看出「这一轮改了什么」，就得有一个「agent 动手之前」的提交作为 base。
+      // 恢复上一轮源码之后做，正好把「上一轮的成果」算进基线 —— 这一轮新写的才算改动。
+      //
+      // **失败绝不影响任务**：沙箱里没有 git / 权限不对都只是「这次没有基线」，
+      // review_diff 会照常返回「不是 git 仓库」，与没接这个能力时一致。
+      const baseline = await prepareReviewBaseline(sandbox, { workTree: WORKSPACE })
+        .catch((e: Error) => ({ ok: false as const, reason: e.message }));
+      if (baseline.ok) {
+        logger.info(`任务 ${taskId} 已建立 review_diff 基线快照`);
+      } else {
+        logger.warn(`任务 ${taskId} 建立 review_diff 基线失败（工具仍可用，只是看不到改动）：${baseline.reason}`);
+      }
 
       // issue #110 第 2 步：t0 —— agent 开始前的 cgroup 采样基线。
       // 这一步只读两个文件；失败按「读不到」处理（绝不打断任务）。

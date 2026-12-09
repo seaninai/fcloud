@@ -1,8 +1,9 @@
-// 工具层：read_file / write_file / edit_file / list_dir / grep / exec / web_fetch / web_search / render_video。
+// 工具层：read_file / write_file / edit_file / list_dir / grep / exec / web_fetch / web_search / render_video / review_diff。
 // 文件与命令工具移植自 FinalCheck desktop/src/main/agent-tools.mjs + src/fs-tools.mjs + src/fs-find.mjs，
 // **只通过 Sandbox 接口执行**（docs/CONTRACTS.md §9），不碰 worker 本机的文件系统；
 // web_fetch / web_search 移植自 FinalCheck desktop/src/main/web-tools.mjs（Apache-2.0），
 // 在 worker 进程里直连公网，带 SSRF 防护与重定向复检。
+// review_diff 移植自 FinalCheck src/review-diff.mjs（issue #32），只读 git diff。
 import { posix } from 'node:path';
 import type { ExecResult, Sandbox, TaskType } from '@fcloud/shared';
 import type { ToolSchema } from '../llm/types.js';
@@ -10,6 +11,7 @@ import type { SandboxSample } from '../sandbox/usage.js';
 import { isHeavyExec, type OpKind, type OpMetrics } from '../agent/ops.js';
 import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
 import { webFetch, webSearch } from '@fcloud/web-tools';
+import { reviewDiffTool } from './review-diff-tool.js';
 
 export interface ToolContext {
   sandbox: Sandbox;
@@ -835,10 +837,26 @@ export const AGENT_TOOLS: AgentTool[] = [
   webFetchTool,
   webSearchTool,
   renderVideoTool,
+  reviewDiffTool,
 ];
 
-/** 除 render_video 以外的「通用」工具。 */
-const GENERAL_TOOLS: AgentTool[] = [readFileTool, writeFileTool, editFileTool, listDirTool, grepTool, execTool, webFetchTool, webSearchTool];
+/**
+ * 除 render_video 以外的「通用」工具（含 review_diff：所有产出代码的任务都用得上）。
+ *
+ * review_diff 是只读的（只跑 git diff），放通用清单里没有风险；它的 schema 很小，
+ * 不像 render_video 那样白占 token。
+ */
+const GENERAL_TOOLS: AgentTool[] = [
+  readFileTool,
+  writeFileTool,
+  editFileTool,
+  listDirTool,
+  grepTool,
+  execTool,
+  webFetchTool,
+  webSearchTool,
+  reviewDiffTool,
+];
 
 /**
  * 按任务类型给工具清单（issue #114 审查意见）。

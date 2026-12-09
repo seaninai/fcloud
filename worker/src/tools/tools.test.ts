@@ -15,9 +15,21 @@ import { createFakeSandbox } from '../test-support/fakes.js';
 const ctx = (sandbox: Sandbox) => ({ sandbox });
 
 describe('工具清单', () => {
-  it('issue #4 要求的 6 个工具 + 联网 + issue #114 的 render_video 都在，且路径限制在 /workspace', () => {
+  it('issue #4 要求的 6 个工具 + 联网 + issue #114 的 render_video + issue #32 的 review_diff 都在，且路径限制在 /workspace', () => {
     const names = TOOL_SCHEMAS.map((s) => s.function.name);
-    expect(names).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'render_video']);
+    expect(names).toEqual([
+      'read_file',
+      'write_file',
+      'edit_file',
+      'list_dir',
+      'grep',
+      'exec',
+      'web_fetch',
+      'web_search',
+      'render_video',
+      // issue #32：只读改动审查（git diff + 确定性文本规则）
+      'review_diff',
+    ]);
     for (const name of names) expect(findTool(name)).toBeDefined();
   });
 });

@@ -184,13 +184,16 @@ describe('toolsForTask（issue #114 审查意见：render_video 只给视频任�
   const names = (type: Parameters<typeof toolsForTask>[0]): string[] =>
     toolsForTask(type).map((tool) => tool.schema.function.name);
 
-  it('视频任务带 render_video', () => {
-    expect(names('video')).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'render_video']);
+  it('视频任务带 render_video，也带 review_diff（issue #32 进通用清单）', () => {
+    expect(names('video')).toEqual([
+      'read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec',
+      'web_fetch', 'web_search', 'review_diff', 'render_video',
+    ]);
   });
 
-  it('其他任务带 8 个通用工具（含联网），schemas 里没有 render_video', () => {
+  it('其他任务带 9 个通用工具（含联网 + review_diff），schemas 里没有 render_video', () => {
     for (const type of ['site', 'slides', 'review', 'docx', 'xlsx'] as const) {
-      expect(names(type), type).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search']);
+      expect(names(type), type).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'review_diff']);
       expect(names(type), type).not.toContain('render_video');
     }
   });
