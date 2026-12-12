@@ -35,7 +35,7 @@ describe('k8s 沙箱 Pod 规格', () => {
     const profiledPod = buildSandboxPod({ name: 'x', taskId: 'x', profile, image: 'i', maxLifetimeSeconds: 1 }) as any;
     expect(profiledPod.metadata.labels['fcloud.profile']).toBe(profile);
     expect(profiledPod.spec.containers[0].resources).toEqual({
-      requests: { cpu: '100m', memory: '256Mi', 'ephemeral-storage': '256Mi' },
+      requests: { cpu: '100m', memory: '64Mi', 'ephemeral-storage': '256Mi' },
       limits: { cpu, memory, 'ephemeral-storage': ephemeral },
     });
     expect(profiledPod.spec.volumes).toEqual([

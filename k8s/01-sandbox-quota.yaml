@@ -1,6 +1,13 @@
-# 沙箱资源上限：所有沙箱 limits 加起来最多 3Gi 内存 / 3 核，最多 6 个 Pod
-# 压测（L2/L3/视频复测）结论：6 并发是 2 核 4G 节点的平衡点；limits 允许超卖 CPU，
-# 实际受内存约束（每个沙箱 request 256Mi）
+# 沙箱资源上限（削峰第 3 步，3.3.0 起）：最多 10 个 Pod，limits 合计 6Gi 内存 / 6 核。
+#
+# 为什么敢超卖（limits 合计 6Gi > 节点给沙箱留的约 2Gi）：
+#   - 逐秒内存画像：沙箱等模型回复时几乎不占内存，峰值只出现在截图 / 转 PDF / 构建 / 渲染这些重活里；
+#   - 重活已由「重活令牌」按内存限流（6 份 ≈ 1.5Gi，见 k8s/20-app-config.yaml 的 HEAVY_*）；
+#   - 3.2.0 的 6 并发压测：配额预留 3Gi 已满，实际所有沙箱合计峰值只有 962Mi。
+#   详见 docs/OPTIMIZATION-NOTES.md 第 7、8 条。
+# 每个沙箱 request 64Mi（k8s-spec.ts 的 SANDBOX_MEMORY_REQUEST），limit 不变（512Mi / 渲染 1536Mi）：
+# 单个沙箱失控仍由它自己的 limit 兜底；节点真吃紧时 request 低的 Burstable Pod 先被驱逐。
+# 改这里时一起改 WORKER_PREFETCH（k8s/20-app-config.yaml）。
 # 配额满了 worker 创建沙箱会失败 → 任务回队列等待
 apiVersion: v1
 kind: ResourceQuota
@@ -9,11 +16,11 @@ metadata:
   namespace: fcloud-sandbox
 spec:
   hard:
-    pods: "6"
+    pods: "10"
     requests.cpu: "1500m"
-    requests.memory: 3072Mi
-    limits.cpu: "3000m"
-    limits.memory: 3072Mi
+    requests.memory: 1024Mi
+    limits.cpu: "6000m"
+    limits.memory: 6144Mi
 ---
 # 没写 resources 的容器自动套用这里的默认值；单个容器最多 1.5Gi（视频渲染）
 apiVersion: v1
@@ -29,7 +36,7 @@ spec:
         memory: 512Mi
       defaultRequest:   # 默认 request
         cpu: "100m"
-        memory: 256Mi
+        memory: 64Mi
       max:
         cpu: "1500m"
         memory: 1536Mi

@@ -34,7 +34,8 @@ data:
   # build 沙箱 500m/512Mi → 同时最多 6 个。这个值必须 ≤ 沙箱上限；改它时一起看
   # k8s/01-sandbox-quota.yaml。（office 1Gi / render 1.5Gi 占得更多，混合时容量更紧，
   # 多领的任务会原地等容量、不丢位置，但会白占着消息、拉长排队感知时间。）
-  WORKER_PREFETCH: "6"
+  # 3.3.0：随沙箱上限一起从 6 提到 10（worker 本身 6 并发时峰值约 72Mi，limit 384Mi 够用）。
+  WORKER_PREFETCH: "10"
   # 容量不足时的退避与上限（issue #109，不写则用 worker 默认值）：
   #   WORKER_CAPACITY_RETRY_BASE_MS=5000 / WORKER_CAPACITY_RETRY_MAX_MS=30000
   #   WORKER_CAPACITY_MAX_WAIT_MS=1800000（30 分钟，超过才放回 retry 队列）

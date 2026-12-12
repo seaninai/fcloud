@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.3.0 — 2026-12-12
+
+### 中文
+- **削峰第 3 步：降低预留、放宽配额**。沙箱内存 request 256Mi → 64Mi；配额从 6 个沙箱 / 3Gi / 3 核放宽到 **10 个 / 6Gi / 6 核**；`WORKER_PREFETCH` 6 → 10。每个沙箱的 limit 不变。
+- 依据是 3.2.0 的 6 并发压测：配额预留满了 3Gi，所有沙箱实际合计只用了 962Mi，PPT 和 Word 却白白排队了 4–6 分钟。重活由令牌按内存限流，所以可以超卖。
+- 优化笔记（中英）补上第 7 条的压测数据，新增第 8 条，并附图。
+
+### English
+- **Peak shaving, step 3: lower requests and raise the quota.** Sandbox memory request 256Mi → 64Mi; the quota goes from 6 sandboxes / 3Gi / 3 cores to **10 / 6Gi / 6 cores**; `WORKER_PREFETCH` 6 → 10. Per-sandbox limits are unchanged.
+- Based on the 6-concurrent load test on 3.2.0: the quota had reserved its full 3Gi while all sandboxes together actually used at most 962Mi, yet the slide deck and Word doc waited 4–6 minutes for a slot. Heavy steps are throttled by memory-weighted tokens, which makes overcommit safe.
+- Optimization log (zh/en): load-test results added to entry 7, new entry 8, plus charts.
+
 ## 3.2.0 — 2026-12-12
 
 ### 中文
