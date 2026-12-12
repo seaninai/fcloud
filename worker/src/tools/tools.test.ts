@@ -27,6 +27,8 @@ describe('工具清单', () => {
       'web_fetch',
       'web_search',
       'render_video',
+      // 视频截帧减肥：打包一次 + 浏览器开一次的预览截帧
+      'preview_frames',
       // issue #32：只读改动审查（git diff + 确定性文本规则）
       'review_diff',
     ]);

@@ -110,11 +110,13 @@ describe('isRemotionRenderCommand（exec 拦截，issue #114 第 4 条）', () =
     expect(sandbox.calls).toEqual([]); // 一次都没执行
   });
 
-  it('exec 仍然执行 remotion still / 普通命令（兼容旧路径）', async () => {
+  it('exec 遇到 remotion still：拦下并提示改用 preview_frames；普通命令照常执行', async () => {
     const sandbox = fakeSandbox(okRender);
-    await execTool.run({ cmd: 'npx remotion still src/index.ts Main /tmp/f.png' }, { sandbox });
+    const res = await execTool.run({ cmd: 'npx remotion still src/index.ts Main /tmp/f.png' }, { sandbox });
+    expect(res.ok).toBe(false);
+    expect(JSON.parse(res.content).error).toContain('preview_frames');
     await execTool.run({ cmd: 'ls /workspace/dist' }, { sandbox });
-    expect(sandbox.calls).toHaveLength(2);
+    expect(sandbox.calls).toEqual(['ls /workspace/dist']);
   });
 });
 
@@ -187,7 +189,7 @@ describe('toolsForTask（issue #114 审查意见：render_video 只给视频任�
   it('视频任务带 render_video，也带 review_diff（issue #32 进通用清单）', () => {
     expect(names('video')).toEqual([
       'read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec',
-      'web_fetch', 'web_search', 'review_diff', 'render_video',
+      'web_fetch', 'web_search', 'review_diff', 'render_video', 'preview_frames',
     ]);
   });
 
@@ -195,6 +197,7 @@ describe('toolsForTask（issue #114 审查意见：render_video 只给视频任�
     for (const type of ['site', 'slides', 'review', 'docx', 'xlsx'] as const) {
       expect(names(type), type).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'review_diff']);
       expect(names(type), type).not.toContain('render_video');
+      expect(names(type), type).not.toContain('preview_frames');
     }
   });
 });
