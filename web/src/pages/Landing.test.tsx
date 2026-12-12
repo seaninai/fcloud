@@ -25,8 +25,10 @@ describe('首页渲染', () => {
     renderLanding();
     const h1 = screen.getByRole('heading', { level: 1 });
     expect(h1.textContent).toContain('说一句话');
-    expect(h1.textContent).toContain('验收过');
-    expect(screen.getByText('一句话进去，四种东西出来。')).toBeTruthy();
+    expect(h1.textContent).toContain('就上线了');
+    expect(screen.getByText('最拿手的，是做网页。')).toBeTruthy();
+    expect(document.getElementById('gallery-h')?.textContent).toContain('都是一句话做出来的');
+    expect(screen.getByText('能直接分享的网址')).toBeTruthy();
     expect(screen.getByText('一个任务是怎么跑完的')).toBeTruthy();
   });
 
@@ -68,6 +70,14 @@ describe('首页渲染', () => {
     // 结果卡片在 DOM 里（原型用 hidden 属性），但不是可见状态
     const pass = document.querySelector('.result');
     expect(pass?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('作品墙链接到同域真网页，复制的那一份不进 Tab 顺序', () => {
+    renderLanding();
+    const tiles = Array.from(document.querySelectorAll<HTMLAnchorElement>('.marquee a'));
+    expect(tiles.length).toBe(36);
+    expect(tiles.every((a) => /^\/templates\/[\w-]+\/$/.test(a.getAttribute('href') ?? ''))).toBe(true);
+    expect(tiles.filter((a) => a.tabIndex === -1).length).toBe(18);
   });
 
   it('卸载后不残留监听（来回切页面不泄漏）', () => {
