@@ -20,8 +20,8 @@ export interface HeavyTokenConfig {
   enabled: boolean;
   /** 总份额，默认 3。 */
   total: number;
-  /** 各 kind 权重（默认 截图 1 / PDF 1 / 视频 3）。 */
-  weights: { verify_browser: number; verify_document: number; render_video: number };
+  /** 各 kind 权重（默认 截图 1 / PDF 1 / 视频 3 / 截预览帧 3 / 装依赖·构建 1）。 */
+  weights: { verify_browser: number; verify_document: number; render_video: number; preview_video: number; exec_build: number };
   /** 租约时长（毫秒）。 */
   leaseMs: number;
   /** 心跳间隔（毫秒）。 */

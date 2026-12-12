@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Sandbox } from '@fcloud/shared';
 import {
+  classifyHeavyExec,
   editFileTool,
   execTool,
   findTool,
@@ -185,6 +186,69 @@ describe('keepEnds', () => {
     expect(out).toContain('输出过长');
     expect(out.startsWith('a')).toBe(true);
     expect(out.endsWith('b')).toBe(true);
+  });
+});
+
+describe('classifyHeavyExec：执行前认出重命令（削峰 3.2）', () => {
+  it.each([
+    'npm install',
+    'cd /workspace && npm ci --no-audit',
+    'pnpm add three',
+    'yarn',
+    'pip install pandas',
+    'npm run build',
+    'npx vite build',
+    'npx tsc -p .',
+    'soffice --headless --convert-to pdf out.docx',
+    '/usr/bin/libreoffice --convert-to pdf a.pptx',
+    'ffmpeg -i a.mp4 -vf scale=640:-1 b.mp4',
+    'chromium --headless --screenshot=a.png http://localhost',
+    'npx playwright screenshot http://x a.png',
+  ])('重：%s', (cmd) => {
+    expect(classifyHeavyExec(cmd)).toBe('exec_build');
+  });
+
+  it.each([
+    'ls -la',
+    'cat package.json',
+    'npm --version',
+    'node build.mjs',
+    'grep -r install docs',
+    'echo "npm" > a.txt',
+    'mkdir -p dist && cp -r src dist',
+    'node /opt/xlsx/build.mjs sheet.json',
+    '',
+  ])('轻：%s', (cmd) => {
+    expect(classifyHeavyExec(cmd)).toBeNull();
+  });
+});
+
+describe('exec 过重活令牌（削峰 3.2）', () => {
+  it('认出来的重命令：经 withOp 执行，按 exec_build 拿令牌，落一行 exec_heavy', async () => {
+    const sandbox = createFakeSandbox();
+    const seen: Array<{ kind: string; gateKind?: string; detail?: string | null }> = [];
+    const res = await execTool.run({ cmd: 'npm install' }, {
+      sandbox,
+      recordOp: async () => { throw new Error('不该再事后补记'); },
+      withOp: async (input, fn) => {
+        seen.push({ kind: input.kind, gateKind: input.gateKind, detail: input.detail ?? null });
+        return fn();
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(sandbox.execCalls).toEqual(['npm install']);
+    expect(seen).toEqual([{ kind: 'exec_heavy', gateKind: 'exec_build', detail: 'npm install' }]);
+  });
+
+  it('轻命令不过闸', async () => {
+    const sandbox = createFakeSandbox();
+    let called = false;
+    await execTool.run({ cmd: 'ls' }, {
+      sandbox,
+      withOp: async (_input, fn) => { called = true; return fn(); },
+    });
+    expect(called).toBe(false);
+    expect(sandbox.execCalls).toEqual(['ls']);
   });
 });
 

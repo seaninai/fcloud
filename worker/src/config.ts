@@ -277,6 +277,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
         verify_browser: num(env.HEAVY_WEIGHT_VERIFY_BROWSER, 1),
         verify_document: num(env.HEAVY_WEIGHT_VERIFY_DOCUMENT, 1),
         render_video: num(env.HEAVY_WEIGHT_RENDER_VIDEO, 3),
+        // 削峰（3.2）：执行前就能认出来的两类重活
+        preview_video: num(env.HEAVY_WEIGHT_PREVIEW_VIDEO, 3),
+        exec_build: num(env.HEAVY_WEIGHT_EXEC_BUILD, 1),
       },
       leaseMs: num(env.HEAVY_LEASE_MS, 60_000),
       heartbeatMs: num(env.HEAVY_HEARTBEAT_MS, 20_000),
