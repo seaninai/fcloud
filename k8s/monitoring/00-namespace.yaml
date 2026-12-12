@@ -1,0 +1,6 @@
+# 监控（docs/OBSERVABILITY.md）：VictoriaMetrics 存指标 + Grafana 看板。
+# 精简配置，整套常驻内存约 250MB；只采指标，不采日志。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring

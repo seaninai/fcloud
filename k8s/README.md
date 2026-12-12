@@ -204,6 +204,47 @@ kubectl -n fcloud auth can-i list jobs --as=system:serviceaccount:fcloud:fcloud-
 > - 建沙箱失败计数在进程内；滚动更新 / 多副本时各进程独立计数（Redis 去重只保证不重复发消息）。
 > - 平台要求加签的机器人（钉钉加签、飞书签名校验）不在本实现范围内，请用不需要加签的机器人或自行加网关。
 
+## 监控（Grafana 看板）
+
+文件在 `k8s/monitoring/`，独立的 `monitoring` 命名空间，不影响 fcloud 服务。
+说明与每条曲线的含义见 `docs/OBSERVABILITY.md`。
+
+| 组件 | 作用 | 内存上限 |
+|---|---|---|
+| node-exporter | 整机 CPU / 内存 / 内存压力 / 磁盘 | 48Mi |
+| kube-state-metrics | Pod 状态、重启、OOM、沙箱配额 | 96Mi |
+| VictoriaMetrics | 存指标，15 秒一次、保留 15 天（兼容 Prometheus） | 256Mi |
+| Grafana | 看板，地址 `https://<console-domain>/grafana/` | 256Mi |
+
+**1. 用户本人创建 Grafana 登录账号**（不进 git；没建这个 Secret 时 Grafana 不会启动）：
+
+```bash
+kubectl apply -f ~/fcloud/k8s/monitoring/00-namespace.yaml
+read -p "Grafana 用户名: " U
+read -s -p "Grafana 密码（至少 12 位）: " P; echo
+kubectl -n monitoring create secret generic grafana-admin \
+  --from-literal=user="$U" --from-literal=password="$P"
+unset U P
+```
+
+> 注意：Grafana 只在**第一次启动**时用这个密码建管理员账号。之后改密码请在 Grafana 页面里改
+> （右上角头像 → 修改密码），改 Secret 不会生效。
+
+**2. 部署 / 更新**：
+
+```bash
+cd ~/fcloud
+kubectl apply -f k8s/monitoring/
+kubectl -n monitoring create configmap grafana-dashboards \
+  --from-file=k8s/monitoring/dashboards/ --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n monitoring rollout status deploy/grafana
+```
+
+改了看板 JSON 后，重跑第二条命令再 `kubectl -n monitoring rollout restart deploy/grafana`。
+
+**3. 访问**：web 容器的 nginx 把 `/grafana/` 转给 Grafana（`web/deploy/nginx.conf`），
+不需要新域名、不改宿主机 nginx。没装监控时访问 `/grafana/` 返回 502，不影响站点其它页面。
+
 ## 部署
 
 ```bash
