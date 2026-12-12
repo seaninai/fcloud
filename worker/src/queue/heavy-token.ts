@@ -26,14 +26,23 @@
 // **所有失败都按「拿不到」处理，绝不抛**：调用方拿 null 时照旧执行（降级），
 // 最坏情况等于开关关闭（行为与今天完全一样）。
 
-/** 各 kind 的默认权重（issue 第 1 条：截图 1 / PDF 1 / 视频 3）。 */
+/**
+ * 各 kind 的默认权重（issue 第 1 条：截图 1 / PDF 1 / 视频 3）。
+ *
+ * 削峰（3.2）新增两类「执行前就能认出来」的重活：
+ *   - preview_video：preview_frames 截预览帧（实测峰值约 640Mi，与渲染同级）
+ *   - exec_build：exec 里的装依赖 / 构建 / LibreOffice 转换 / ffmpeg（实测 80–140Mi）
+ * 线上按内存计份（1 份 ≈ 256Mi），总份额与各权重由 k8s/20-app-config.yaml 覆盖。
+ */
 export const DEFAULT_HEAVY_WEIGHTS = {
   verify_browser: 1,
   verify_document: 1,
   render_video: 3,
+  preview_video: 3,
+  exec_build: 1,
 } as const;
 
-/** 计入令牌的重活种类。其余（verify_video / exec_heavy）不占令牌。 */
+/** 计入令牌的重活种类。其余（verify_video / 没认出来的 exec_heavy）不占令牌。 */
 export type HeavyKind = keyof typeof DEFAULT_HEAVY_WEIGHTS;
 
 /** 默认总份额（issue 第 1 条）。 */
@@ -232,7 +241,7 @@ export function isLeaseExpired(expiresAt: number, nowMs: number): boolean {
 
 /** 这个 kind 是否计入重活令牌（其余 kind 不占份额）。 */
 export function isHeavyKind(kind: string): kind is HeavyKind {
-  return kind === 'verify_browser' || kind === 'verify_document' || kind === 'render_video';
+  return Object.prototype.hasOwnProperty.call(DEFAULT_HEAVY_WEIGHTS, kind);
 }
 
 let seq = 0;

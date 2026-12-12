@@ -89,6 +89,11 @@ export interface WithOpInput {
   onMeasured?: (metrics: OpMetrics) => void;
   /** 排水记录（issue #141）：这次重活期间发生过排水时写一行说明（写进 task_ops.drain）。 */
   drain?: string | null;
+  /**
+   * 削峰（3.2）：令牌按哪一类重活算。不传 = 用 kind。
+   * 例如 preview_frames 落库仍记 exec_heavy，但按 preview_video 的权重拿令牌。
+   */
+  gateKind?: string;
 }
 
 /**
@@ -99,10 +104,10 @@ export interface WithOpInput {
  * 照样执行 fn（降级，不卡任务）—— 见 HeavyTokens.acquire 返回 null 的处理。
  */
 export interface OpsHeavyGate {
-  /** 这个 kind 是否要过令牌闸（只对 verify_browser / verify_document / render_video 生效）。 */
-  isHeavy(kind: OpKind): boolean;
+  /** 这一类是否要过令牌闸（见 heavy-token 的 DEFAULT_HEAVY_WEIGHTS）。 */
+  isHeavy(kind: string): boolean;
   /** 申请令牌；返回 release 函数；null = 拿不到 / 不需要（调用方照旧执行）。**从不抛**。 */
-  acquire(kind: OpKind): Promise<(() => Promise<void>) | null>;
+  acquire(kind: string): Promise<(() => Promise<void>) | null>;
 }
 
 export interface OpsLogger {
@@ -285,10 +290,11 @@ export function createOpsRecorder(
     let tokenWaitMs: number | null = null;
     let tokenDegraded = false;
     let release: (() => Promise<void>) | null = null;
-    if (heavyGate && heavyGate.isHeavy(input.kind)) {
+    const gateKind = input.gateKind ?? input.kind;
+    if (heavyGate && heavyGate.isHeavy(gateKind)) {
       const waitStartedAt = Date.now();
       try {
-        release = await heavyGate.acquire(input.kind);
+        release = await heavyGate.acquire(gateKind);
       } catch {
         // acquire 契约上「从不抛」，这里只是最后一道保险：按降级处理，照旧执行
         release = null;
@@ -297,7 +303,7 @@ export function createOpsRecorder(
       tokenDegraded = release === null;
       // 压测 / 观测用：一行一个重活，task + 排队时长 + 是否降级。日志里不含密钥。
       logger.info?.(
-        `heavy_wait task=${input.taskId} kind=${input.kind} wait_ms=${tokenWaitMs} outcome=${tokenDegraded ? 'degraded' : 'acquired'}`,
+        `heavy_wait task=${input.taskId} kind=${gateKind} wait_ms=${tokenWaitMs} outcome=${tokenDegraded ? 'degraded' : 'acquired'}`,
       );
     }
     const start = await sampleSafely(input.sandbox, input.kind, logger);

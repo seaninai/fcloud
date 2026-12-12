@@ -134,6 +134,7 @@ This project is built by several AI coding agents working like a team — issues
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Architecture and decisions |
 | [`docs/CONTRACTS.md`](docs/CONTRACTS.md) | API, queue and event contracts |
 | [`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md) | From 2 to 6 concurrent sandboxes: measurements and reasoning |
+| [`docs/OPTIMIZATION-NOTES.en.md`](docs/OPTIMIZATION-NOTES.en.md) | Optimization log: each change with symptom, root cause, fix and before/after numbers |
 | [`docs/STRESS-PLAN.md`](docs/STRESS-PLAN.md) | Load-test plan and safety rails |
 | [`docs/BACKUP.md`](docs/BACKUP.md) | Backups, offsite copies, restore drills |
 | [`docs/templates.md`](docs/templates.md) | Template gallery |

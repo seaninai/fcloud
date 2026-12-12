@@ -61,8 +61,11 @@ describe('weightFor：权重配置', () => {
   });
 });
 
-describe('isHeavyKind：只有三种重活占令牌', () => {
-  it('截图 / PDF / 视频渲染占，视频验收和重命令不占', () => {
+describe('isHeavyKind：哪些重活占令牌', () => {
+  it('截图 / PDF / 视频渲染 / 截预览帧 / 装依赖·构建占，视频验收和没认出来的 exec 不占', () => {
+    expect(isHeavyKind('preview_video')).toBe(true);
+    expect(isHeavyKind('exec_build')).toBe(true);
+    expect(isHeavyKind('toString')).toBe(false);
     expect(isHeavyKind('verify_browser')).toBe(true);
     expect(isHeavyKind('verify_document')).toBe(true);
     expect(isHeavyKind('render_video')).toBe(true);

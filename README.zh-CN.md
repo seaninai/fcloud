@@ -134,6 +134,7 @@ npm run build
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 架构与决策 |
 | [`docs/CONTRACTS.md`](docs/CONTRACTS.md) | 接口、队列和事件约定 |
 | [`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md) | 从 2 个到 6 个并发沙箱：数据与推理 |
+| [`docs/OPTIMIZATION-NOTES.md`](docs/OPTIMIZATION-NOTES.md) | 优化笔记：每次改动的现象、根因、改法与前后数据 |
 | [`docs/STRESS-PLAN.md`](docs/STRESS-PLAN.md) | 压测计划与安全措施 |
 | [`docs/BACKUP.md`](docs/BACKUP.md) | 备份、异地副本、恢复演练 |
 | [`docs/templates.md`](docs/templates.md) | 模板库 |

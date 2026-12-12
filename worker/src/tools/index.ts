@@ -44,6 +44,8 @@ export interface ToolContext {
       detail?: string | null;
       ok?: boolean | ((result: unknown) => boolean);
       onMeasured?: (metrics: OpMetrics) => void;
+      /** 削峰（3.2）：令牌按哪一类重活算（不传 = kind）。 */
+      gateKind?: string;
     },
     fn: () => Promise<T>,
   ) => Promise<T>;
@@ -432,6 +434,56 @@ const EXEC_MAX_TIMEOUT_MS = 600_000;
  * 只匹配命令位置（行首 / ; && || | 之后，允许前置 ENV= 赋值和绝对路径），
  * 不误伤 `ls dist/libreoffice-report.xlsx` 这种文件名或 `grep soffice` 这种搜索词。
  */
+/**
+ * 削峰（3.2）：执行前就能认出来的重命令 → 按 exec_build 拿重活令牌。
+ *
+ * 只认「肯定吃内存 / CPU」的几类（实测 80–200Mi、数秒到几十秒）：
+ *   - 装依赖：npm/pnpm/yarn install|ci|add、pip install
+ *   - 构建：npm/pnpm/yarn run build、vite build、next build、tsc（-p / --build / 无参）
+ *   - LibreOffice 转换：soffice / libreoffice
+ *   - ffmpeg
+ *   - 无头浏览器：chromium / playwright / puppeteer 脚本（node 跑带 screenshot 字样的也算不上，宁漏勿错）
+ * 认不出来的命令不拿令牌（照旧按耗时事后补记），宁可漏判也不要让 ls / cat 去排队。
+ * 返回 null = 不过闸。
+ */
+const HEAVY_EXEC_PATTERNS: RegExp[] = [
+  /\b(?:npm|pnpm|yarn)\s+(?:install|i|ci|add)\b/,
+  /(?:^|[\s;&|])yarn(?:\s*$|\s*[;&|])/,
+  /\bpip3?\s+install\b/,
+  /\b(?:npm|pnpm|yarn)\s+(?:run\s+)?build\b/,
+  /\b(?:vite|next|astro|webpack|rollup|esbuild)\s+build\b/,
+  /(?:^|[\s;&|(])(?:npx\s+)?tsc(?:\s|$)/,
+  /(?:^|[\s;&|/])(?:soffice|libreoffice|localc)(?:\.bin)?(?:\s|$)/i,
+  /(?:^|[\s;&|/])ffmpeg(?:\s|$)/,
+  /(?:^|[\s;&|/])(?:chromium|chromium-browser|google-chrome)(?:\s|$)/,
+  /\bplaywright\s+(?:test|screenshot|pdf)\b/,
+];
+export function classifyHeavyExec(cmd: string): 'exec_build' | null {
+  const c = cmd.trim();
+  if (c === '') return null;
+  return HEAVY_EXEC_PATTERNS.some((re) => re.test(c)) ? 'exec_build' : null;
+}
+
+/** exec 的结果 → 工具返回值（过闸与不过闸两条路共用）。 */
+function execResultToTool(cmd: string, cwd: string, res: ExecResult): ToolResult {
+  const stdout = keepEnds(res.stdout, EXEC_OUTPUT_CAP);
+  const stderr = keepEnds(res.stderr, EXEC_OUTPUT_CAP / 2);
+  const firstLine = (stdout || stderr).split('\n').find((l) => l.trim() !== '') ?? '';
+  return {
+    ok: res.exitCode === 0,
+    // 120 字符：进度日志要靠它复核「模型到底跑了什么命令」，40 字符会把 `rm -rf dist && mkdir -p …` 截断。
+    summary: `exec ${cmd.slice(0, 120)}${cmd.length > 120 ? '…' : ''} → exit ${res.exitCode}${firstLine ? `：${firstLine.slice(0, 100)}` : ''}`,
+    content: JSON.stringify({
+      cmd,
+      cwd,
+      exitCode: res.exitCode,
+      durationMs: res.durationMs,
+      stdout,
+      stderr,
+    }),
+  };
+}
+
 const XLSX_OFFICE_BIN = /(^|[;&|]\s*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s+)*(?:\S*\/)?(soffice|libreoffice|localc)(?:\.bin)?(?=\s|$)/i;
 
 /** xlsx 任务里探查 /opt/xlsx 内部实现的命令；`node /opt/xlsx/build.mjs` 不受影响。 */
@@ -500,6 +552,22 @@ export const execTool: AgentTool = {
       ? clamp(Math.trunc(rawTimeout), 1_000, EXEC_MAX_TIMEOUT_MS)
       : EXEC_DEFAULT_TIMEOUT_MS;
 
+    // 削峰（3.2）：执行前就能认出来的重命令（装依赖 / 构建 / LibreOffice / ffmpeg / 无头浏览器）
+    // 先拿令牌再执行，并整段记成 exec_heavy（不再等事后按耗时补记，避免重复记两行）。
+    const gateKind = ctx.withOp ? classifyHeavyExec(cmd) : null;
+    if (gateKind && ctx.withOp) {
+      const gated = await ctx.withOp(
+        {
+          kind: 'exec_heavy',
+          gateKind,
+          detail: cmd,
+          ok: (result) => (result as ExecResult).exitCode === 0,
+        },
+        () => ctx.sandbox.exec(cmd, { cwd, timeoutMs }),
+      );
+      return execResultToTool(cmd, cwd, gated);
+    }
+
     // issue #115 第 3 条：命令耗时超过 5 秒的记一行 exec_heavy，需要执行前后各采样一次。
     // 两次采样都走 sampleUsage（内部已吞错返回 null），**采样失败不影响命令执行**。
     const startedAt = Date.now();
@@ -525,22 +593,7 @@ export const execTool: AgentTool = {
       }).catch(() => undefined);
     }
 
-    const stdout = keepEnds(res.stdout, EXEC_OUTPUT_CAP);
-    const stderr = keepEnds(res.stderr, EXEC_OUTPUT_CAP / 2);
-    const firstLine = (stdout || stderr).split('\n').find((l) => l.trim() !== '') ?? '';
-    return {
-      ok: res.exitCode === 0,
-      // 120 字符：进度日志要靠它复核「模型到底跑了什么命令」，40 字符会把 `rm -rf dist && mkdir -p …` 截断。
-      summary: `exec ${cmd.slice(0, 120)}${cmd.length > 120 ? '…' : ''} → exit ${res.exitCode}${firstLine ? `：${firstLine.slice(0, 100)}` : ''}`,
-      content: JSON.stringify({
-        cmd,
-        cwd,
-        exitCode: res.exitCode,
-        durationMs: res.durationMs,
-        stdout,
-        stderr,
-      }),
-    };
+    return execResultToTool(cmd, cwd, res);
   },
 };
 
@@ -932,6 +985,8 @@ export const previewFramesTool: AgentTool = {
           {
             kind: 'exec_heavy',
             detail: `preview_frames ${composition.composition} ${frames.frames.join(',')}`,
+            // 削峰：按「截预览帧」的权重拿令牌（峰值与渲染同级）
+            gateKind: 'preview_video',
             ok: (result) => (result as ExecResult).exitCode === 0,
           },
           execute,

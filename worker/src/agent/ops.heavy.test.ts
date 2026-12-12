@@ -54,6 +54,30 @@ function fakeGate(opts: {
 
 const sandbox = { sampleUsage: async () => ({ cpuUseMicros: 1, memPeakBytes: 1 }) };
 
+describe('gateKind：令牌按哪一类算与落库的 kind 解耦（削峰 3.2）', () => {
+  it('kind=exec_heavy + gateKind=exec_build → 按 exec_build 拿令牌，落库仍是 exec_heavy', async () => {
+    const { db, written } = harness();
+    const { gate, calls } = fakeGate({ heavy: ['exec_build'] });
+    const logs: string[] = [];
+    const recorder = createOpsRecorder(db, { warn() {}, info: (m) => logs.push(m) }, gate);
+
+    await recorder.withOp({ taskId: 't', kind: 'exec_heavy', gateKind: 'exec_build', sandbox }, async () => 'ok');
+
+    expect(calls).toEqual([{ op: 'acquire', kind: 'exec_build' }, { op: 'release', kind: 'exec_build' }]);
+    expect(written[0]?.kind).toBe('exec_heavy');
+    expect(written[0]?.tokenDegraded).toBe(false);
+    expect(logs[0]).toMatch(/kind=exec_build /);
+  });
+
+  it('不传 gateKind：exec_heavy 本身不占令牌（行为与以前一样）', async () => {
+    const { db } = harness();
+    const { gate, calls } = fakeGate({ heavy: ['exec_build'] });
+    const recorder = createOpsRecorder(db, { warn() {} }, gate);
+    await recorder.withOp({ taskId: 't', kind: 'exec_heavy', sandbox }, async () => 'ok');
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('heavy_wait 观测行（压测脚本按它算排队时间 / 降级次数）', () => {
   it('拿到令牌：一行一个重活，带 task / kind / wait_ms / outcome', async () => {
     const { db } = harness();

@@ -100,7 +100,7 @@ describe('loadConfig', () => {
     expect(cfg.heavyTokens.enabled).toBe(false);
     // 份额与权重仍是默认值，方便打开时直接用
     expect(cfg.heavyTokens.total).toBe(3);
-    expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 1, render_video: 3 });
+    expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 1, render_video: 3, preview_video: 3, exec_build: 1 });
     expect(cfg.heavyTokens.leaseMs).toBe(60_000);
     expect(cfg.heavyTokens.heartbeatMs).toBe(20_000);
     expect(cfg.heavyTokens.acquireTimeoutMs).toBe(120_000);
@@ -123,6 +123,8 @@ describe('loadConfig', () => {
       HEAVY_WEIGHT_VERIFY_BROWSER: '1',
       HEAVY_WEIGHT_VERIFY_DOCUMENT: '2',
       HEAVY_WEIGHT_RENDER_VIDEO: '4',
+      HEAVY_WEIGHT_PREVIEW_VIDEO: '2',
+      HEAVY_WEIGHT_EXEC_BUILD: '1',
       HEAVY_LEASE_MS: '30000',
       HEAVY_HEARTBEAT_MS: '10000',
       HEAVY_ACQUIRE_TIMEOUT_MS: '60000',
@@ -130,7 +132,7 @@ describe('loadConfig', () => {
       HEAVY_QUEUE_ALIVE_MS: '5000',
     });
     expect(cfg.heavyTokens.total).toBe(2);
-    expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 2, render_video: 4 });
+    expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 2, render_video: 4, preview_video: 2, exec_build: 1 });
     expect(cfg.heavyTokens.leaseMs).toBe(30_000);
     expect(cfg.heavyTokens.heartbeatMs).toBe(10_000);
     expect(cfg.heavyTokens.acquireTimeoutMs).toBe(60_000);

@@ -381,8 +381,13 @@ lifecycle.createLifecycle(deps)
        └─ ops.withOp({ kind }, fn)  →  acquire → fn() → release → 记 task_ops
 ```
 
-- 只对 `verify_browser` / `verify_document` / `render_video` 过闸；`verify_video`、
-  `exec_heavy` 不占份额（这两个在 #115 里只是「记账」，不是重活）。
+- 过闸的有五类（3.2.0 起）：`verify_browser` / `verify_document` / `render_video`，
+  加上 `preview_video`（preview_frames 截预览帧）和 `exec_build`（exec 里**执行前**就能认出来的
+  装依赖 / 构建 / LibreOffice / ffmpeg / 无头浏览器，见 `classifyHeavyExec`）。
+  后两类落库仍记 `exec_heavy`，只是用 `withOp({ gateKind })` 按自己的权重拿令牌。
+  `verify_video` 和认不出来的 exec 不占份额（认不出来的仍按耗时 >5s 事后补记）。
+- **按内存计份**：1 份 ≈ 256Mi，线上总 6 份；权重 截图 / PDF / 构建 1、渲染 / 截预览帧 3，
+  来自逐秒内存画像（等 LLM 时沙箱几乎不占内存，峰值只出现在重活里）。
 - 开关：`HEAVY_TOKEN_ENABLED`（**默认 false**）。关闭时 `heavyGateFromConfig` 返回 `undefined`，
   `withOp` 完全跳过闸门 —— **线上行为与接入前一字不差**。
 - 打开需要原始 ioredis（`RedisClient.raw`），因为 `eval` / `rpush` 不在业务封装层。
@@ -392,7 +397,7 @@ lifecycle.createLifecycle(deps)
   `heavy_wait task=<id> kind=<kind> wait_ms=<n> outcome=acquired|degraded`。
   `scripts/stress/heavy-token.sh` 按它统计重活平均排队时间、降级次数，并和节点 CPU 采样对齐。
 
-### 14.6 打开之前要确认的事（这一版没有上线）
+### 14.6 打开之前要确认的事（3.2.0 已按此打开，Pod 配额暂不动）
 
 1. `heavy:*` 三个键在 Redis 里没有历史脏数据（旧版本写的格式不兼容时会被忽略，但会占队列长度）。
 2. 观察 `used` / `queued` 是否合理（下一步可以在管理后台加一块展示）。

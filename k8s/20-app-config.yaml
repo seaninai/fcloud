@@ -47,9 +47,14 @@ data:
   # 重活令牌（docs/DESIGN.md §14）：沙箱只在截图 / 转 PDF / 渲染时占 CPU 份额。
   # **默认关闭**：不设（或设成非 true）时 worker 完全跳过闸门，行为与接入前一致；
   # api 也读同一个变量 —— 后台「重活统计」页据此显示「未启用」还是实时份额。
-  HEAVY_TOKEN_ENABLED: "false"
-  # 总份额与各 kind 的权重（不写则用 worker 的默认值：3 / 截图 1 / PDF 1 / 视频 3）
-  # HEAVY_TOKENS_TOTAL: "3"
-  # HEAVY_WEIGHT_VERIFY_BROWSER: "1"
-  # HEAVY_WEIGHT_VERIFY_DOCUMENT: "1"
-  # HEAVY_WEIGHT_RENDER_VIDEO: "3"
+  # 削峰（3.2.0）起打开：**按内存计份，1 份 ≈ 256Mi，总 6 份 ≈ 1.5G** 留给「同时在干重活」的沙箱。
+  # 权重来自逐秒内存画像（docs/OBSERVABILITY.md）：截图 / 转 PDF / 装依赖·构建 ≈ 140–190Mi → 1；
+  # 渲染视频 ≈ 700Mi、截预览帧 ≈ 640Mi → 3。等 LLM 的沙箱几乎不占内存，不占份额。
+  # 拿不到令牌最多等 HEAVY_ACQUIRE_TIMEOUT_MS（默认 120s），之后降级照跑，不卡任务。
+  HEAVY_TOKEN_ENABLED: "true"
+  HEAVY_TOKENS_TOTAL: "6"
+  HEAVY_WEIGHT_VERIFY_BROWSER: "1"
+  HEAVY_WEIGHT_VERIFY_DOCUMENT: "1"
+  HEAVY_WEIGHT_RENDER_VIDEO: "3"
+  HEAVY_WEIGHT_PREVIEW_VIDEO: "3"
+  HEAVY_WEIGHT_EXEC_BUILD: "1"
