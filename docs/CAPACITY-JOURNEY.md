@@ -51,6 +51,8 @@ worker 从队列一次领 `WORKER_PREFETCH` 个任务，k8s 里沙箱数量受 `
 
 ## 4. 想过但没上：重活令牌（heavy token）
 
+> 2026-12 更新：3.2.0 已按内存计份打开，过程与数据见 [OPTIMIZATION-NOTES.md](OPTIMIZATION-NOTES.md) 第 7 条。
+
 设想：给 verify / 渲染这种 CPU 重活发"令牌"，同时最多 N 个，避免几个重活同时撞上把 CPU 打满。
 代码做了，开关默认关（`HEAVY_TOKEN_ENABLED=false`）。
 
