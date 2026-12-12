@@ -167,6 +167,8 @@ Real production task: same prompt, before and after.
 | Peak during the preview step | 1131 MiB | 642 MiB |
 | Total task time | 10.5 min | **6.4 min (−39%)** |
 
+![Per-second memory of the video task, before and after (chart labels in Chinese)](assets/optimization/06-video-before-after.png)
+
 **Pitfall: a production incident in v3.1.2**
 - After v3.1.2 shipped, every `preview_frames` call failed within 0.3 s.
 - Cause: to reuse the first lines of the render command, I **split the command on newlines** and took the first three lines. One of those "lines" was a multi-line awk program, so the split broke its quoting and bash hit a syntax error.
@@ -213,17 +215,66 @@ Real production task: same prompt, before and after.
   - waits at most 120 s for a token, then degrades and runs anyway, so **a task never gets stuck**.
 - The pod quota is **unchanged** (still 6) in this step. The point is to confirm the gate itself behaves correctly first.
 
-**Results**
-- Not measured yet: 6 tasks running at once (1 video, 3 websites, 1 slide deck, 1 Word doc), checking `heavy_wait` queueing time, OOMs, memory pressure and total duration.
+**Results** (6 tasks submitted at once: 1 video, 3 websites, 1 slide deck, 1 Word doc; quota still 3 GiB / 6 pods)
 
-**Next steps**
-- Load-test at 6, 8 and 10 concurrent tasks. Acceptance criteria:
+| Metric | Result |
+|---|---|
+| Tasks | 6/6 succeeded |
+| OOM kills | 0 |
+| Max memory pressure (PSI) | 0.61% |
+| Token wait | 14 heavy steps, longest wait **5 ms**, no fallbacks |
+| **Actual memory used by all sandboxes together, peak** | **962 MiB** |
+| Quota reserved from per-sandbox limits | **3072 MiB, full** |
+| Time the slide deck / Word doc waited for a sandbox slot | **4.2 min / 5.8 min** |
+
+![6 concurrent tasks: quota full, actual usage only 962 MiB (chart labels in Chinese)](assets/optimization/07-concurrent-6.png)
+
+- Conclusion: **concurrency wasn't limited by memory but by how the quota counts it.** The quota reserves each sandbox's limit (1.5 GiB for the video + 3 × 512 MiB for websites = 3 GiB), while actual usage peaked at 962 MiB. About two thirds of the reservation sat idle.
+- No heavy step ever waited for a token, so at this level of concurrency heavy work isn't the bottleneck.
+
+**Pitfall: the first load test never actually applied load**
+- I submitted 6 tasks, but the dashboard showed only 1 running sandbox.
+- Cause: the API caps how many tasks one user can have in progress (2 by default), so 4 of the submissions were rejected with `TOO_MANY_RUNNING`. The script only recorded successful task IDs, so the failures were silently dropped.
+- Fix:
+  - Temporarily raise `max_running` for the load-test account, restored automatically by a `trap` afterwards, even on error.
+  - The script now logs the reason for every failed submission.
+- **Lesson learned**: a load test has to verify it is really generating the load. Check the actual concurrency before reading any results.
+
+---
+
+## 8. Peak shaving, step 3: lower requests, raise the quota (v3.3.0)
+
+**Problem**
+- From entry 7: the quota reserved its full 3 GiB from per-sandbox limits while actual usage peaked at 962 MiB, yet tasks still queued for 4–6 minutes.
+
+**Root cause**
+- A Kubernetes ResourceQuota **accounts for the requests and limits each pod declares**, not for what it actually uses.
+- Each sandbox declared a 256 MiB request and a 512 MiB limit (1536 MiB for video rendering), so a handful of sandboxes used up the whole quota.
+
+**Fix**
+- Sandbox memory request **256 MiB → 64 MiB**. The request should reflect typical usage, which is close to zero while waiting for the LLM.
+- Quota:
+  - pods 6 → **10**
+  - limits.memory 3072 MiB → **6144 MiB**
+  - limits.cpu 3 → **6 cores**
+  - requests.memory 3072 MiB → 1024 MiB
+- `WORKER_PREFETCH` 6 → 10, so the number of tasks the worker takes matches the number of sandbox slots.
+- **Per-sandbox limits are unchanged**, so a runaway sandbox is still capped by its own limit.
+- Why overcommit is safe here (6 GiB of limits against roughly 2 GiB the node can give sandboxes):
+  - peaks happen only during heavy steps, and the token gate already caps those at about 1.5 GiB at a time;
+  - under real node memory pressure, pods with low requests (Burstable QoS) are evicted first, instead of the whole node going down.
+
+**Results**
+- Not measured yet: 6, 8 and 10 concurrent tasks. Acceptance criteria:
   - no OOM kills
   - memory pressure (PSI) below 1%
   - swap not growing
-  - p95 wait for a heavy-work token below 30 s
+  - p95 token wait below 30 s
   - task duration no more than 10% worse
-- If those hold, lower the sandbox memory request to 64 MiB and raise the pod quota to 10.
+
+**Lessons learned**
+- **A request is the "typical usage" used for scheduling and quota accounting; a limit is the most a container may use.** Setting the request to the peak reserves capacity for peaks that almost never happen at the same time.
+- Overcommit is only safe when something else controls the peaks (here, the token gate). Raising the quota without one is a gamble.
 
 ---
 

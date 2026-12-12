@@ -12,6 +12,9 @@ export const SANDBOX_UID = 10001;
 //   docx max 385.6 / slides max 268 / xlsx max 244.6 MiB，合并 P99 = 386 MiB。
 //   1Gi 时只用到 38%；改 512Mi 后 P99 用到 75%，而配额能同时开的沙箱数从 3 个（3072/1024）
 //   提到 6 个（3072/512），与 build 一致 —— 配额和 LimitRange 都不用动。
+/** 沙箱内存 request（调度与配额 requests.memory 按它算）。改它时一起看 k8s/01-sandbox-quota.yaml。 */
+export const SANDBOX_MEMORY_REQUEST = '64Mi';
+
 export const PROFILE_RESOURCES: Record<SandboxProfile, { cpu: string; memory: string; ephemeral: string }> = {
   build: { cpu: '500m', memory: '512Mi', ephemeral: '2Gi' },
   office: { cpu: '500m', memory: '512Mi', ephemeral: '4Gi' },
@@ -84,7 +87,10 @@ export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
             capabilities: { drop: ['ALL'] },
           },
           resources: {
-            requests: { cpu: '100m', memory: '256Mi', 'ephemeral-storage': '256Mi' },
+            // 削峰第 3 步（3.3.0）：内存 request 256Mi → 64Mi。逐秒画像显示沙箱等模型回复时几乎不占内存，
+            // 峰值只出现在重活里，而重活已由「重活令牌」按内存限流（docs/OPTIMIZATION-NOTES.md 第 7、8 条）。
+            // limit 不变：单个沙箱失控时仍由自己的 limit 兜底。
+            requests: { cpu: '100m', memory: SANDBOX_MEMORY_REQUEST, 'ephemeral-storage': '256Mi' },
             limits: { cpu: r.cpu, memory, 'ephemeral-storage': r.ephemeral },
           },
           volumeMounts: [
