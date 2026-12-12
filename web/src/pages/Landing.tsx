@@ -19,53 +19,55 @@ const STAGES = [
 ] as const;
 type StageKey = (typeof STAGES)[number]['key'];
 
-const TRIES = ['咖啡店介绍页', 'Q3 复盘幻灯片', '30 秒产品短片'] as const;
+const TRIES = ['咖啡店介绍页', '个人作品集', '社团招新页', 'Q3 复盘 PPT'] as const;
 
-/** 四种产物（原型 products 区）。文案逐字照抄。 */
+/**
+ * 作品墙：都是 fcloud 做出来的真网页，随 web 镜像发布在 /templates/<id>/，点开就能看。
+ * 两行反向滚动；封面是真实渲染截图（web/public/templates/<id>.webp）。
+ */
+const GALLERY: ReadonlyArray<readonly [string, string]> = [
+  ['hot-air-balloon-rides-website', '黎明热气球'],
+  ['perfume-product-page', '香水单品页'],
+  ['portfolio-brutal', '设计师作品集'],
+  ['sushi-omakase-restaurant-website', '寿司 Omakase'],
+  ['cafe-warm', '街角咖啡馆'],
+  ['techno-club-night-event-page', 'Techno 酸性之夜'],
+  ['ai-launch', 'AI 产品发布'],
+  ['blog-glass', '个人主页'],
+  ['3d-photo-gallery', '3D 摄影走廊'],
+  ['event-playful', '活动报名页'],
+  ['snow-globe-toy', '雪景球玩具'],
+  ['dashboard-data', '数据仪表盘'],
+  ['y2k-chrome-fashion-drop-page', 'Y2K 铬色发售'],
+  ['saas-swiss', 'SaaS 官网'],
+  ['3d-cathedral-light-tour', '哥特教堂光之旅'],
+  ['app-glass', 'App 落地页'],
+  ['shop-swiss', '小店电商'],
+  ['explainer-cinema', '互动科普页'],
+];
+const GALLERY_ROWS = [GALLERY.slice(0, 9), GALLERY.slice(9)] as const;
+
+/** 网页之外也能做的五样（真实封面）。 */
+const MORE = [
+  { key: 'slides', kind: 'Slides', title: 'PPT', desc: '汇报、路演、课件。可编辑的 .pptx，同时给一份 PDF。', ext: '.pptx', img: '/templates/deck-pitch.webp' },
+  { key: 'docx', kind: 'Word', title: 'Word 文档', desc: '周报、方案、简历、会议纪要，排版好直接能交。', ext: '.docx', img: '/templates/doc-proposal.webp' },
+  { key: 'xlsx', kind: 'Excel', title: 'Excel 表格', desc: '预算、进度、库存、考勤。公式和图表都是活的。', ext: '.xlsx', img: '/templates/xls-sales.webp' },
+  { key: 'video', kind: 'Video', title: '讲解视频', desc: '知识讲解、产品演示、片头片尾，渲染成 mp4。', ext: '.mp4', img: '/templates/video-explainer.webp' },
+] as const;
+
+/** 主打：网页（粒子在这一节拼出浏览器窗口）。 */
 const PRODUCTS = [
   {
     shape: 'site',
     kind: 'Website',
-    title: '网站',
-    desc: '介绍页、活动页、作品集。做完直接托管，发链接给别人就能看。',
+    title: '好看的网页，外加一个网址。',
+    desc: '介绍页、活动页、作品集、小店官网。做完自动托管上线，你拿到的是一个链接 —— 发到群里、贴进简历、印成二维码，手机电脑都能直接打开。',
     spec: [
       { dt: '地址', dd: 'fcloud-files.cncloud.uk/p/<id>/', code: true },
-      { dt: '交付', dd: '静态托管，打开即用' },
+      { dt: '交付', dd: '托管上线，不用买服务器' },
+      { dt: '修改', dd: '接着说一句就改，每一版都有自己的网址' },
     ],
     cap: 'SITE · 1280 × 800',
-  },
-  {
-    shape: 'slides',
-    kind: 'Slides',
-    title: '幻灯片',
-    desc: '给一个主题或一段材料，得到一套可下载、可编辑的 .pptx 演示文稿（同时生成 PDF）。',
-    spec: [
-      { dt: '比例', dd: '16:9' },
-      { dt: '交付', dd: '.pptx + PDF' },
-    ],
-    cap: 'SLIDES · 16 : 9',
-  },
-  {
-    shape: 'video',
-    kind: 'Video',
-    title: '视频',
-    desc: '短片、产品演示、讲解动画。用网页做画面，渲染成能播放的视频文件。',
-    spec: [
-      { dt: '流程', dd: 'HTML 合成 → 渲染' },
-      { dt: '格式', dd: 'mp4', code: true },
-    ],
-    cap: 'VIDEO · 03:10',
-  },
-  {
-    shape: 'review',
-    kind: 'Code review',
-    title: '代码审查',
-    desc: '贴一个仓库或改动，agent 逐条指出问题，说明为什么错、怎么改。',
-    spec: [
-      { dt: '每一条', dd: '问题 · 位置 · 修复建议' },
-      { dt: '输入', dd: '仓库链接或一段 diff' },
-    ],
-    cap: 'REVIEW · 8 处改动',
   },
 ] as const;
 
@@ -289,6 +291,7 @@ export function LandingPage(): React.JSX.Element {
             fcloud
           </a>
           <div className="links">
+            <a href="#gallery">作品</a>
             <a href="#products">产品</a>
             <a href="#finalcheck">FinalCheck 验收</a>
             <a href="#how">工作方式</a>
@@ -313,10 +316,10 @@ export function LandingPage(): React.JSX.Element {
             <h1>
               说一句话，
               <br />
-              得到一个<em>验收过</em>的网站。
+              网站<em>就上线了</em>。
             </h1>
             <p className="lede">
-              fcloud 的 agent 内核来自 <b>FinalCheck</b>。它在隔离沙箱里写代码、跑起来，交付前自己打开页面逐项验收，通过了才给你链接。
+              描述你想要的页面，fcloud 写好、跑起来、自己验收一遍，然后给你一个<b>能直接分享的网址</b>。PPT、Word、Excel 和讲解视频也一样，一句话就够。
             </p>
             <form className="ask" ref={askRef} onSubmit={(e) => void onGenerate(e)} autoComplete="off">
               <label htmlFor="prompt" hidden>
@@ -346,7 +349,7 @@ export function LandingPage(): React.JSX.Element {
             <div className="tries">
               <span>试试</span>
               {TRIES.map((label) => (
-                <button key={label} type="button" onClick={() => setPrompt(`做一个${label}`)}>
+                <button key={label} type="button" onClick={() => setPrompt(`帮我做一个${label}`)}>
                   {label}
                 </button>
               ))}
@@ -405,33 +408,64 @@ export function LandingPage(): React.JSX.Element {
         <div className="facts">
           <div>
             <b>
-              4<small>种产物</small>
+              1<small>个网址</small>
             </b>
-            <span>网站、幻灯片、视频、代码审查</span>
+            <span>做完即上线，发给谁都能打开</span>
           </div>
           <div>
             <b>
-              1:1<small>沙箱</small>
+              50+<small>模板</small>
             </b>
-            <span>每个任务一个隔离环境，用完即删</span>
+            <span>挑一个、填几个空，就能开做</span>
           </div>
           <div>
             <b>
-              ≤3<small>次尝试</small>
+              6<small>种产物</small>
             </b>
-            <span>失败自动重来，不用你盯着</span>
+            <span>网页、PPT、Word、Excel、视频、代码审查</span>
           </div>
           <div>
             <b>
               100%<small>验收</small>
             </b>
-            <span>每个产物交付前都过 FinalCheck</span>
+            <span>每份交付前都过 FinalCheck</span>
           </div>
         </div>
 
+        <section className="gallery" id="gallery" data-shape="nebula" aria-labelledby="gallery-h">
+          <div className="intro">
+            <div className="eyebrow">作品</div>
+            <h2 id="gallery-h">
+              这些，
+              <br />
+              都是一句话做出来的。
+            </h2>
+            <p className="sub">不是设计稿 —— 每一张都是能点开的真网页。</p>
+          </div>
+          {GALLERY_ROWS.map((row, r) => (
+            <div className={`marquee${r ? ' rev' : ''}`} key={r}>
+              <ul>
+                {[...row, ...row].map(([id, name], i) => (
+                  <li key={`${id}-${i}`} aria-hidden={i >= row.length ? true : undefined}>
+                    <a href={`/templates/${id}/`} target="_blank" rel="noreferrer" tabIndex={i >= row.length ? -1 : undefined}>
+                      <span className="chrome">
+                        <i />
+                        <i />
+                        <i />
+                        <span>{name}</span>
+                      </span>
+                      <img src={`/templates/${id}.webp`} alt={`${name}（fcloud 生成的网页）`} loading="lazy" decoding="async" width={480} height={300} />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+
         <div className="intro" id="products">
           <div className="eyebrow">产品</div>
-          <h2>一句话进去，四种东西出来。</h2>
+          <h2>最拿手的，是做网页。</h2>
         </div>
 
         {PRODUCTS.map((p) => (
@@ -452,6 +486,42 @@ export function LandingPage(): React.JSX.Element {
             <div className="stage" data-cap={p.cap} />
           </section>
         ))}
+
+        <section className="more" data-shape="nebula" aria-labelledby="more-h">
+          <div className="intro">
+            <div className="eyebrow">也能做</div>
+            <h2 id="more-h">
+              作业、汇报、表格，
+              <br />
+              顺手的事。
+            </h2>
+          </div>
+          <ul className="more-grid">
+            {MORE.map((m) => (
+              <li key={m.key}>
+                <div className="cover">
+                  <img src={m.img} alt={`${m.title}示例`} loading="lazy" decoding="async" width={600} height={375} />
+                  <span className="ext">{m.ext}</span>
+                </div>
+                <div className="kind">{m.kind}</div>
+                <h3>{m.title}</h3>
+                <p>{m.desc}</p>
+              </li>
+            ))}
+            <li className="review">
+              <pre className="cover code" aria-hidden="true">
+                <span className="del">- if (user = null) return</span>
+                {'\n'}
+                <span className="add">+ if (user === null) return</span>
+                {'\n\n'}
+                <span className="note">↳ 赋值写成了比较，永远为假</span>
+              </pre>
+              <div className="kind">Code review</div>
+              <h3>代码审查</h3>
+              <p>贴一个仓库或改动，逐条指出问题：哪里错、为什么、怎么改。</p>
+            </li>
+          </ul>
+        </section>
 
         <section className="product engine" id="finalcheck" data-shape="logo" data-verify="1">
           <div className="copy">
@@ -497,8 +567,8 @@ export function LandingPage(): React.JSX.Element {
         </section>
 
         <section className="cta" data-shape="nebula">
-          <h2>现在是邀请制。</h2>
-          <p>有邀请码就可以注册，额度够用来试几个想法。</p>
+          <h2>来做你的第一个网页。</h2>
+          <p>现在是邀请制内测，有邀请码就能注册，额度够你试好几个想法。</p>
           <div className="btns">
             <Link className="btn primary" to="/register">
               用邀请码注册
@@ -521,7 +591,7 @@ export function LandingPage(): React.JSX.Element {
                 </svg>
                 fcloud
               </a>
-              <p className="f-about">说一句话，得到一个验收过的产物。agent 内核来自 FinalCheck。</p>
+              <p className="f-about">说一句话，网站就上线了。agent 内核来自 FinalCheck。</p>
             </div>
             <div>
               <h4>产品</h4>
@@ -530,13 +600,13 @@ export function LandingPage(): React.JSX.Element {
                   <a href="#products">网站</a>
                 </li>
                 <li>
-                  <a href="#products">幻灯片</a>
+                  <a href="#gallery">作品</a>
                 </li>
                 <li>
-                  <a href="#products">视频</a>
+                  <a href="#more-h">PPT / Word / Excel</a>
                 </li>
                 <li>
-                  <a href="#products">代码审查</a>
+                  <a href="#more-h">视频与代码审查</a>
                 </li>
               </ul>
             </div>
