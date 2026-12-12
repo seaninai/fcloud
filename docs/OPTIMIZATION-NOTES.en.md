@@ -264,13 +264,47 @@ Real production task: same prompt, before and after.
   - peaks happen only during heavy steps, and the token gate already caps those at about 1.5 GiB at a time;
   - under real node memory pressure, pods with low requests (Burstable QoS) are evicted first, instead of the whole node going down.
 
-**Results**
-- Not measured yet: 6, 8 and 10 concurrent tasks. Acceptance criteria:
-  - no OOM kills
-  - memory pressure (PSI) below 1%
-  - swap not growing
-  - p95 token wait below 30 s
-  - task duration no more than 10% worse
+**Results** (after deploying v3.3.0: rounds of 6, 8 and 10 tasks submitted at once; each round has 1 video and the rest are websites, slide decks and Word docs)
+
+| | v3.2.0: 6 | v3.3.0: 6 | v3.3.0: 8 | v3.3.0: 10 |
+|---|---|---|---|---|
+| Succeeded | 6/6 | 6/6 | 8/8 | 9/9 (1 submission failed, see below) |
+| Max running at once | 4 | **6** | 7 | **7** ← capped |
+| Longest wait for a sandbox slot | 5.8 min | **0** | **0** | 6.2 min |
+| Actual sandbox memory, combined peak | 962 MiB | 882 MiB | 1179 MiB | 1152 MiB |
+| Max memory pressure (PSI) | 0.61% | 0.19% | 0.48% | 0.50% |
+| p95 token wait | — | 2 ms | 4 ms | 3 ms |
+| OOM kills / fallbacks | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Swap | — | flat | +5 MB | +7 MB |
+
+![v3.3.0 rounds of 6 / 8 / 10 concurrent tasks (chart labels in Chinese)](assets/optimization/08-rounds-6-8-10.png)
+
+- 6 tasks: **queueing dropped from 4–6 minutes to zero**, and all 6 started at once. Memory, PSI and OOM all stayed within the acceptance criteria.
+- Task duration is dominated by LLM response time and varies a lot from run to run (the same kind of website task took anywhere from 4 to 14 minutes). There was no visible slowdown from the higher concurrency.
+- 8 and 10 tasks: concurrency **topped out at 7 both times**, and in the 10-task round the slide deck and Word doc queued for 6 minutes again. See the pitfall below.
+
+**Pitfall: the quota was raised, but concurrency capped at 7 because the node's CPU requests were full**
+- Symptom: the quota allowed 10 pods / 6 GiB and the worker logged no quota errors, yet at most 7 sandboxes ran at once.
+- Investigation: `kubectl describe node` showed that **with no sandboxes running, pods already requested 1281m of CPU** out of the node's 2 cores (2000m), leaving 719m. At 100m per sandbox, only **7 more** fit (1281 + 700 = 1981). The 8th was Unschedulable and had to wait, which matches the data exactly.
+- Actual usage told the same story: rabbitmq requests 300m but uses 5m, mysql requests 250m and uses 13m, api requests 200m and uses 2m. **Requests far exceeded real usage**, the same problem as with memory in this entry, just for CPU.
+- Fix (v3.3.1): sandbox CPU request **100m → 50m**. 10 × 50m = 500m, about 1781m in total, so all 10 fit. Requests for the always-on services are unchanged, so that when CPU really is tight, the api and mysql win.
+- **Requests vs limits** (easy to mix up, and a common interview question):
+
+  | | request (reservation / guaranteed minimum) | limit (ceiling) |
+  |---|---|---|
+  | Meaning | "I need at least this much" | "I may use at most this much" |
+  | At scheduling time | **Decides whether the pod fits on a node**; once the requests of all pods exceed the node's allocatable resources, new pods can't be scheduled | Not considered |
+  | At runtime | Under contention, CPU is shared in proportion to requests | When exceeded: **CPU is throttled, memory is OOM-killed** |
+  | Cost of getting it wrong | Too high: the node fills up "on paper" even when nothing is actually used | Too low: CPU slows down, or the container gets killed |
+
+- **Lesson learned**: Kubernetes keeps **two ledgers**: the namespace ResourceQuota and the node's allocatable resources. Raising the quota means checking the node too, because concurrency is always limited by **the tighter of the two**.
+
+**Pitfall: a failed submission with no traceable cause**
+- In the 10-task round one slide-deck submission failed, and the load-test CLI only said "load-test CLI failed", swallowing the real cause.
+- Fix (v3.3.1): on unknown errors the CLI now reports the error type and code (e.g. `ER_LOCK_DEADLOCK`). It deliberately omits the full message, because connection errors can contain connection strings.
+- **Lesson learned**: error handling should never stop at "it failed". At minimum, leave an error code someone can search for.
+
+**Re-test at 10 concurrent after v3.3.1**: not measured yet.
 
 **Lessons learned**
 - **A request is the "typical usage" used for scheduling and quota accounting; a limit is the most a container may use.** Setting the request to the peak reserves capacity for peaks that almost never happen at the same time.

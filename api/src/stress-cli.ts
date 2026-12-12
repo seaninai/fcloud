@@ -228,6 +228,13 @@ async function main(): Promise<void> {
   throw new ConfigurationError(`未知子命令：${command}（只有 submit / status / conversation）`);
 }
 
+/** 未知错误的安全摘要：类型名 + 错误码（不含 message 原文）。 */
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const code = (error as { code?: unknown }).code;
+  return [error.name, typeof code === 'string' || typeof code === 'number' ? String(code) : null].filter(Boolean).join(':');
+}
+
 main().catch((error: unknown) => {
   if (error instanceof HttpError) {
     output({ ok: false, error: { statusCode: error.statusCode, code: error.code, message: error.message } });
@@ -239,6 +246,9 @@ main().catch((error: unknown) => {
     process.exitCode = 2;
     return;
   }
-  output({ ok: false, error: { statusCode: 500, code: 'INTERNAL', message: '压测 CLI 执行失败' } });
+  // 3.3.1：以前这里把原因整个吞掉，压测里一次提交失败事后无从查起。
+  // 只输出错误类型与错误码（如 ER_LOCK_DEADLOCK / ECONNRESET），不输出完整 message：
+  // 连接类错误的 message 里可能带连接串。
+  output({ ok: false, error: { statusCode: 500, code: 'INTERNAL', message: '压测 CLI 执行失败', cause: describeError(error) } });
   process.exitCode = 1;
 });

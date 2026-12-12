@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.3.1 — 2026-12-13
+
+### 中文
+- 修复：3.3.0 放宽配额后，同时运行的沙箱最多只到 7 个。原因是节点只有 2 核，常驻服务已经 request 了约 1281m，每个沙箱 100m 时第 8 个就排不上节点。沙箱 CPU request 改为 **50m**，10 个都能排上。
+- 压测 CLI 遇到未知错误时，输出错误类型和错误码，不再只说「执行失败」。
+- 优化笔记（中英）补上 3.3.0 的 6 / 8 / 10 并发压测数据、这两个坑和对比图。
+
+### English
+- Fix: after v3.3.0 raised the quota, at most 7 sandboxes ran at once. The node has 2 cores and the always-on services already request about 1281m, so at 100m per sandbox the 8th couldn't be scheduled. The sandbox CPU request is now **50m**, so all 10 fit.
+- The load-test CLI now reports the error type and code on unknown errors, instead of just "failed".
+- Optimization log (zh/en): added the v3.3.0 load-test results for 6/8/10 concurrent tasks, these two pitfalls, and a chart.
+
 ## 3.3.0 — 2026-12-12
 
 ### 中文
