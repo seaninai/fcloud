@@ -459,10 +459,17 @@ export const execTool: AgentTool = {
     if (cmd === '') return fail('执行失败', 'cmd 必填');
     // issue #114 第 4 条：渲染收口到 render_video（worker 要能计量 / 排队）。
     // 旧路径不报错：返回一条普通工具失败，模型看到提示后会改用 render_video。
+    // 视频截帧减肥：逐帧 remotion still 每次都重新打包 + 开浏览器，峰值约 1.1Gi；改走 preview_frames。
+    if (isRemotionStillCommand(cmd)) {
+      return fail(
+        '已拦截 remotion still',
+        '请用 preview_frames 工具截预览帧（工程只打包一次、浏览器只开一次，更省内存；一次最多 6 帧）。exec 不再执行 remotion still。',
+      );
+    }
     if (isRemotionRenderCommand(cmd)) {
       return fail(
         '已拦截 remotion render',
-        '请用 render_video 工具渲染（它由 worker 统一执行，并记录耗时 / CPU / 内存）。exec 不再执行 remotion render；remotion still 看单帧仍然可以用 exec。',
+        '请用 render_video 工具渲染（它由 worker 统一执行，并记录耗时 / CPU / 内存）。exec 不再执行 remotion render；看预览帧用 preview_frames。',
       );
     }
     // 2026-12 xlsx 降 token：模型反复自己 soffice 转 PDF / 数页面试图「验收」，
@@ -757,6 +764,198 @@ export const renderVideoTool: AgentTool = {
   },
 };
 
+// ---------- preview_frames（视频截帧减肥） ----------
+//
+// 线上画像（2026-12-12）：视频任务里最吃内存的不是 render_video（约 700Mi），而是 agent 自己
+// `exec` 循环跑 `npx remotion still` 看预览帧——每帧都重新打包一遍工程、重新开一个 Chromium，
+// 而且没有 render_video 那套内存限制，峰值冲到约 1.1Gi。
+// 这里改成：**打包一次、浏览器开一次**，连续截多帧（半分辨率 JPEG），沿用渲染的内存限制。
+// exec 里的 `remotion still` 会被拦下并提示改用本工具。
+
+/** 一次最多截几帧（够看片头 / 片中 / 片尾，又不至于变成逐帧扫描）。 */
+export const PREVIEW_MAX_FRAMES = 6;
+/** 预览图目录（/tmp 是独立 emptyDir，不会混进交付物）。 */
+export const PREVIEW_DIR = '/tmp/preview';
+/** 截帧脚本放在工程目录里，才能解析到 node_modules（软链到 /opt/remotion）。 */
+export const PREVIEW_SCRIPT_PATH = `${RENDER_VIDEO_DIR}/.fcloud-preview.cjs`;
+export const PREVIEW_TIMEOUT_MS = 300_000;
+
+/** 在沙箱里执行的截帧脚本：bundle 一次 + openBrowser 一次 + 逐帧 renderStill。最后一行输出 JSON。 */
+export const PREVIEW_SCRIPT = [
+  "'use strict';",
+  "const path = require('path');",
+  "const fs = require('fs');",
+  "const { bundle } = require('@remotion/bundler');",
+  "const { openBrowser, selectComposition, renderStill } = require('@remotion/renderer');",
+  'const [id, framesArg, outDir] = process.argv.slice(2);',
+  `const browserExecutable = '${REMOTION_BROWSER}';`,
+  '(async () => {',
+  '  fs.mkdirSync(outDir, { recursive: true });',
+  `  const serveUrl = await bundle({ entryPoint: path.resolve('${REMOTION_ENTRY}'), enableCaching: false });`,
+  "  const browser = await openBrowser('chrome', { browserExecutable });",
+  '  const frames = [];',
+  '  try {',
+  '    const composition = await selectComposition({ serveUrl, id, puppeteerInstance: browser, browserExecutable });',
+  "    const wanted = framesArg.split(',').map(Number);",
+  '    for (const raw of wanted) {',
+  '      const frame = Math.max(0, Math.min(raw, composition.durationInFrames - 1));',
+  "      const output = path.join(outDir, 'frame-' + frame + '.jpeg');",
+  "      await renderStill({ composition, serveUrl, frame, output, imageFormat: 'jpeg', jpegQuality: 80, scale: 0.5, puppeteerInstance: browser, browserExecutable });",
+  '      frames.push({ frame, file: output, bytes: fs.statSync(output).size });',
+  '    }',
+  '    console.log(JSON.stringify({ ok: true, durationInFrames: composition.durationInFrames, fps: composition.fps, width: composition.width, height: composition.height, frames }));',
+  '  } finally {',
+  '    await browser.close({ silent: true }).catch(() => undefined);',
+  '  }',
+  '})().catch((e) => { console.error(String((e && e.stack) || e)); process.exit(1); });',
+].join('\n');
+
+/**
+ * 这条 exec 命令是不是在用 Remotion 截单帧（`remotion still`）。
+ * 写法与 isRemotionRenderCommand 同口径（版本号 / 路径形式都认）。
+ */
+export function isRemotionStillCommand(cmd: string): boolean {
+  return /(?:^|[\s;&|/(])remotion(?:@[^\s/]+)?\s+still(?:\s|$)/i.test(cmd);
+}
+
+/** 不传 frames 时：片头、约第 5 秒、片尾（脚本会把超出时长的帧号夹到最后一帧）。 */
+export const PREVIEW_DEFAULT_FRAMES = [15, 150, 100000];
+
+/** 校验帧号：1~6 个 0~100000 的整数，去重、升序。 */
+export function normalizePreviewFrames(input: unknown): { ok: true; frames: number[] } | { ok: false; error: string } {
+  if (input === undefined || input === null) return { ok: true, frames: [...PREVIEW_DEFAULT_FRAMES] };
+  if (!Array.isArray(input) || input.length === 0) return { ok: false, error: 'frames 必须是非空数组，例如 [30, 150, 300]' };
+  if (input.length > PREVIEW_MAX_FRAMES) {
+    return { ok: false, error: `一次最多截 ${PREVIEW_MAX_FRAMES} 帧（收到 ${input.length} 个）。挑片头 / 中段 / 片尾就够了` };
+  }
+  const frames: number[] = [];
+  for (const value of input) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100000) {
+      return { ok: false, error: `帧号必须是 0~100000 的整数（收到 ${JSON.stringify(value)}）` };
+    }
+    if (!frames.includes(value)) frames.push(value);
+  }
+  return { ok: true, frames: frames.sort((a, b) => a - b) };
+}
+
+/** 截帧命令：与 renderVideoCommand 同一套内存限制（绑核、MALLOC_ARENA_MAX、Node 堆上限）。 */
+export function previewFramesCommand(composition: string, frames: number[]): string {
+  // renderVideoCommand 的前三行是「cd 工程目录 + 绑核」，照搬；最后一行换成跑截帧脚本。
+  const prelude = renderVideoCommand(composition, RENDER_VIDEO_DEFAULT_OUTPUT).split('\n').slice(0, 3);
+  return [
+    ...prelude,
+    `rm -rf ${PREVIEW_DIR}`,
+    'env MALLOC_ARENA_MAX=2 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=384" ' +
+      `node ${shellQuote(PREVIEW_SCRIPT_PATH)} ${shellQuote(composition)} ${frames.join(',')} ${PREVIEW_DIR}`,
+    'code=$?',
+    `rm -f ${shellQuote(PREVIEW_SCRIPT_PATH)}`,
+    'exit $code',
+  ].join('\n');
+}
+
+export interface PreviewOutput {
+  ok: true;
+  durationInFrames: number;
+  fps: number;
+  width: number;
+  height: number;
+  frames: Array<{ frame: number; file: string; bytes: number }>;
+}
+
+/** 从 stdout 里找最后一行结果 JSON（Remotion 可能在前面打日志）。 */
+export function parsePreviewOutput(stdout: string): PreviewOutput | null {
+  for (const line of stdout.trim().split('\n').reverse()) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(line) as PreviewOutput;
+      if (parsed.ok === true && Array.isArray(parsed.frames)) return parsed;
+    } catch {
+      // 继续往上找
+    }
+  }
+  return null;
+}
+
+/** 半分辨率 JPEG 小于这个字节数，基本是纯色 / 空画面（有内容的帧通常 > 10KB）。 */
+export const PREVIEW_BLANK_BYTES = 6_000;
+
+export const previewFramesTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'preview_frames',
+      description: [
+        '截几帧预览图检查画面（代替 exec 里的 `remotion still`）：工程只打包一次、浏览器只开一次，比逐帧 remotion still 省内存。',
+        `一次最多 ${PREVIEW_MAX_FRAMES} 帧，输出半分辨率 JPEG 到 ${PREVIEW_DIR}/，返回每帧文件大小；明显过小的帧会标记为「疑似空白」。`,
+        '只在必要时用一次（例如渲染前确认没有报错、画面不是空的），不要逐帧扫描。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          composition: { type: 'string', description: `可选：Remotion 合成 ID，默认 ${RENDER_VIDEO_DEFAULT_COMPOSITION}` },
+          frames: {
+            type: 'array',
+            items: { type: 'integer' },
+            description: `可选：要截的帧号（30fps，第 2 秒 = 60），最多 ${PREVIEW_MAX_FRAMES} 个；不传就截片头 / 中段 / 片尾`,
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  async run(input, ctx) {
+    const composition = normalizeComposition(input.composition);
+    if (!composition.ok) return fail('preview_frames 参数错误', composition.error);
+    const frames = normalizePreviewFrames(input.frames);
+    if (!frames.ok) return fail('preview_frames 参数错误', frames.error);
+
+    try {
+      await ctx.sandbox.writeFile(PREVIEW_SCRIPT_PATH, PREVIEW_SCRIPT);
+    } catch (e) {
+      return fail('preview_frames 准备失败', `写不进 ${PREVIEW_SCRIPT_PATH}：${(e as Error).message}。先按提示词建好 ${RENDER_VIDEO_DIR} 工程`);
+    }
+    const cmd = previewFramesCommand(composition.composition, frames.frames);
+    const execute = (): Promise<ExecResult> => ctx.sandbox.exec(cmd, { timeoutMs: PREVIEW_TIMEOUT_MS });
+    // 记成 exec_heavy（detail 标明 preview_frames）：本质就是一条较重的命令，统计口径与 exec 一致。
+    const run = ctx.withOp
+      ? await ctx.withOp(
+          {
+            kind: 'exec_heavy',
+            detail: `preview_frames ${composition.composition} ${frames.frames.join(',')}`,
+            ok: (result) => (result as ExecResult).exitCode === 0,
+          },
+          execute,
+        )
+      : await execute();
+
+    if (run.exitCode !== 0) {
+      const tail = stderrTail(run, 30);
+      const why = run.exitCode === -1 ? `截帧超时（超过 ${PREVIEW_TIMEOUT_MS / 1000} 秒）` : `截帧失败（exit ${run.exitCode}）`;
+      const last = tail.at(-1)?.slice(0, 160) ?? '';
+      return {
+        ok: false,
+        summary: `${why}${last ? `：${last}` : ''}`,
+        content: JSON.stringify({ ok: false, exitCode: run.exitCode, stderrTail: tail }),
+      };
+    }
+    const parsed = parsePreviewOutput(run.stdout);
+    if (!parsed) return fail('截帧结果读不到', `脚本正常退出但没有输出结果：${run.stdout.slice(-300)}`);
+    const shots = parsed.frames.map((shot) => ({ ...shot, suspectedBlank: shot.bytes < PREVIEW_BLANK_BYTES }));
+    const blank = shots.filter((shot) => shot.suspectedBlank).map((shot) => shot.frame);
+    return ok(
+      `preview_frames ${composition.composition}：${shots.length} 帧${blank.length ? `，疑似空白：${blank.join(', ')}` : '，画面都有内容'}`,
+      {
+        ok: true,
+        composition: composition.composition,
+        durationInFrames: parsed.durationInFrames,
+        fps: parsed.fps,
+        size: `${parsed.width}x${parsed.height}`,
+        frames: shots.map((shot) => ({ frame: shot.frame, file: shot.file, size: fmtSize(shot.bytes), suspectedBlank: shot.suspectedBlank })),
+      },
+    );
+  },
+};
+
 export const webFetchTool: AgentTool = {
   schema: {
     type: 'function',
@@ -837,6 +1036,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   webFetchTool,
   webSearchTool,
   renderVideoTool,
+  previewFramesTool,
   reviewDiffTool,
 ];
 
@@ -865,7 +1065,7 @@ const GENERAL_TOOLS: AgentTool[] = [
  * 模型也可能误调（渲染一个不存在的 Remotion 工程）。网站 / 文档 / 表格任务用通用工具（含联网）。
  */
 export function toolsForTask(taskType: TaskType): AgentTool[] {
-  return taskType === 'video' ? [...GENERAL_TOOLS, renderVideoTool] : [...GENERAL_TOOLS];
+  return taskType === 'video' ? [...GENERAL_TOOLS, renderVideoTool, previewFramesTool] : [...GENERAL_TOOLS];
 }
 
 export const TOOL_SCHEMAS: ToolSchema[] = AGENT_TOOLS.map((tool) => tool.schema);

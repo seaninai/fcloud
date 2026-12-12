@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.1.2 — 2026-12-12
+
+### 中文
+- 视频任务新增 `preview_frames` 工具：截预览帧时工程只打包一次、浏览器只开一次，沿用渲染的内存限制。exec 里的 `remotion still` 会被拦下并提示改用它。
+- 实测（同一工程截 5 帧）：程序内存峰值从 1078Mi 降到 565Mi（-48%），含缓存从 1520Mi 降到 694Mi（-54%），耗时从 111 秒降到 44 秒。
+
+### English
+- Video tasks get a new `preview_frames` tool. When capturing preview frames it bundles the project once and opens the browser once, under the same memory limits as rendering. `remotion still` inside exec is now blocked, with a hint to use the new tool instead.
+- Measured on the same project with 5 frames: peak process memory fell from 1078Mi to 565Mi (-48%), peak including file cache fell from 1520Mi to 694Mi (-54%), and time fell from 111s to 44s.
+
 ## 3.1.1 — 2026-12-12
 
 ### 中文
