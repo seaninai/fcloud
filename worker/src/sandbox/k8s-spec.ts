@@ -33,6 +33,8 @@ export interface SandboxPodOptions {
    * LimitRange 的 max 要同时放开，否则 Pod 会被 API 拒绝。
    */
   memoryLimit?: string;
+  /** 任务类型（site / video …），贴成标签 fcloud.type 供监控分组；不参与调度。 */
+  taskType?: string;
 }
 
 /** Pod 名：sbx-<taskId 小写>，满足 DNS-1123，最长 63 */
@@ -53,6 +55,7 @@ export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
         [SANDBOX_LABEL]: '1',
         'fcloud.task': o.taskId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63),
         'fcloud.profile': o.profile,
+        ...(o.taskType && /^[a-z0-9]{1,20}$/.test(o.taskType) ? { 'fcloud.type': o.taskType } : {}),
       },
     },
     spec: {

@@ -55,6 +55,8 @@ spec:
             - --port=8080
             - --telemetry-port=8081
             - --resources=pods,nodes,namespaces,resourcequotas,persistentvolumeclaims,deployments,statefulsets,daemonsets,jobs,cronjobs
+            # 沙箱 Pod 的任务类型 / 规格标签导出成 kube_pod_labels 的 label_fcloud_type / label_fcloud_profile，看板按它分组
+            - --metric-labels-allowlist=pods=[fcloud.type,fcloud.profile]
           ports:
             - { name: metrics, containerPort: 8080 }
           securityContext:

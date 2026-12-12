@@ -220,6 +220,7 @@ export class K8sSandboxDriver implements SandboxDriver {
       name,
       taskId: o.taskId,
       profile: o.profile,
+      ...(o.taskType ? { taskType: o.taskType } : {}),
       image: this.opts.image,
       maxLifetimeSeconds: this.maxLifetimeSeconds,
       imagePullSecret: this.opts.imagePullSecret,

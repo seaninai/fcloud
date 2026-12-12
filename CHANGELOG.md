@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.1.1 — 2026-12-12
+
+### 中文
+- 沙箱 Pod 新增任务类型标签 `fcloud.type`（site / video / slides …）；kube-state-metrics 导出沙箱的类型与规格标签。
+- 看板「每个沙箱的内存」图例改为「任务类型 · 任务编号前 8 位」，例如「视频 · 01m9n63z」。
+- 看板修正（#47）：沙箱配额仪表 No data、各服务按服务名合并、重启 / OOM 只列真实发生的。
+
+### English
+- Sandbox pods now carry a task-type label `fcloud.type` (site / video / slides …), and kube-state-metrics exports each sandbox's type and profile labels.
+- The dashboard's "memory per sandbox" legend now reads "task type · first 8 characters of the task id", e.g. "视频 · 01m9n63z".
+- Dashboard fixes (#47): the sandbox quota gauge no longer shows No data, services are merged by name, and restarts / OOM kills list only what actually happened.
+
 ## 3.1.0 — 2026-12-12
 
 ### 中文

@@ -416,6 +416,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           createSandboxTracked(deps.driver, deps.sandboxFailures, {
             taskId,
             profile: profileFor(task.type),
+            taskType: task.type,
             onProgress: (message) => void progress.step(message),
           }),
         // 断线（signal）与优雅退出（stopping）都不能继续等：消息不 ack，重启后重投。

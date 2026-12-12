@@ -44,6 +44,13 @@ describe('k8s 沙箱 Pod 规格', () => {
     ]);
   });
 
+  it('带上任务类型标签 fcloud.type（监控按它分组）；非法值或缺省时不贴', () => {
+    const base = { name: 'x', taskId: 'x', profile: 'render', image: 'i', maxLifetimeSeconds: 1 } as const;
+    expect((buildSandboxPod({ ...base, taskType: 'video' }) as any).metadata.labels['fcloud.type']).toBe('video');
+    expect((buildSandboxPod(base) as any).metadata.labels['fcloud.type']).toBeUndefined();
+    expect((buildSandboxPod({ ...base, taskType: 'Bad Type!' }) as any).metadata.labels['fcloud.type']).toBeUndefined();
+  });
+
   it('按需带上镜像拉取凭据', () => {
     expect(pod.spec.imagePullSecrets).toBeUndefined();
     const priv = buildSandboxPod({ name: 'x', taskId: 'x', profile: 'build', image: 'i', maxLifetimeSeconds: 1, imagePullSecret: 'ghcr-pull' }) as any;
