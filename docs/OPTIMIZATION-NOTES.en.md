@@ -288,6 +288,15 @@ Real production task: same prompt, before and after.
 - Investigation: `kubectl describe node` showed that **with no sandboxes running, pods already requested 1281m of CPU** out of the node's 2 cores (2000m), leaving 719m. At 100m per sandbox, only **7 more** fit (1281 + 700 = 1981). The 8th was Unschedulable and had to wait, which matches the data exactly.
 - Actual usage told the same story: rabbitmq requests 300m but uses 5m, mysql requests 250m and uses 13m, api requests 200m and uses 2m. **Requests far exceeded real usage**, the same problem as with memory in this entry, just for CPU.
 - Fix (v3.3.1): sandbox CPU request **100m → 50m**. 10 × 50m = 500m, about 1781m in total, so all 10 fit. Requests for the always-on services are unchanged, so that when CPU really is tight, the api and mysql win.
+- **Requests vs limits** (easy to mix up, and a common interview question):
+
+  | | request (reservation / guaranteed minimum) | limit (ceiling) |
+  |---|---|---|
+  | Meaning | "I need at least this much" | "I may use at most this much" |
+  | At scheduling time | **Decides whether the pod fits on a node**; once the requests of all pods exceed the node's allocatable resources, new pods can't be scheduled | Not considered |
+  | At runtime | Under contention, CPU is shared in proportion to requests | When exceeded: **CPU is throttled, memory is OOM-killed** |
+  | Cost of getting it wrong | Too high: the node fills up "on paper" even when nothing is actually used | Too low: CPU slows down, or the container gets killed |
+
 - **Lesson learned**: Kubernetes keeps **two ledgers**: the namespace ResourceQuota and the node's allocatable resources. Raising the quota means checking the node too, because concurrency is always limited by **the tighter of the two**.
 
 **Pitfall: a failed submission with no traceable cause**
