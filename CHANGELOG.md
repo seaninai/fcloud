@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.1.0 — 2026-12-12
+
+### 中文
+
+**监控看板**
+- 新增 `k8s/monitoring/`：VictoriaMetrics（兼容 Prometheus）+ Grafana + node-exporter + kube-state-metrics，精简配置，常驻内存约 250MB。
+- Grafana 挂在站点的 `/grafana/` 下（经 web 容器的 nginx 转发，不需要新域名），登录账号由用户本人创建。
+- 预置「fcloud 总览」看板：整机内存 / 内存压力 / CPU，各服务内存与重启、OOM 次数，沙箱配额预留与实际用量对比、每个沙箱的内存曲线。
+- 新增 `docs/OBSERVABILITY.md`：fcloud 记录了什么、每条曲线怎么读、出问题先看哪里，以及学习路线。
+
+### English
+
+**Monitoring dashboard**
+- New `k8s/monitoring/`: VictoriaMetrics (Prometheus-compatible), Grafana, node-exporter and kube-state-metrics in a lean setup using about 250MB of resident memory.
+- Grafana is served under the site's `/grafana/` path through the web container's nginx, so no new domain is needed; the user creates the login account.
+- Ships a "fcloud overview" dashboard: node memory, memory pressure and CPU; per-service memory, restarts and OOM kills; sandbox quota reservation versus actual usage; and memory per sandbox.
+- New `docs/OBSERVABILITY.md`: what fcloud records, how to read each chart, where to look first when something breaks, and a learning path.
+
 ## 3.0.1 — 2026-12-12
 
 ### 中文

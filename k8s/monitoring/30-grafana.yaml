@@ -1,0 +1,124 @@
+# 看板：Grafana，挂在 https://fcloud.cncloud.uk/grafana/ 下（经 web 容器的 nginx 转发，见 web/deploy/nginx.conf）。
+# 登录账号密码来自 Secret grafana-admin（**用户本人在服务器上创建**，不进 git）；
+# 没建这个 Secret 时 Pod 不会启动 —— 宁可打不开，也不能用默认的 admin/admin 暴露在公网上。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: monitoring
+data:
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: VictoriaMetrics
+        uid: vm
+        type: prometheus
+        access: proxy
+        url: http://victoriametrics.monitoring.svc:8428
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 15s
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: fcloud
+        folder: fcloud
+        type: file
+        disableDeletion: true
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-data
+  namespace: monitoring
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 1Gi }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels: { app: grafana }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # 数据卷 RWO，不能新旧两个 Pod 同时挂
+  selector:
+    matchLabels: { app: grafana }
+  template:
+    metadata:
+      labels: { app: grafana }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grafana
+          image: grafana/grafana-oss:11.2.0
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: GF_SERVER_ROOT_URL, value: "https://fcloud.cncloud.uk/grafana/" }
+            - { name: GF_SERVER_SERVE_FROM_SUB_PATH, value: "true" }
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: user } }
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: password } }
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "false" }
+            - { name: GF_SECURITY_COOKIE_SECURE, value: "true" }
+            - { name: GF_SECURITY_DISABLE_GRAVATAR, value: "true" }
+            - { name: GF_USERS_DEFAULT_LANGUAGE, value: "zh-Hans" }
+            - { name: GF_DATE_FORMATS_DEFAULT_TIMEZONE, value: "browser" }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: "/var/lib/grafana/dashboards/fcloud-overview.json" }
+            # 不往外发统计、不查更新（服务器出网能省则省）
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false" }
+            - { name: GF_NEWS_NEWS_FEED_ENABLED, value: "false" }
+            # 宿主机 nginx 不转发 WebSocket 升级；关掉 Live，避免前端反复重连
+            - { name: GF_LIVE_MAX_CONNECTIONS, value: "0" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { cpu: 300m, memory: 256Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml, readOnly: true }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml, readOnly: true }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: grafana-data }
+        - name: provisioning
+          configMap: { name: grafana-provisioning }
+        # 由部署命令从 k8s/monitoring/dashboards/*.json 生成（见 k8s/README.md「监控」一节）
+        - name: dashboards
+          configMap: { name: grafana-dashboards, optional: true }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  type: ClusterIP
+  selector: { app: grafana }
+  ports:
+    - { name: http, port: 3000, targetPort: http }

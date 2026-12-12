@@ -1,0 +1,137 @@
+# 时序数据库：VictoriaMetrics 单机版（兼容 Prometheus 的抓取配置与 PromQL，内存约为 Prometheus 的一半）。
+# 它自己按 scrape.yml 每 15 秒去各处取一次数，存 15 天。
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+---
+# 读 kubelet 自带的 cAdvisor（每个容器的内存 / CPU），经 API server 代理访问，不直连 10250。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring-victoriametrics
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch, get]
+  - apiGroups: [""]
+    resources: [nodes/proxy, nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: monitoring-victoriametrics
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: monitoring-victoriametrics }
+subjects:
+  - { kind: ServiceAccount, name: victoriametrics, namespace: monitoring }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: victoriametrics-scrape
+  namespace: monitoring
+data:
+  scrape.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: victoriametrics
+        static_configs: [{ targets: ['localhost:8428'] }]
+      # 整机
+      - job_name: node
+        static_configs: [{ targets: ['node-exporter.monitoring.svc:9100'] }]
+      # k8s 对象状态
+      - job_name: kube-state-metrics
+        static_configs: [{ targets: ['kube-state-metrics.monitoring.svc:8080'] }]
+      # 每个容器的内存 / CPU（kubelet 内置 cAdvisor）
+      - job_name: cadvisor
+        scheme: https
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        kubernetes_sd_configs: [{ role: node }]
+        relabel_configs:
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+        # 只留看板用得到的几项：cAdvisor 全量指标很多，留着白占内存和磁盘
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            action: keep
+            regex: container_memory_working_set_bytes|container_memory_rss|container_memory_cache|container_cpu_usage_seconds_total|container_oom_events_total|container_spec_memory_limit_bytes
+          - source_labels: [container]
+            action: drop
+            regex: POD
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+  labels: { app: victoriametrics }
+spec:
+  serviceName: victoriametrics
+  replicas: 1
+  selector:
+    matchLabels: { app: victoriametrics }
+  template:
+    metadata:
+      labels: { app: victoriametrics }
+    spec:
+      serviceAccountName: victoriametrics
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: victoriametrics
+          image: victoriametrics/victoria-metrics:v1.102.1
+          args:
+            - -storageDataPath=/storage
+            - -retentionPeriod=15d
+            - -promscrape.config=/config/scrape.yml
+            - -httpListenAddr=:8428
+            - -memory.allowedPercent=50
+          ports:
+            - { name: http, containerPort: 8428 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { cpu: 300m, memory: 256Mi }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: storage, mountPath: /storage }
+      volumes:
+        - name: config
+          configMap: { name: victoriametrics-scrape }
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 5Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+spec:
+  type: ClusterIP
+  selector: { app: victoriametrics }
+  ports:
+    - { name: http, port: 8428, targetPort: http }
