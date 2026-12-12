@@ -1,5 +1,7 @@
 # 优化笔记：发现了什么问题、怎么查的、怎么改的、改完好了多少
 
+[English](OPTIMIZATION-NOTES.en.md) | **中文**
+
 > 这是一本**学习笔记**，按时间顺序记录每一次优化。
 > 讲设计思路的长文见 [CAPACITY-JOURNEY.md](CAPACITY-JOURNEY.md)，看板与指标的含义见 [OBSERVABILITY.md](OBSERVABILITY.md)。
 >

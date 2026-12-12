@@ -7,14 +7,14 @@
 - 新增两类过闸的重活：`preview_video`（截预览帧，3 份），以及 `exec_build`（exec 里装依赖、构建、LibreOffice、ffmpeg、无头浏览器这类命令，1 份）。这类命令在**执行前**就能认出来，先拿令牌再跑。
 - `withOp` 新增 `gateKind` 参数：令牌按哪一类计算，可以和落库记录的 kind 分开。
 - 沙箱数量配额（6 个）暂时不变；下一步用压测验证后再放宽。
-- 新增 `docs/OPTIMIZATION-NOTES.md` 优化笔记：每次优化都记下现象、排查方法、根因、改法和前后数据。
+- 新增中英双语优化笔记 `docs/OPTIMIZATION-NOTES.md` / `.en.md`：每次优化都记下现象、排查方法、根因、改法和前后数据。
 
 ### English
 - **Peak-shaving, step 1: the heavy-work token gate is on, and weights now count memory.** One token is about 256Mi; there are 6 in total (about 1.5G), reserved for sandboxes doing heavy work. A sandbox waiting on the model uses almost no memory, so it takes no tokens.
 - Two more kinds of heavy work go through the gate: `preview_video` (capturing preview frames, 3 tokens) and `exec_build` (installs, builds, LibreOffice, ffmpeg and headless browsers run through exec, 1 token). These commands are recognised **before** they run, so they take a token first.
 - `withOp` gains a `gateKind` option, so the kind used for tokens can differ from the kind written to the ops record.
 - The sandbox quota stays at 6 for now; it will be raised after load testing.
-- New `docs/OPTIMIZATION-NOTES.md`: a running log of each optimisation — symptom, how it was investigated, root cause, fix, and before/after data.
+- New optimization log (`docs/OPTIMIZATION-NOTES.en.md`, Chinese in `OPTIMIZATION-NOTES.md`): a running log of each optimisation — symptom, how it was investigated, root cause, fix, and before/after data.
 
 ## 3.1.3 — 2026-12-12
 
