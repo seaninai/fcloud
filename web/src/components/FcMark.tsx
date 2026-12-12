@@ -44,7 +44,7 @@ export function FcMark({ className = 'h-6 w-6' }: { className?: string }): React
 }
 
 /** 页面 title（issue #34 要求与首页一致）。 */
-export const SITE_TITLE = 'fcloud — 说一句话，得到一个验收过的网站';
+export const SITE_TITLE = 'fcloud — 说一句话，网站就上线了';
 
 /**
  * favicon 的 SVG 源码 —— 与 FinalCheck 官网 /favicon.svg 同款：

@@ -56,7 +56,7 @@ const zh = {
 
   'app.loading': '正在加载…',
   'app.loadFailed': '加载失败',
-  'app.title': 'fcloud — 说一句话，得到一个验收过的网站',
+  'app.title': 'fcloud — 说一句话，网站就上线了',
 
   'wb.sidebar': '侧栏',
   'wb.brandSub': '云端 FinalCheck',
@@ -351,7 +351,7 @@ const en: Record<MessageKey, Message> = {
 
   'app.loading': 'Loading…',
   'app.loadFailed': 'Failed to load',
-  'app.title': 'fcloud — Say it, get a verified site',
+  'app.title': 'fcloud — Say it, your site is live',
 
   'wb.sidebar': 'Sidebar',
   'wb.brandSub': 'Cloud FinalCheck',

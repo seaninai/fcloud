@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.0.1 — 2026-12-12
+
+### 中文
+
+- 网页标题与分享摘要同步新口号「说一句话，网站就上线了」（浏览器标签、微信链接卡片显示的就是它）。
+
+### English
+
+- Page title and share description now match the new tagline, "Say it, your site is live" (shown in browser tabs and link previews).
+
 ## 3.0.0 — 2026-12-12
 
 ### 中文
