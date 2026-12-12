@@ -615,8 +615,12 @@ export function resolveRenderOutput(input: unknown): { ok: true; output: string 
   return { ok: true, output: abs };
 }
 
-/** 限制 Remotion 和 Chromium 自动创建的线程及分配器内存，降低渲染峰值。 */
-export function renderVideoCommand(composition: string, output: string): string {
+/**
+ * Remotion 命令的公共开头：进工程目录 + 绑到最多 2 个核。
+ * 注意 awk 程序本身是多行的，所以这里返回**完整的一段**，调用方不要按换行切它
+ * （3.1.2 的 preview_frames 就是按行切断了 awk 引号，导致每次 0.3 秒语法错误）。
+ */
+export function remotionPrelude(): string {
   const firstAllowedCpus = [
     '$1 == "Cpus_allowed_list:" {',
     '  split($2, ranges, ",")',
@@ -632,6 +636,13 @@ export function renderVideoCommand(composition: string, output: string): string 
     `cd ${shellQuote(RENDER_VIDEO_DIR)} || exit $?`,
     `cpus=$(awk ${shellQuote(firstAllowedCpus)} /proc/self/status 2>/dev/null) || cpus=''`,
     'if [ -n "$cpus" ] && command -v taskset >/dev/null 2>&1; then taskset -pc "$cpus" "$$" >/dev/null 2>&1 || true; fi',
+  ].join('\n');
+}
+
+/** 限制 Remotion 和 Chromium 自动创建的线程及分配器内存，降低渲染峰值。 */
+export function renderVideoCommand(composition: string, output: string): string {
+  return [
+    remotionPrelude(),
     'env MALLOC_ARENA_MAX=2 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=384" ' +
       `npx remotion render ${REMOTION_ENTRY} ${shellQuote(composition)} ${shellQuote(output)} --browser-executable=${REMOTION_BROWSER} --concurrency=1 --log=error --bundle-cache=false`,
   ].join('\n');
@@ -799,6 +810,7 @@ export const PREVIEW_SCRIPT = [
   "    const wanted = framesArg.split(',').map(Number);",
   '    for (const raw of wanted) {',
   '      const frame = Math.max(0, Math.min(raw, composition.durationInFrames - 1));',
+  '      if (frames.some((done) => done.frame === frame)) continue; // 超出时长的帧号都夹到最后一帧，只截一次',
   "      const output = path.join(outDir, 'frame-' + frame + '.jpeg');",
   "      await renderStill({ composition, serveUrl, frame, output, imageFormat: 'jpeg', jpegQuality: 80, scale: 0.5, puppeteerInstance: browser, browserExecutable });",
   '      frames.push({ frame, file: output, bytes: fs.statSync(output).size });',
@@ -840,10 +852,8 @@ export function normalizePreviewFrames(input: unknown): { ok: true; frames: numb
 
 /** 截帧命令：与 renderVideoCommand 同一套内存限制（绑核、MALLOC_ARENA_MAX、Node 堆上限）。 */
 export function previewFramesCommand(composition: string, frames: number[]): string {
-  // renderVideoCommand 的前三行是「cd 工程目录 + 绑核」，照搬；最后一行换成跑截帧脚本。
-  const prelude = renderVideoCommand(composition, RENDER_VIDEO_DEFAULT_OUTPUT).split('\n').slice(0, 3);
   return [
-    ...prelude,
+    remotionPrelude(),
     `rm -rf ${PREVIEW_DIR}`,
     'env MALLOC_ARENA_MAX=2 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=384" ' +
       `node ${shellQuote(PREVIEW_SCRIPT_PATH)} ${shellQuote(composition)} ${frames.join(',')} ${PREVIEW_DIR}`,
