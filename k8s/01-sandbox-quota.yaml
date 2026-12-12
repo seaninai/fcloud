@@ -7,6 +7,8 @@
 #   详见 docs/OPTIMIZATION-NOTES.md 第 7、8 条。
 # 每个沙箱 request 64Mi（k8s-spec.ts 的 SANDBOX_MEMORY_REQUEST），limit 不变（512Mi / 渲染 1536Mi）：
 # 单个沙箱失控仍由它自己的 limit 兜底；节点真吃紧时 request 低的 Burstable Pod 先被驱逐。
+# 每个沙箱 CPU request 50m（SANDBOX_CPU_REQUEST）：节点 2 核里常驻服务已 request 约 1281m，
+# 100m 时第 8 个沙箱就排不上节点（3.3.1 修正）。
 # 改这里时一起改 WORKER_PREFETCH（k8s/20-app-config.yaml）。
 # 配额满了 worker 创建沙箱会失败 → 任务回队列等待
 apiVersion: v1
@@ -35,7 +37,7 @@ spec:
         cpu: "500m"
         memory: 512Mi
       defaultRequest:   # 默认 request
-        cpu: "100m"
+        cpu: "50m"
         memory: 64Mi
       max:
         cpu: "1500m"

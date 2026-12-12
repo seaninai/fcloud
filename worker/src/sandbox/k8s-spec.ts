@@ -15,6 +15,16 @@ export const SANDBOX_UID = 10001;
 /** 沙箱内存 request（调度与配额 requests.memory 按它算）。改它时一起看 k8s/01-sandbox-quota.yaml。 */
 export const SANDBOX_MEMORY_REQUEST = '64Mi';
 
+/**
+ * 沙箱 CPU request（3.3.1：100m → 50m）。
+ *
+ * 节点只有 2 核 = 2000m 可分配；常驻服务（fcloud + 监控 + k3s 组件）已经 request 了约 1281m，
+ * 每个沙箱 100m 时最多只能再调度 7 个 —— 3.3.0 的 8 / 10 并发压测里并发正好卡在 7。
+ * 50m × 10 = 500m → 合计约 1781m，10 个都排得下。沙箱等模型回复时几乎不占 CPU，
+ * 重活由令牌限流；CPU 紧张时 request 低的沙箱分到的份额也低，常驻服务（api / mysql）优先。
+ */
+export const SANDBOX_CPU_REQUEST = '50m';
+
 export const PROFILE_RESOURCES: Record<SandboxProfile, { cpu: string; memory: string; ephemeral: string }> = {
   build: { cpu: '500m', memory: '512Mi', ephemeral: '2Gi' },
   office: { cpu: '500m', memory: '512Mi', ephemeral: '4Gi' },
@@ -90,7 +100,7 @@ export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
             // 削峰第 3 步（3.3.0）：内存 request 256Mi → 64Mi。逐秒画像显示沙箱等模型回复时几乎不占内存，
             // 峰值只出现在重活里，而重活已由「重活令牌」按内存限流（docs/OPTIMIZATION-NOTES.md 第 7、8 条）。
             // limit 不变：单个沙箱失控时仍由自己的 limit 兜底。
-            requests: { cpu: '100m', memory: SANDBOX_MEMORY_REQUEST, 'ephemeral-storage': '256Mi' },
+            requests: { cpu: SANDBOX_CPU_REQUEST, memory: SANDBOX_MEMORY_REQUEST, 'ephemeral-storage': '256Mi' },
             limits: { cpu: r.cpu, memory, 'ephemeral-storage': r.ephemeral },
           },
           volumeMounts: [
