@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "refresh": "30s",
   "time": {
@@ -962,7 +962,7 @@
     {
       "type": "timeseries",
       "title": "每个沙箱的内存",
-      "description": "每条线一个任务。看尖峰出现在哪、多高、持续多久 —— 一般是装依赖 / 构建 / 截图 / 渲染。",
+      "description": "每条线是一个任务的沙箱，图例是「任务类型 · 任务编号前 8 位」。尖峰一般出现在装依赖 / 构建 / 截图 / 渲染这几步。3.1.1 之前建的沙箱没有类型标签，显示「未标注」。",
       "id": 19,
       "datasource": {
         "type": "prometheus",
@@ -981,8 +981,8 @@
             "type": "prometheus",
             "uid": "vm"
           },
-          "expr": "sum by (pod) (container_memory_working_set_bytes{container!=\"\",namespace=\"fcloud-sandbox\"})",
-          "legendFormat": "{{pod}}"
+          "expr": "label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(label_replace(sum by (pod, label_fcloud_type) (container_memory_working_set_bytes{namespace=\"fcloud-sandbox\",container!=\"\"} * on (namespace, pod) group_left (label_fcloud_type) kube_pod_labels{namespace=\"fcloud-sandbox\"}), \"type\", \"未标注\", \"label_fcloud_type\", \"\"), \"type\", \"网页\", \"label_fcloud_type\", \"site\"), \"type\", \"PPT\", \"label_fcloud_type\", \"slides\"), \"type\", \"Word\", \"label_fcloud_type\", \"docx\"), \"type\", \"Excel\", \"label_fcloud_type\", \"xlsx\"), \"type\", \"视频\", \"label_fcloud_type\", \"video\"), \"type\", \"代码审查\", \"label_fcloud_type\", \"review\"), \"short\", \"$1\", \"pod\", \"sbx-(.{8}).*\")",
+          "legendFormat": "{{type}} · {{short}}"
         }
       ],
       "fieldConfig": {

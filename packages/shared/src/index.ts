@@ -428,6 +428,8 @@ export interface SandboxOomSample {
 export interface SandboxCreateOptions {
   taskId: string;
   profile: SandboxProfile;
+  /** 任务类型：k8s 驱动贴成 Pod 标签 fcloud.type，监控看板按它区分「网页 / 视频 …」。可选，不影响调度。 */
+  taskType?: TaskType;
   /**
    * 慢启动阶段的进度提示。返回 Promise 时驱动会等它落盘再继续轮询
    * （保证进度事件的 seq 顺序与真实先后一致）。
