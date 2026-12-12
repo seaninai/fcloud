@@ -1,4 +1,5 @@
 // 视频截帧减肥：preview_frames 工具（打包一次 + 浏览器开一次，代替逐帧 remotion still）。
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import type { ExecResult, Sandbox } from '@fcloud/shared';
 import {
@@ -10,6 +11,7 @@ import {
   PREVIEW_SCRIPT_PATH,
   previewFramesCommand,
   previewFramesTool,
+  renderVideoCommand,
   type ToolContext,
 } from './index.js';
 
@@ -73,6 +75,25 @@ describe('previewFramesCommand', () => {
     expect(PREVIEW_SCRIPT.match(/await bundle\(/g)).toHaveLength(1);
     expect(PREVIEW_SCRIPT.match(/openBrowser\(/g)).toHaveLength(1);
     expect(PREVIEW_SCRIPT).toContain('puppeteerInstance: browser');
+    expect(PREVIEW_SCRIPT).toContain('frames.some((done) => done.frame === frame)');
+  });
+});
+
+// 3.1.2 线上事故：按换行切 renderVideoCommand 时切断了多行 awk 程序的引号，
+// 每次执行 0.3 秒就语法错误；单测只断言了「包含」，没发现。这里用 bash -n 做真正的语法检查。
+const bashAvailable = spawnSync('bash', ['-c', 'exit 0'], { stdio: 'ignore' }).status === 0;
+describe.skipIf(!bashAvailable)('生成的命令能被 bash 解析（bash -n）', () => {
+  it('preview_frames 与 render_video 的命令都没有语法错误', () => {
+    for (const cmd of [previewFramesCommand('Main', [30, 150]), renderVideoCommand('Main', '/workspace/dist/video.mp4')]) {
+      const res = spawnSync('bash', ['-n', '-c', cmd], { encoding: 'utf8' });
+      expect(res.status, `${res.stderr}\n${cmd}`).toBe(0);
+    }
+  });
+
+  it('awk 程序整段保留（没有被按行切断）', () => {
+    const cmd = previewFramesCommand('Main', [30]);
+    expect(cmd).toContain('Cpus_allowed_list:');
+    expect(cmd).toContain('taskset -pc "$cpus" "$$"');
   });
 });
 

@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.1.3 — 2026-12-12
+
+### 中文
+- 修复：3.1.2 的 `preview_frames` 在线上每次 0.3 秒就失败。原因是复用渲染命令开头时按换行切分，切断了里面的多行 awk 程序，导致 shell 语法错误。现在改为共用 `remotionPrelude()`，并新增 `bash -n` 语法检查测试。
+- 超出视频时长的帧号只截一次（以前会重复截最后一帧）。
+- 实测：工具实际生成的命令在沙箱镜像里截 5 帧，耗时 47 秒，内存峰值 456Mi（旧方式为 1078Mi）。
+
+### English
+- Fix: in 3.1.2, `preview_frames` failed in production every time, within 0.3s. Reusing the start of the render command meant splitting it on newlines, which cut through a multi-line awk program and caused a shell syntax error. Both commands now share `remotionPrelude()`, and a new `bash -n` test checks the generated commands for syntax errors.
+- Frame numbers beyond the end of the video are captured only once (the last frame used to be captured repeatedly).
+- Measured: the command the tool actually generates captured 5 frames in the sandbox image in 47s, with peak memory of 456Mi (1078Mi with the old approach).
+
 ## 3.1.2 — 2026-12-12
 
 ### 中文
