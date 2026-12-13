@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.10.3 — 2026-12-13
+
+### 中文
+- **修复 3.10.2 引入的视觉检查误报**：截图前滚动页面时，开了平滑滚动（`scroll-behavior: smooth`）的网站「回到顶部」要滚几百毫秒，截图时页面还停在半路（实测停在约 1100 像素），固定导航被截到页面中间，模型就报「导航压在内容上」。3.10.2 复测里 9 个网站有 6 个开了平滑滚动，返工明显变多，整批从 19.6 分钟涨到 26.6 分钟。现在滚动前先关掉平滑滚动、用立即跳转，确认回到顶部后再截图。
+
+### English
+- **Fixed visual-check false positives introduced in v3.10.2**: when the page was scrolled before the screenshot, sites with `scroll-behavior: smooth` took several hundred milliseconds to return to the top. The screenshot was taken mid-scroll (measured at about 1,100 px), so the fixed navigation bar appeared in the middle of the page and the model reported it as "navigation overlapping content". Six of the nine sites in the v3.10.2 re-test use smooth scrolling, fix rounds increased noticeably, and the batch went from 19.6 to 26.6 minutes. Smooth scrolling is now disabled before scrolling, jumps are instant, and the screenshot waits until the page is confirmed back at the top.
+
 ## 3.10.2 — 2026-12-13
 
 ### 中文

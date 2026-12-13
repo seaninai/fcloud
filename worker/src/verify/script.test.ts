@@ -124,3 +124,16 @@ describe('截图降峰（内存顶格调查）', () => {
     expect(src).toContain('--js-flags=--max-old-space-size=192');
   });
 });
+
+describe('截图前滚动（3.10.3）', () => {
+  it('先关掉平滑滚动、用 instant 跳转，并等回到顶部再截图', () => {
+    const src = buildVerifyScript({ basePath: '/x', page: 'index.html', viewports: [{ name: 'd', width: 1440, height: 900 }], checkLinks: false } as never);
+    expect(src).toContain('"scroll-behavior", "auto", "important"');
+    expect(src).toContain('behavior: "instant"');
+    expect(src).toContain('scrollY !== 0');
+    const line = src.split('\n').find((l) => l.includes("expression: '(async () => { const sleep"))!;
+    const CONFIG = { shotMaxHeight: 3000 };
+    // eslint-disable-next-line no-new-func
+    expect(() => new Function('CONFIG', 'return ' + line.trim().replace(/^expression: /, '').replace(/,$/, ''))(CONFIG)).not.toThrow();
+  });
+});

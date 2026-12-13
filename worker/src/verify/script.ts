@@ -282,7 +282,9 @@ async function verifyViewport(browser, vp) {
     // 3.10.1 复测：9 个网站里 2 个被视觉检查判成「首屏以下全黑」，其实是淡入动效没触发，白返工一轮。
     try {
       await cdp.send('Runtime.evaluate', {
-        expression: '(async () => { const max = Math.min(document.documentElement.scrollHeight, ' + CONFIG.shotMaxHeight + '); const step = Math.max(200, Math.floor(innerHeight * 0.8)); for (let y = 0; y < max; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, max); await new Promise((r) => setTimeout(r, 600)); scrollTo(0, 0); await new Promise((r) => setTimeout(r, 300)); })()',
+        // 3.10.3：必须先关掉 CSS 平滑滚动（scroll-behavior: smooth），否则 scrollTo(0,0) 要滚几百毫秒，
+        // 截图时还停在半路，固定导航被截到页面中间（3.10.2 复测 9 个站里 6 个开了平滑滚动，出现多条误报）。
+        expression: '(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const de = document.documentElement; de.style.setProperty("scroll-behavior", "auto", "important"); if (document.body) document.body.style.setProperty("scroll-behavior", "auto", "important"); const go = (y) => scrollTo({ top: y, left: 0, behavior: "instant" }); const max = Math.min(de.scrollHeight, ' + CONFIG.shotMaxHeight + '); const step = Math.max(200, Math.floor(innerHeight * 0.8)); for (let y = 0; y < max; y += step) { go(y); await sleep(120); } go(max); await sleep(600); go(0); for (let i = 0; i < 20 && scrollY !== 0; i++) { await sleep(100); go(0); } await sleep(300); })()',
         awaitPromise: true,
       }, page.sid);
     } catch { /* 滚不动不影响验收 */ }
