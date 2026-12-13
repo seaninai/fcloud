@@ -446,6 +446,26 @@ describe('web_search', () => {
     }
   });
 
+  it('最后一个后端的超时比 Date.now() 早 2ms 触发，仍然算总超时（CI 偶发失败的根因）', async () => {
+    let now = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const bingHtml = '<li class="b_algo"><h2><a href="https://example.com/alpha">alpha only</a></h2><p>alpha data</p></li>';
+      const fetchImpl: FetchLike = vi.fn(async (url: string) => {
+        if (url.includes('bing.com')) return htmlResponse(bingHtml);
+        // 兜底后端：时钟走到 deadline 前 2ms 时它的超时就触发了
+        now += 98;
+        throw new Error('timeout');
+      });
+      const result = await webSearch({ query: 'alpha beta gamma', count: 1, timeoutMs: 1000, totalTimeoutMs: 100, fetchImpl, thirdPartyFallback: false });
+      if ('error' in result) throw new Error(result.error);
+      expect(result.results[0]?.url).toBe('https://example.com/alpha');
+      expect(result.note).toContain('搜索总超时');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('重试串行执行，且内部 deadline 不冒充用户取消', async () => {
     vi.useFakeTimers();
     try {

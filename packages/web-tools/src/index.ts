@@ -747,6 +747,9 @@ async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
  * 这时用 query 主题词覆盖率判定为低质量，继续试下一个后端。新闻型 query 优先资讯，
  * 普通 query 优先网页；都不需要 API key。
  */
+/** 判断「已到总超时」时容忍的定时器提前量（毫秒）。 */
+const DEADLINE_SLACK_MS = 5;
+
 export async function webSearch(opts: {
   query: string;
   count?: number;
@@ -791,6 +794,9 @@ export async function webSearch(opts: {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const deadline = Date.now() + totalTimeoutMs;
   const remaining = (): number => deadline - Date.now();
+  // 定时器可能比 Date.now() 早 1~2ms 触发：最后一个后端被「剩余预算」截断的超时刚触发时，
+  // remaining() 还可能是 1、2。差这一点也算总超时，否则会漏掉超时 note（CI 上偶发失败的根因）。
+  const pastDeadline = (): boolean => remaining() <= DEADLINE_SLACK_MS;
   const attemptTimeout = (): number => {
     if (opts.signal?.aborted) throw abortError();
     const rem = remaining();
@@ -942,7 +948,7 @@ export async function webSearch(opts: {
     try {
       const rows = prepare(await backend.run());
       // 结果恰好卡在 deadline 上：保留并返回，但必须带超时 note。
-      if (remaining() <= 0) timedOut = true;
+      if (pastDeadline()) timedOut = true;
       if (!rows.length) {
         errors.push(`${backend.name}: 没有结果`);
         continue;
@@ -971,7 +977,7 @@ export async function webSearch(opts: {
       if (!covers) notes.push(`${backend.name}: 结果与查询主题词匹配不足`);
     } catch (error) {
       if (opts.signal?.aborted) return { error: '已取消', cancelled: true };
-      if (error instanceof SearchDeadlineError) {
+      if (error instanceof SearchDeadlineError || pastDeadline()) {
         timedOut = true;
         break;
       }
@@ -979,7 +985,7 @@ export async function webSearch(opts: {
     }
   }
 
-  const expired = timedOut || remaining() <= 0;
+  const expired = timedOut || pastDeadline();
   if (best) {
     return {
       query: q0,
