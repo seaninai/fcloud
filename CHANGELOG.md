@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.7.1 — 2026-12-13
+
+### 中文
+- **修复任务里 Word 转文字中文乱码**：给 agent 的读文件提示原来用 `soffice --convert-to txt:Text`，沙箱没设 locale，中文全变成 `????`。现在提示用 `txt:Text (encoded):UTF8`；Excel 转 csv 也指定 UTF-8；docx/pptx 还可以直接 `unzip -p` 读 XML。
+- 优化笔记新增第 10 条：让模型读到用户上传的文件（中英文）。
+
+### English
+- **Fixed garbled Chinese when tasks convert Word files to text**: the hint given to the agent used `soffice --convert-to txt:Text`, and because the sandbox has no locale set, every Chinese character came out as `????`. The hint now uses `txt:Text (encoded):UTF8`, the Excel-to-CSV command specifies UTF-8, and docx/pptx can also be read directly with `unzip -p`.
+- Added entry 10 to the optimization notes: letting the model read uploaded files (Chinese and English).
+
 ## 3.7.0 — 2026-12-13
 
 ### 中文
