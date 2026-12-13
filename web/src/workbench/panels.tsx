@@ -680,7 +680,8 @@ function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: 
       const { name, summary, ok, durationMs, target } = event.data;
       if (name.startsWith('verify')) {
         // 连续的验收项并成一行：FinalCheck 9/9 项通过（点开看每一项）
-        const line = `${ok ? '✓' : '✗'} ${summary}`;
+        // worker 出的 summary 一直是中文，英文界面在这里按 verify-text.ts 的规则翻译后再拼。
+        const line = `${ok ? '✓' : '✗'} ${localizeServerText(summary, lang)}`;
         if (!verify) {
           verify = { key: `v${event.seq}`, kind: 'verify', icon: <ShieldCheck {...ICON} />, label: 'FinalCheck', count: 0, failed: 0, full: '' };
           out.push(verify);
