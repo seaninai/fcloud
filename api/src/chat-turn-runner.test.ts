@@ -207,7 +207,7 @@ describe('executeTurn：uploadIds → 预签名图片 → image_url', () => {
     const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
     expect(typeof last.content).toBe('string');
     expect(last.content).toContain('报告.pdf');
-    expect(last.content).toContain('只能读取图片');
+    expect(last.content).toContain('聊天里读不到');
     await fakeLlm.close();
   });
 

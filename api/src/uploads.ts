@@ -31,7 +31,7 @@
 //     的 X-Amz-Date 用 api 进程时钟生成，浏览器 PUT 时由存储校验。时钟偏差大时会在前端
 //     看到 403，重试无效。worker 那边靠 SDK 自动校正时钟；api 这里没有等价的自愈路径，
 //     部署时保证容器与存储时钟同步（chrony / NTP）即可。
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { BUCKETS, LIMITS } from '@fcloud/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -215,6 +215,32 @@ export function createUploadSigner(config: UploadS3Config): UploadSigner {
       }),
       { expiresIn: UPLOAD_GET_EXPIRES_SECONDS },
     ),
+  };
+}
+
+/**
+ * 3.7.0：api 进程读附件字节（聊天里把文档转成文字）。走**集群内地址**（S3_ENDPOINT），
+ * 不经过公网。先 HEAD 拿真实大小，超过 maxBytes 就不下载（声明的 size 不可信）。
+ */
+export function createUploadReader(config: UploadS3Config): { read(objectKey: string, maxBytes: number): Promise<Uint8Array | null> } {
+  const client = new S3Client({
+    endpoint: config.endpoint,
+    region: config.region,
+    forcePathStyle: true,
+    credentials: { accessKeyId: config.accessKey, secretAccessKey: config.secretKey },
+    maxAttempts: 2,
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+  });
+  return {
+    async read(objectKey, maxBytes) {
+      const head = await client.send(new HeadObjectCommand({ Bucket: BUCKETS.uploads, Key: objectKey }));
+      if ((head.ContentLength ?? 0) > maxBytes) return null;
+      const res = await client.send(new GetObjectCommand({ Bucket: BUCKETS.uploads, Key: objectKey }));
+      if (!res.Body) return null;
+      const bytes = await res.Body.transformToByteArray();
+      return bytes.byteLength > maxBytes ? null : bytes;
+    },
   };
 }
 

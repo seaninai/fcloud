@@ -95,6 +95,30 @@ async function readHistory(mysql: Pool, conversationId: string, userId: number):
 }
 
 /**
+ * 3.7.0：本会话最近几条附件消息里的 uploadIds（新的在前）。
+ * 给追问用：用户上一条传了 PDF，这一条问「第二段什么意思」，模型还要能看到内容。
+ * 查询失败不影响回合（返回空）。
+ */
+export async function readEarlierUploadIds(mysql: Pool, conversationId: string): Promise<string[]> {
+  try {
+    const [rows] = await mysql.execute<RowDataPacket[]>(`
+      SELECT content FROM messages
+      WHERE conversation_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(content, '$.type')) = 'uploads'
+      ORDER BY id DESC LIMIT 6
+    `, [conversationId]);
+    const ids: string[] = [];
+    for (const row of rows) {
+      const content = typeof row.content === 'string' ? JSON.parse(row.content) as unknown : row.content;
+      const list = (content as { uploadIds?: unknown } | null)?.uploadIds;
+      if (Array.isArray(list)) for (const id of list) if (typeof id === 'string') ids.push(id);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 读出历史并按预算裁剪（issue #74）。
  *
  * 原来这里是「全量读出、全量发给模型」——会话聊久了就超上下文。现在：
@@ -428,12 +452,14 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     // 两件事互不依赖，并行做；附件失败不影响文字回合。
     const [historyResult, attachments] = await Promise.all([
       readHistoryForTurn(opts, job),
-      resolveChatAttachments({
+      (async () => resolveChatAttachments({
         uploads: opts.uploads ?? null,
         userId: job.userId,
         uploadIds: job.uploadIds ?? [],
+        // 3.7.0：之前消息里的文档也带上（只在配了 reader 时才查）
+        earlierUploadIds: opts.uploads?.reader ? await readEarlierUploadIds(opts.mysql, job.conversationId) : [],
         log,
-      }),
+      }))(),
     ]);
     if (historyResult.dropped > 0) {
       log.info(
@@ -447,9 +473,9 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       );
     }
     // 只记张数，不记 URL / 文件名（预签名 URL 等同临时凭据）
-    if ((job.uploadIds?.length ?? 0) > 0) {
+    if ((job.uploadIds?.length ?? 0) > 0 || attachments.documentCount > 0) {
       log.info(
-        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, skipped: attachments.skippedCount },
+        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, documents: attachments.documentCount, skipped: attachments.skippedCount },
         'Chat turn attachments',
       );
     }

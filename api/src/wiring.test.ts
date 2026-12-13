@@ -328,12 +328,12 @@ describe('api 启动接线（#97）：配置值必须真的到达路由', () => 
       { ownerId: 7 },
     );
     const withS3 = captured.conversationOptions.at(-1)!;
-    expect(withS3.uploads).toMatchObject({ signer: expect.anything() });
+    expect(withS3.uploads).toMatchObject({ signer: expect.anything(), reader: expect.anything(), cache: expect.anything() });
     expect(withS3.uploads).toMatchObject({ store: expect.anything() });
 
     await startServer({}, { ownerId: 7 });
     const withoutS3 = captured.conversationOptions.at(-1)!;
-    expect(withoutS3.uploads).toEqual({ store: expect.anything(), signer: null });
+    expect(withoutS3.uploads).toEqual({ store: expect.anything(), signer: null, reader: null, cache: expect.anything() });
   });
 
   it('cookieSecure 与 trustProxy：解析进 config（trustProxy 影响 X-Forwarded-For 的信任）', async () => {

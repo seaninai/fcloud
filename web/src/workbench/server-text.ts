@@ -49,6 +49,7 @@ const RULES: readonly Rule[] = [
   [/^已从 src 恢复上一轮的源码$/, "Restored the previous round's source"],
   [/^已读到上一轮的工程笔记（\.fcloud\/NOTES\.md）$/, "Loaded the previous round's engineering notes (.fcloud/NOTES.md)"],
   [/^已带上上一轮的交接摘要$/, "Included the previous round's handoff summary"],
+  [/^已放入 (\d+) 个上传文件$/, (n) => (n === '1' ? 'Added 1 uploaded file to the workspace' : `Added ${n} uploaded files to the workspace`)],
   [/^这次没能自动验收（([\s\S]*)），任务照常完成$/, (r) => `Automatic verification could not run (${reason(r)}); the task completed anyway`],
   [/^验收没通过，让 agent 修（第 (\d+)\/(\d+) 轮）：([\s\S]*)$/, (a, b, r) => `Verification failed; asking the agent to fix it (round ${a}/${b}): ${r}`],
   [/^验收问题没能写进工程笔记（不影响本次修复）$/, 'Could not write the verification issues to the engineering notes (the fix continues)'],
