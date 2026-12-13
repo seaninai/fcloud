@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.6.2 — 2026-12-13
+
+### 中文
+- **修复联网搜索偶尔漏掉「搜索总超时」提示**：最后一个搜索后端的超时被总预算截断时，定时器可能比 `Date.now()` 早 1~2ms 触发，代码因此判断成「没到总超时」，模型拿不到「结果不完整」的提示。现在离截止时间 5ms 以内都算到期。这也是 CI 里 `chat-web-tools` 测试偶发失败的根因。
+
+### English
+- **Fixed web search occasionally dropping the "search timed out" note**: when the last search backend's timeout was capped by the total budget, its timer could fire 1–2 ms before `Date.now()` reached the deadline, so the code concluded the deadline hadn't passed and the model wasn't told the results were incomplete. Anything within 5 ms of the deadline now counts as expired. This was also the root cause of the intermittent `chat-web-tools` test failures in CI.
+
 ## 3.6.1 — 2026-12-13
 
 ### 中文
