@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleAlert, Info, RefreshCw, TriangleAlert } from 'lucide-react';
 import { buttonClass } from '../components/ui.js';
+import { useI18n, type MessageKey } from '../i18n.js';
 import {
   SYSTEM_REFRESH_MS,
   formatBytes,
-  formatCores,
+  formatCoreNumber,
   formatMillicores,
   formatSandbox,
   podStatusText,
@@ -26,11 +27,13 @@ import { ApiRequestError } from '../api.js';
  * - 375px 下 Pod 表横向滚动（issue 明确允许）
  */
 export function SystemTab(): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [data, setData] = useState<SystemSnapshot>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const timeLocale = lang === 'en' ? 'en-US' : 'zh-CN';
 
   const load = useCallback(async (opts: { silent?: boolean } = {}): Promise<void> => {
     if (!opts.silent) setRefreshing(true);
@@ -40,12 +43,12 @@ export function SystemTab(): React.JSX.Element {
       setError(undefined);
     } catch (err) {
       // 自动刷新失败不要把已有数据清掉，只在顶部提示
-      setError(err instanceof ApiRequestError ? err.message : '加载失败，请稍后再试');
+      setError(err instanceof ApiRequestError ? err.message : t('admin.loadFailed'));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [t]);
 
   // 首次加载 + 15 秒轮询（页面不可见时暂停）
   useEffect(() => {
@@ -85,7 +88,7 @@ export function SystemTab(): React.JSX.Element {
     };
   }, [load]);
 
-  if (loading) return <p className="text-sm text-fg-muted">正在加载…</p>;
+  if (loading) return <p className="text-sm text-fg-muted">{t('admin.system.loading')}</p>;
 
   const node = data?.node;
   const cpuPct = node ? usagePercent(node.cpuMillicores, node.cpuCores === null ? null : node.cpuCores * 1000) : null;
@@ -97,7 +100,7 @@ export function SystemTab(): React.JSX.Element {
         <div className="flex flex-wrap items-center gap-3 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-[13px] text-danger">
           <span className="break-anywhere">{error}</span>
           <button type="button" onClick={() => void load()} className={buttonClass('secondary', 'mt-0 px-3 py-1.5')}>
-            重试
+            {t('admin.retry')}
           </button>
         </div>
       ) : null}
@@ -106,7 +109,9 @@ export function SystemTab(): React.JSX.Element {
 
       <div className="flex items-center justify-between gap-3">
         <p className="text-[12px] text-fg-subtle">
-          {data ? `更新于 ${new Date(data.fetchedAt).toLocaleTimeString('zh-CN')} · 每 15 秒自动刷新` : ''}
+          {data
+            ? t('admin.system.updatedAt', { time: new Date(data.fetchedAt).toLocaleTimeString(timeLocale) })
+            : ''}
         </p>
         <button
           type="button"
@@ -115,14 +120,14 @@ export function SystemTab(): React.JSX.Element {
           className={buttonClass('ghost', 'px-2.5 py-1.5 text-[13px]')}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden />
-          刷新
+          {t('admin.refresh')}
         </button>
       </div>
 
       {/* 节点卡片 */}
       <section className="rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-fg">节点</h2>
+          <h2 className="text-sm font-semibold text-fg">{t('admin.system.node')}</h2>
           <span className="font-mono text-[11.5px] text-fg-subtle">{node?.name ?? '—'}</span>
         </div>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -131,33 +136,42 @@ export function SystemTab(): React.JSX.Element {
             percent={cpuPct}
             text={
               node
-                ? `${formatMillicores(node.cpuMillicores)} / ${formatCores(node.cpuCores)} 核`
+                ? t('admin.system.cpuUsage', {
+                    // 中文沿用原来的「1.25 核 / 8 核」；英文不重复单位，写成「1.25 / 8 cores」
+                    used:
+                      lang === 'en'
+                        ? formatCoreNumber(node.cpuMillicores)
+                        : formatMillicores(node.cpuMillicores, lang),
+                    total: formatCoreNumber(node.cpuCores === null ? null : node.cpuCores * 1000),
+                  })
                 : '—'
             }
           />
           <UsageBar
-            label="内存"
+            label={t('admin.system.memory')}
             percent={memPct}
             text={node ? `${formatBytes(node.memoryUsedBytes)} / ${formatBytes(node.memoryTotalBytes)}` : '—'}
           />
         </div>
         <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 border-t border-line-soft pt-3 text-[13px]">
           <span className="text-fg-muted">
-            Pod 数 <span className="ml-1 font-medium tabular-nums text-fg">{node?.podCount ?? '—'}</span>
+            {t('admin.system.podCount')}{' '}
+            <span className="ml-1 font-medium tabular-nums text-fg">{node?.podCount ?? '—'}</span>
           </span>
           <span className="text-fg-muted">
-            沙箱 <span className="ml-1 font-medium tabular-nums text-fg">{formatSandbox(data?.sandbox ?? null)}</span>
+            {t('admin.system.sandbox')}{' '}
+            <span className="ml-1 font-medium tabular-nums text-fg">{formatSandbox(data?.sandbox ?? null)}</span>
           </span>
         </div>
       </section>
 
       {/* 队列 */}
       <section className="rounded-xl border border-line bg-surface p-5">
-        <h2 className="text-sm font-semibold text-fg">队列</h2>
+        <h2 className="text-sm font-semibold text-fg">{t('admin.system.queues')}</h2>
         <ul className="mt-3 grid gap-2 sm:grid-cols-3">
           {(data?.queues ?? []).length === 0 ? (
             <li className="text-[13px] text-fg-subtle">
-              {data?.queues === null ? '消息队列不可用' : '—'}
+              {data?.queues === null ? t('admin.system.queueUnavailable') : '—'}
             </li>
           ) : (
             data!.queues!.map((q) => (
@@ -177,8 +191,10 @@ export function SystemTab(): React.JSX.Element {
                   >
                     {q.messages ?? '—'}
                   </span>
-                  <span className="text-[12px] text-fg-subtle">待处理</span>
-                  <span className="ml-auto text-[12px] text-fg-subtle">消费者 {q.consumers ?? '—'}</span>
+                  <span className="text-[12px] text-fg-subtle">{t('admin.system.pendingMessages')}</span>
+                  <span className="ml-auto text-[12px] text-fg-subtle">
+                    {t('admin.system.consumers', { n: q.consumers ?? '—' })}
+                  </span>
                 </p>
               </li>
             ))
@@ -188,7 +204,7 @@ export function SystemTab(): React.JSX.Element {
 
       {/* 存储 */}
       <section className="rounded-xl border border-line bg-surface p-5">
-        <h2 className="text-sm font-semibold text-fg">存储</h2>
+        <h2 className="text-sm font-semibold text-fg">{t('admin.system.storage')}</h2>
         <dl className="mt-3 grid grid-cols-2 gap-4 text-[13px]">
           <div>
             <dt className="text-fg-muted">MySQL</dt>
@@ -197,7 +213,7 @@ export function SystemTab(): React.JSX.Element {
             </dd>
           </div>
           <div>
-            <dt className="text-fg-muted">对象存储</dt>
+            <dt className="text-fg-muted">{t('admin.system.objectStorage')}</dt>
             <dd className="mt-0.5 text-base font-semibold tabular-nums text-fg">
               {formatBytes(data?.storage?.artifactBytes ?? null)}
             </dd>
@@ -210,7 +226,7 @@ export function SystemTab(): React.JSX.Element {
         <h2 className="px-5 pt-5 text-sm font-semibold text-fg">Pod</h2>
         {data?.pods === null || (data?.pods?.length ?? 0) === 0 ? (
           <p className="px-5 py-6 text-[13px] text-fg-subtle">
-            {data?.pods === null ? '集群信息不可用' : '没有 Pod'}
+            {data?.pods === null ? t('admin.system.clusterUnavailable') : t('admin.system.noPods')}
           </p>
         ) : (
           // 375px 允许横向滚动（issue 明确允许）
@@ -218,11 +234,11 @@ export function SystemTab(): React.JSX.Element {
             <table className="w-full min-w-[34rem] border-collapse text-[13px]">
               <thead className="bg-surface-2 text-left text-[12px] text-fg-muted">
                 <tr>
-                  <th scope="col" className="px-5 py-2 font-medium">名字</th>
-                  <th scope="col" className="px-3 py-2 font-medium">状态</th>
-                  <th scope="col" className="px-3 py-2 font-medium">重启</th>
+                  <th scope="col" className="px-5 py-2 font-medium">{t('admin.system.colName')}</th>
+                  <th scope="col" className="px-3 py-2 font-medium">{t('admin.system.colStatus')}</th>
+                  <th scope="col" className="px-3 py-2 font-medium">{t('admin.system.colRestarts')}</th>
                   <th scope="col" className="px-3 py-2 font-medium">CPU</th>
-                  <th scope="col" className="px-5 py-2 font-medium">内存</th>
+                  <th scope="col" className="px-5 py-2 font-medium">{t('admin.system.colMemory')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -230,14 +246,14 @@ export function SystemTab(): React.JSX.Element {
                   <tr key={pod.name} className="border-t border-line-soft">
                     <td className="px-5 py-2 font-mono text-[12px] text-fg">{pod.name}</td>
                     <td className="px-3 py-2">
-                      <span className={pillClass(podTone(pod))}>{podStatusText(pod)}</span>
+                      <span className={pillClass(podTone(pod))}>{podStatusText(pod, lang)}</span>
                     </td>
                     <td className="px-3 py-2">
                       <span className={pod.restarts > 0 ? 'font-medium text-danger' : 'text-fg-muted'}>
                         {pod.restarts}
                       </span>
                     </td>
-                    <td className="px-3 py-2 tabular-nums text-fg-muted">{formatMillicores(pod.cpuMillicores)}</td>
+                    <td className="px-3 py-2 tabular-nums text-fg-muted">{formatMillicores(pod.cpuMillicores, lang)}</td>
                     <td className="px-5 py-2 tabular-nums text-fg-muted">{formatBytes(pod.memoryBytes)}</td>
                   </tr>
                 ))}
@@ -250,23 +266,27 @@ export function SystemTab(): React.JSX.Element {
   );
 }
 
-const alertStyles = {
-  critical: { label: '严重', Icon: CircleAlert, tone: 'border-danger/40 bg-danger/10 text-danger' },
-  warning: { label: '警告', Icon: TriangleAlert, tone: 'border-gold/40 bg-gold/10 text-gold' },
-  info: { label: '提示', Icon: Info, tone: 'border-line bg-surface-2 text-fg-muted' },
-} as const;
+const ALERT_STYLES: Record<
+  SystemAlert['severity'],
+  { labelKey: MessageKey; Icon: typeof CircleAlert; tone: string }
+> = {
+  critical: { labelKey: 'admin.system.critical', Icon: CircleAlert, tone: 'border-danger/40 bg-danger/10 text-danger' },
+  warning: { labelKey: 'admin.system.warning', Icon: TriangleAlert, tone: 'border-gold/40 bg-gold/10 text-gold' },
+  info: { labelKey: 'admin.system.info', Icon: Info, tone: 'border-line bg-surface-2 text-fg-muted' },
+};
 
 function SystemAlerts({ alerts }: { alerts: SystemAlert[] }): React.JSX.Element {
+  const { t } = useI18n();
   return (
     <section aria-labelledby="system-alerts-heading">
-      <h2 id="system-alerts-heading" className="mb-2 text-sm font-semibold text-fg">系统告警</h2>
+      <h2 id="system-alerts-heading" className="mb-2 text-sm font-semibold text-fg">{t('admin.system.alerts')}</h2>
       <ul className="flex flex-col gap-2" aria-live="polite">
         {alerts.map(({ severity, message }) => {
-          const { label, Icon, tone } = alertStyles[severity];
+          const { labelKey, Icon, tone } = ALERT_STYLES[severity];
           return (
             <li key={`${severity}:${message}`} className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-sm ${tone}`}>
               <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <span className="shrink-0 font-semibold text-fg">{label}</span>
+              <span className="shrink-0 font-semibold text-fg">{t(labelKey)}</span>
               <span className="min-w-0 break-anywhere text-fg">{message}</span>
             </li>
           );

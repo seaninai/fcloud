@@ -4,6 +4,7 @@
 import { LIMITS } from '@fcloud/shared';
 import type { Invite, Task, TaskStatus, User } from '@fcloud/shared';
 import { request } from './api.js';
+import { translate, type Lang, type MessageKey } from './i18n.js';
 
 /** 单个用户的当日任务用量（issue #77）。**只有邮箱与数字**，不含任何对话内容。 */
 export interface UserUsage {
@@ -84,15 +85,23 @@ export interface AdminTasksResponse {
 
 // ---------- 重活记录（issue #115） ----------
 
-/** 与 api/src/admin-ops.ts 的 OP_KINDS 一致。 */
-export const OP_KIND_LABELS = {
-  verify_browser: '浏览器验收',
-  verify_document: '文档验收',
-  verify_video: '视频验收',
-  render_video: '视频渲染',
-  exec_heavy: '重命令',
-} as const;
-export type OpKind = keyof typeof OP_KIND_LABELS;
+/** 与 api/src/admin-ops.ts 的 OP_KINDS 一致（顺序即表格顺序）。 */
+export const OP_KINDS = ['verify_browser', 'verify_document', 'verify_video', 'render_video', 'exec_heavy'] as const;
+export type OpKind = (typeof OP_KINDS)[number];
+
+const OP_KIND_KEYS: Record<OpKind, MessageKey> = {
+  verify_browser: 'admin.opKind.verify_browser',
+  verify_document: 'admin.opKind.verify_document',
+  verify_video: 'admin.opKind.verify_video',
+  render_video: 'admin.opKind.render_video',
+  exec_heavy: 'admin.opKind.exec_heavy',
+};
+
+/** 重活 kind 的展示名（未知 kind 原样显示）。 */
+export function opKindLabel(kind: string, lang: Lang = 'zh'): string {
+  const key = OP_KIND_KEYS[kind as OpKind];
+  return key ? translate(lang, key) : kind;
+}
 
 /** GET /api/admin/tasks/:id/ops 的一项。 */
 export interface TaskOp {
@@ -168,24 +177,39 @@ export interface CreateInviteResponse {
 }
 
 /** 任务列表按状态筛选时用；空字符串 = 不筛选（= 后端不传 status）。 */
-export const ADMIN_TASK_FILTERS = [
-  { value: '', label: '全部' },
-  { value: 'queued', label: '排队中' },
-  { value: 'running', label: '进行中' },
-  { value: 'verifying', label: '校验中' },
-  { value: 'done', label: '已完成' },
-  { value: 'failed', label: '失败' },
-  { value: 'canceled', label: '已取消' },
-] as const;
+const TASK_FILTER_VALUES = ['', 'queued', 'running', 'verifying', 'done', 'failed', 'canceled'] as const;
 
-export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  queued: '排队中',
-  running: '进行中',
-  verifying: '校验中',
-  done: '已完成',
-  failed: '失败',
-  canceled: '已取消',
+const FILTER_LABEL_KEYS: Record<string, MessageKey> = {
+  '': 'admin.tasks.filterAll',
+  queued: 'admin.taskStatus.queued',
+  running: 'admin.taskStatus.running',
+  verifying: 'admin.taskStatus.verifying',
+  done: 'admin.taskStatus.done',
+  failed: 'admin.taskStatus.failed',
+  canceled: 'admin.taskStatus.canceled',
 };
+
+/** 状态筛选下拉的选项（label 已按语言翻译）。 */
+export function adminTaskFilters(lang: Lang = 'zh'): Array<{ value: string; label: string }> {
+  return TASK_FILTER_VALUES.map((value) => ({ value, label: translate(lang, FILTER_LABEL_KEYS[value]!) }));
+}
+
+/** 六个任务状态（概览页按状态列数字用）。 */
+export const TASK_STATUSES: readonly TaskStatus[] = ['queued', 'running', 'verifying', 'done', 'failed', 'canceled'];
+
+const TASK_STATUS_KEYS: Record<TaskStatus, MessageKey> = {
+  queued: 'admin.taskStatus.queued',
+  running: 'admin.taskStatus.running',
+  verifying: 'admin.taskStatus.verifying',
+  done: 'admin.taskStatus.done',
+  failed: 'admin.taskStatus.failed',
+  canceled: 'admin.taskStatus.canceled',
+};
+
+/** 任务状态的展示名（管理后台的「进行中 / 校验中」口径）。 */
+export function taskStatusLabel(status: TaskStatus, lang: Lang = 'zh'): string {
+  return translate(lang, TASK_STATUS_KEYS[status]);
+}
 
 export const adminApi = {
   stats: () => request<AdminStatsResponse>('/api/admin/stats'),
@@ -230,12 +254,15 @@ export function isInviteUsable(invite: Invite, now: number = Date.now()): boolea
   return Number.isFinite(expires) ? expires > now : false;
 }
 
-/** 邀请码过期时间的展示文案。 */
-export function formatExpiry(expiresAt: string | null, now: number = Date.now()): string {
-  if (expiresAt === null) return '不过期';
+/** 邀请码过期时间的展示文案。lang 决定「不过期 / 时间无效 / 已于…过期」与日期格式。 */
+export function formatExpiry(expiresAt: string | null, now: number = Date.now(), lang: Lang = 'zh'): string {
+  if (expiresAt === null) return translate(lang, 'admin.expiry.never');
   const ts = Date.parse(expiresAt);
-  if (!Number.isFinite(ts)) return '时间无效';
-  return ts > now ? new Date(ts).toLocaleString('zh-CN') : `已于 ${new Date(ts).toLocaleString('zh-CN')} 过期`;
+  if (!Number.isFinite(ts)) return translate(lang, 'admin.expiry.invalid');
+  const locale = lang === 'en' ? 'en-US' : 'zh-CN';
+  return ts > now
+    ? new Date(ts).toLocaleString(locale)
+    : translate(lang, 'admin.expiry.expired', { time: new Date(ts).toLocaleString(locale) });
 }
 
 /** 字节数转人类可读（存储占用）。用 1024 进制，和后端 SUM(size) 的口径一致。
@@ -264,38 +291,42 @@ export function formatCpuMs(ms: number | null | undefined): string {
   return `${minutes}m ${Math.round(seconds % 60)}s`;
 }
 
-/** 千分位，给卡片里的大数字用。 */
-export function formatCount(value: number): string {
+/** 千分位，给卡片里的大数字用（英文界面按 en-US）。 */
+export function formatCount(value: number, lang: Lang = 'zh'): string {
   if (!Number.isFinite(value)) return '—';
-  return value.toLocaleString('zh-CN');
+  return value.toLocaleString(lang === 'en' ? 'en-US' : 'zh-CN');
 }
 
 // ---------- 按用户的限制（用户页） ----------
 
-/** 每日 token 额度：≥ 1 亿用「亿」，否则千分位。null = 默认。 */
-export function formatTokenBudget(tokens: number | null): string {
-  if (tokens === null) return '默认';
+/** 每日 token 额度：中文 ≥ 1 亿用「亿」；英文用千分位。null = 默认。 */
+export function formatTokenBudget(tokens: number | null, lang: Lang = 'zh'): string {
+  if (tokens === null) return translate(lang, 'admin.limits.defaultValue');
   if (!Number.isFinite(tokens)) return '—';
-  if (tokens >= 100_000_000) {
+  if (lang === 'zh' && tokens >= 100_000_000) {
     const yi = tokens / 100_000_000;
-    return `${Number.isInteger(yi) ? yi : yi.toFixed(1)} 亿`;
+    return translate('zh', 'admin.limits.tokenBudgetYi', { n: Number.isInteger(yi) ? yi : yi.toFixed(1) });
   }
-  return formatCount(tokens);
+  return formatCount(tokens, lang);
 }
 
 /**
  * 表格里一行的限制摘要；null 显示默认，并把默认值带上（每日额度不猜数字）。
  * 兼容旧 api：响应里没有 `limits` 时按「三项都是默认」显示，而不是抛错白屏。
  */
-export function formatUserLimits(limits?: UserLimits): string {
+export function formatUserLimits(limits?: UserLimits, lang: Lang = 'zh'): string {
   const value = limits ?? EMPTY_USER_LIMITS;
   const show = (v: number | null, fallback: number | null): string =>
-    v === null ? (fallback === null ? '默认' : `默认（${fallback}）`) : String(v);
-  return [
-    `并发 ${show(value.maxRunning, LIMITS.maxRunningPerUser)}`,
-    `提交 ${show(value.submitsPerMinute, LIMITS.submitsPerMinute)}/分`,
-    `额度 ${formatTokenBudget(value.dailyTokenBudget)}`,
-  ].join(' · ');
+    v === null
+      ? fallback === null
+        ? translate(lang, 'admin.limits.defaultValue')
+        : translate(lang, 'admin.limits.defaultWith', { n: fallback })
+      : String(v);
+  return translate(lang, 'admin.limits.summary', {
+    maxRunning: show(value.maxRunning, LIMITS.maxRunningPerUser),
+    submitsPerMinute: show(value.submitsPerMinute, LIMITS.submitsPerMinute),
+    dailyTokenBudget: formatTokenBudget(value.dailyTokenBudget, lang),
+  });
 }
 
 /** 用户限制表单（三个输入框的字符串）。空串 = 用默认（提交 null）。 */
@@ -312,18 +343,18 @@ export interface UserLimitsFormErrors {
 }
 
 /** 前端即时校验（后端也会校验：正整数或 null）。 */
-export function validateUserLimitsForm(input: UserLimitsFormValues): UserLimitsFormErrors {
+export function validateUserLimitsForm(input: UserLimitsFormValues, lang: Lang = 'zh'): UserLimitsFormErrors {
   const errors: UserLimitsFormErrors = {};
   const check = (key: keyof UserLimitsFormValues, label: string): void => {
     const raw = input[key].trim();
     if (raw === '') return;
     if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > USER_LIMIT_MAX) {
-      errors[key] = `${label}必须是 1 ~ ${USER_LIMIT_MAX} 的整数，留空 = 用默认`;
+      errors[key] = translate(lang, 'admin.limits.invalid', { label, max: USER_LIMIT_MAX });
     }
   };
-  check('maxRunning', '并发上限');
-  check('submitsPerMinute', '每分钟提交');
-  check('dailyTokenBudget', '每日额度');
+  check('maxRunning', translate(lang, 'admin.limits.maxRunning'));
+  check('submitsPerMinute', translate(lang, 'admin.limits.submitsPerMinute'));
+  check('dailyTokenBudget', translate(lang, 'admin.limits.dailyBudgetShort'));
   return errors;
 }
 
@@ -370,15 +401,19 @@ export interface InviteFormErrors {
   expiresInDays?: string;
 }
 
-export function validateInviteForm(input: { maxUses: string; expiresInDays: string }): InviteFormErrors {
+export function validateInviteForm(
+  input: { maxUses: string; expiresInDays: string },
+  lang: Lang = 'zh',
+): InviteFormErrors {
   const errors: InviteFormErrors = {};
+  const message = translate(lang, 'admin.invites.invalidNumber');
   const uses = input.maxUses.trim();
   if (uses !== '') {
-    if (!/^\d+$/.test(uses) || Number(uses) < 1) errors.maxUses = '必须是 ≥ 1 的整数';
+    if (!/^\d+$/.test(uses) || Number(uses) < 1) errors.maxUses = message;
   }
   const days = input.expiresInDays.trim();
   if (days !== '') {
-    if (!/^\d+$/.test(days) || Number(days) < 1) errors.expiresInDays = '必须是 ≥ 1 的整数';
+    if (!/^\d+$/.test(days) || Number(days) < 1) errors.expiresInDays = message;
   }
   return errors;
 }
