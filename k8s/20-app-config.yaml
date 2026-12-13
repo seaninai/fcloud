@@ -36,6 +36,10 @@ data:
   # 多领的任务会原地等容量、不丢位置，但会白占着消息、拉长排队感知时间。）
   # 3.3.0：随沙箱上限一起从 6 提到 10（worker 本身 6 并发时峰值约 72Mi，limit 384Mi 够用）。
   WORKER_PREFETCH: "10"
+  # 容量实验用（3.4.0）：覆盖沙箱 request。不设 = 代码默认 50m / 64Mi（见 worker/src/sandbox/k8s-spec.ts）。
+  # 改大并发时要同时看节点 CPU allocatable（2 核里常驻服务已 request 约 1281m）和 01-sandbox-quota.yaml。
+  # SANDBOX_CPU_REQUEST: "50m"
+  # SANDBOX_MEMORY_REQUEST: "64Mi"
   # 容量不足时的退避与上限（issue #109，不写则用 worker 默认值）：
   #   WORKER_CAPACITY_RETRY_BASE_MS=5000 / WORKER_CAPACITY_RETRY_MAX_MS=30000
   #   WORKER_CAPACITY_MAX_WAIT_MS=1800000（30 分钟，超过才放回 retry 队列）

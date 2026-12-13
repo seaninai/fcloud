@@ -48,6 +48,24 @@ export interface SandboxPodOptions {
   memoryLimit?: string;
   /** 任务类型（site / video …），贴成标签 fcloud.type 供监控分组；不参与调度。 */
   taskType?: string;
+  /**
+   * 覆盖 CPU / 内存 request（Kubernetes quantity，如 `25m` / `64Mi`）。
+   * 容量实验用（SANDBOX_CPU_REQUEST / SANDBOX_MEMORY_REQUEST）；不设 = 用默认常量。
+   */
+  cpuRequest?: string;
+  memoryRequest?: string;
+}
+
+/** CPU quantity：如 25m、0.5、1。 */
+const CPU_QUANTITY = /^(\d+m|\d+(\.\d+)?)$/;
+/** 内存 quantity：如 64Mi、1Gi、128M。 */
+const MEMORY_QUANTITY = /^\d+(Ki|Mi|Gi|K|M|G)?$/;
+
+/** 校验并返回 quantity；非法 / 空值返回 undefined（调用方退回默认值，绝不把坏值写进 Pod）。 */
+export function validQuantity(value: string | undefined, kind: 'cpu' | 'memory'): string | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  return (kind === 'cpu' ? CPU_QUANTITY : MEMORY_QUANTITY).test(v) ? v : undefined;
 }
 
 /** Pod 名：sbx-<taskId 小写>，满足 DNS-1123，最长 63 */
@@ -100,7 +118,11 @@ export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
             // 削峰第 3 步（3.3.0）：内存 request 256Mi → 64Mi。逐秒画像显示沙箱等模型回复时几乎不占内存，
             // 峰值只出现在重活里，而重活已由「重活令牌」按内存限流（docs/OPTIMIZATION-NOTES.md 第 7、8 条）。
             // limit 不变：单个沙箱失控时仍由自己的 limit 兜底。
-            requests: { cpu: SANDBOX_CPU_REQUEST, memory: SANDBOX_MEMORY_REQUEST, 'ephemeral-storage': '256Mi' },
+            requests: {
+              cpu: validQuantity(o.cpuRequest, 'cpu') ?? SANDBOX_CPU_REQUEST,
+              memory: validQuantity(o.memoryRequest, 'memory') ?? SANDBOX_MEMORY_REQUEST,
+              'ephemeral-storage': '256Mi',
+            },
             limits: { cpu: r.cpu, memory, 'ephemeral-storage': r.ephemeral },
           },
           volumeMounts: [
