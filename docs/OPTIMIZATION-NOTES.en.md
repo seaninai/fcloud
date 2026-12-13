@@ -553,6 +553,53 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 13. Keeping vision light: look once, at verification time (v3.10.1 → v3.10.3)
+
+**Symptom**
+- After v3.10.0 shipped, I re-ran the 14 real tasks from the earlier 04:50 run (9 websites, 2 decks, 2 Word documents, 1 video, same temporary quota). Success dropped from 14/14 to 12/14, the batch went from 13 to 20 minutes, the median website task went from 536 s to 836 s, and model calls rose from 238 to 296.
+- None of the 14 tasks had uploaded images, yet the agent called `view_image` 59 times. One website task downloaded stock photos and browsed them in batches, about 110 images, then ran out of turns without delivering anything.
+- In 3 of 9 runs the visual check was skipped because reasoning used up the output-token budget.
+
+**Investigation**
+- I compared the agent with how I (Claude Code) verify pages: read text and structure first, take a screenshot only when the appearance is the thing being checked, take one at the end of a batch of actions, and always look with a specific purpose, never to browse. The agent did the opposite and treated image viewing as a casual tool.
+- I screenshotted the full pages, after scrolling to the bottom, of 9 website pairs built for the same prompts before v3.10 and on v3.10.1, and compared them side by side. Seven pairs were on par, one pre-v3.10 site had an entire empty section (and had still "passed verification"), and the agent viewing images during the build did not make the design itself any better.
+- The v3.10.1 visual check stopped 4 sites. Two were real (dark grey text on black; a missing mobile illustration leaving a screen-high gap) and two were false positives ("everything below the fold is black", caused by scroll-triggered fade-ins that never fired).
+- v3.10.2 added "scroll down and back before the screenshot" and the batch got slower (26.6 minutes). Reproducing the same steps locally showed that 6 of the 9 sites use `scroll-behavior: smooth`, so `scrollTo(0,0)` animated for several hundred milliseconds. At screenshot time `scrollY` was still around 1,100, the fixed navigation bar was captured in the middle of the page, and the model reported "navigation overlapping content".
+- Decks: I went through all 42 pages of the 6 decks generated earlier and found no layout problems. They come from a fixed layout, and programmatic checks already cover blank pages and font sizes, so no visual check was added.
+
+**Root cause**
+- The value of vision is stopping broken pages before delivery, not letting the agent look at its own work along the way. Given the tool on every task, the model used it to pick stock assets and to self-check repeatedly, which only added turns.
+- The page state at screenshot time must be deterministic: animations triggered and scrolling actually stopped at the top. Otherwise the model judges an in-between frame, and every false positive becomes a fix round.
+
+**Fix**
+- v3.10.1: at most 4 `view_image` calls per task; visual-check output limit raised from 4,000 to 16,000 tokens; desktop width in the prompt corrected to 1440.
+- v3.10.2: `view_image` is offered only when needed, i.e. when the user uploaded images or in a fix round after the visual check failed, and the base prompt no longer lists it. Before the screenshot the page is scrolled top to bottom and back to trigger fade-ins.
+- v3.10.3: before scrolling, `scroll-behavior` on html and body is set to `auto !important`, jumps use `behavior: 'instant'`, and after returning to the top the script polls until `scrollY === 0` (up to 2 s) before taking the screenshot.
+- `preview_frames` stays for video, since frames are the only way to check an animation. No visual check for Word, Excel or decks.
+
+**Results** (same prompts, same temporary quota; in the v3.10.3 run one website task failed to submit because of a load-test script error, so it covers 13 tasks)
+
+| | Before v3.10 | v3.10.0 | v3.10.1 | v3.10.2 | **v3.10.3** |
+|---|---|---|---|---|---|
+| Succeeded | 14/14 | 12/14 | 14/14 | 14/14 | **13/13** |
+| Batch time | 13.2 min | 19.9 min | 19.6 min | 26.6 min | **17.7 min** |
+| Median website task | 536 s | 836 s | 719 s | 923 s | **596 s** |
+| Median deck / Word task | 197 / 323 s | 362 / 569 s | 294 / 394 s | 287 / 514 s | **184 / 375 s** |
+| Model calls | 238 | 296 | 289 | 391 | **213** |
+| Median wait for a model slot per task | 66 s | 145 s | 154 s | 220 s | **90 s** |
+| Agent viewing images (no uploads) | — | 59 | 13 | 6 (fix rounds) | **0** |
+| Sites flagged with serious visual issues | — | 2 | 4 (2 real, 2 false) | 6 (mostly false) | **0 (I checked all 8 mobile layouts by hand: all fine)** |
+| Peak server memory pressure | — | 31% | 11% | 2.6% | 13.8% |
+
+**Lessons learned**
+- Copy how people verify: read structured information first, and look at images once, with a clear purpose. The more casually a tool is offered, the more a model will overuse it.
+- Grant capabilities on demand. The tool list is itself a prompt, so don't offer a tool where it shouldn't be used.
+- With an LLM as reviewer, a false positive costs a full fix round. Make inputs such as screenshots deterministic and reproducible before worrying about how accurate the judgement is.
+- Re-run the same real tasks after every change. The v3.10.2 "fix" made things worse, and it took the re-test data plus a local reproduction to find out why.
+- The sample is small (9 websites per run) and the tasks themselves are noisy. The conclusion is "back to around the baseline", not "faster than the baseline".
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -569,3 +616,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Hold a slot briefly after each call | Matching the server's accounting (a lease with a grace period) |
 | Send extracted text and the original file | Redundant multimodal input (text plus image grounding) |
 | A model reviewer reports only serious issues and never fails a task alone | Conservative LLM-as-judge thresholds with a human fallback |
+| Look once at verification time, offer tools on demand, fix the page state before the screenshot | Human-in-the-loop review patterns / least-privilege tool access / deterministic evaluation inputs |
