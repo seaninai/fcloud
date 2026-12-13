@@ -304,7 +304,31 @@ Real production task: same prompt, before and after.
 - Fix (v3.3.1): on unknown errors the CLI now reports the error type and code (e.g. `ER_LOCK_DEADLOCK`). It deliberately omits the full message, because connection errors can contain connection strings.
 - **Lesson learned**: error handling should never stop at "it failed". At minimum, leave an error code someone can search for.
 
-**Re-test at 10 concurrent after v3.3.1**: not measured yet.
+**Re-test at 10 concurrent after v3.3.1** (same set of 10 tasks)
+
+| | v3.3.0 (CPU request 100m) | v3.3.1 (50m) |
+|---|---|---|
+| Succeeded | 9/9 (1 submission failed) | **10/10** |
+| Max running at once | 7 | **10** |
+| Longest wait for a sandbox slot | 6.2 min | **1.7 min** (only 2 slide decks waited, 37 s and 101 s; all others 0) |
+| Actual sandbox memory, combined peak | 1152 MiB | 1278 MiB |
+| Max memory pressure (PSI) | 0.50% | 0.61% |
+| p95 token wait | 3 ms | 3 ms |
+| OOM kills / fallbacks | 0 / 0 | 0 / 0 |
+| Swap | +7 MB | +3 MB |
+| All tasks finished | 13.1 min | 12.4 min |
+
+![10 concurrent tasks: CPU request 100m → 50m (chart labels in Chinese)](assets/optimization/08-r10-cpu-request.png)
+
+- **Every acceptance criterion is met**: no OOM kills, PSI below 1%, swap essentially flat, p95 token wait of 3 ms.
+- The two slide decks that waited briefly aren't explained yet: the worker logged neither a quota error nor a scheduling failure. Recorded as an open observation.
+- **Peak shaving, all three steps combined**: on the same 2-core / 4 GB machine, concurrent tasks went from **4 to 10 (2.5×)**. The longest queue wait dropped from 5.8 minutes to 0–1.7 minutes, memory pressure stayed below 1% throughout, and there were no OOM kills.
+
+**Pitfall: my CI-wait script hung for a long time**
+- The wait loop was `until s=$(gh pr checks …) && …`. But `gh pr checks` exits non-zero as soon as any check fails, so the loop read a failure as "not finished yet" and waited forever, with no error and no progress.
+- Fix: read the status field from `gh pr view --json statusCheckRollup` or `gh run view --json status`, **exit once the status is completed**, then check success or failure separately.
+- The failure itself was a flaky, timing-based search-timeout test unrelated to the change. It passed 3 times in a row locally and passed again when CI re-ran it.
+- **Lesson learned**: a wait loop must tell "finished" apart from "succeeded". If failure counts as "not done yet", the loop waits forever.
 
 **Lessons learned**
 - **A request is the "typical usage" used for scheduling and quota accounting; a limit is the most a container may use.** Setting the request to the peak reserves capacity for peaks that almost never happen at the same time.
