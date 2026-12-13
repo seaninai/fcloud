@@ -82,6 +82,7 @@ const rawLlm = cfg.llm.provider.kind === 'fake'
 const llmGate = createLlmGate(cfg.llm.concurrencyTotal > 0 ? redis.raw : null, {
   total: cfg.llm.concurrencyTotal,
   reservedInteractive: cfg.llm.concurrencyReservedInteractive,
+  releaseHoldMs: cfg.llm.releaseHoldMs,
   log: (line) => log.info(line),
 });
 const llm = gateLlmClient(rawLlm, llmGate);

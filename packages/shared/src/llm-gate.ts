@@ -29,6 +29,11 @@ export interface LlmGateOptions {
   total: number;
   /** 只给 interactive 用的名额数。task 最多用 total - reserved（至少 1）。 */
   reservedInteractive: number;
+  /**
+   * 3.9.0：调用结束后名额再保留多久才算空出来（毫秒）。默认 0 = 立刻归还。
+   * 实测网关在请求结束后还会把名额占约 2 秒：立刻归还会让下一个请求撞上 tier_limit_exceeded。
+   */
+  releaseHoldMs?: number;
   /** 租约时长；长回复靠心跳续租。默认 120s。 */
   leaseMs?: number;
   /** 心跳间隔。默认 30s。 */
@@ -119,6 +124,8 @@ end
 return 0
 `;
 const RELEASE_LUA = `return redis.call('ZREM', KEYS[1], ARGV[1])`;
+// 3.9.0：延迟归还 = 把租约改成 holdMs 后过期（XX：已被回收的不复活）；ACQUIRE 时按分数清掉
+const RELEASE_HOLD_LUA = `return redis.call('ZADD', KEYS[1], 'XX', ARGV[2], ARGV[1])`;
 // 只续还在的（XX）：已被当成过期回收的不复活
 const HEARTBEAT_LUA = `
 redis.call('PEXPIRE', KEYS[1], 600000)
@@ -163,6 +170,7 @@ export function createLlmGate(redis: LlmGateRedis | null | undefined, options: L
   if (!redis || !(options.total > 0)) return createNoopLlmGate();
   const key = options.key ?? 'llm:inflight';
   const leaseMs = options.leaseMs ?? 120_000;
+  const releaseHoldMs = Math.max(0, options.releaseHoldMs ?? 0);
   const heartbeatMs = options.heartbeatMs ?? 30_000;
   const pollMs = options.pollMs ?? 200;
   const notifyAfterMs = options.notifyAfterMs ?? 2_000;
@@ -191,7 +199,8 @@ export function createLlmGate(redis: LlmGateRedis | null | undefined, options: L
   };
   const release = async (id: string): Promise<void> => {
     try {
-      await redis.eval(RELEASE_LUA, 1, key, id);
+      if (releaseHoldMs > 0) await redis.eval(RELEASE_HOLD_LUA, 1, key, id, now() + releaseHoldMs);
+      else await redis.eval(RELEASE_LUA, 1, key, id);
     } catch (e) {
       log(`llm_gate redis error (release): ${(e as Error).message}`);
     }

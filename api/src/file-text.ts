@@ -22,8 +22,8 @@ export const PDF_MAX_PAGES = 60;
 export const ZIP_ENTRY_MAX_BYTES = 30 * 1024 * 1024;
 
 export type FileTextResult =
-  | { ok: true; text: string; truncated: boolean; kind: string }
-  | { ok: false; reason: 'unsupported' | 'unreadable' | 'empty' };
+  | { ok: true; text: string; truncated: boolean; kind: string; /** PDF 的总页数（3.9.0：决定能不能把原文件直接发给模型）。 */ pages?: number }
+  | { ok: false; reason: 'unsupported' | 'unreadable' | 'empty'; pages?: number };
 
 const EXT = (name: string): string => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '');
 
@@ -221,7 +221,7 @@ function zipListing(buf: Buffer): string | null {
   return `压缩包内的文件列表（内容未解压）：\n${shown.join('\n')}`;
 }
 
-async function pdfText(bytes: Uint8Array): Promise<string | null> {
+async function pdfText(bytes: Uint8Array): Promise<{ text: string; pages: number }> {
   // 动态 import：pdf.js 体积不小，只有真遇到 PDF 才加载
   const { getDocumentProxy } = await import('unpdf');
   const doc = await getDocumentProxy(new Uint8Array(bytes));
@@ -239,7 +239,7 @@ async function pdfText(bytes: Uint8Array): Promise<string | null> {
       page.cleanup();
     }
     if (doc.numPages > pages) out.push(`（PDF 共 ${doc.numPages} 页，这里只读了前 ${pages} 页）`);
-    return out.join('\n\n');
+    return { text: out.join('\n\n'), pages: doc.numPages };
   } finally {
     await doc.cleanup().catch(() => undefined);
     await doc.loadingTask?.destroy().catch(() => undefined);
@@ -267,10 +267,13 @@ export async function extractFileText(
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let kind = '';
   let raw: string | null = null;
+  let pages: number | undefined;
   try {
     if (contentType === 'application/pdf' || ext === 'pdf') {
       kind = 'pdf';
-      raw = await pdfText(bytes);
+      const pdf = await pdfText(bytes);
+      raw = pdf.text;
+      pages = pdf.pages;
     } else if (contentType === DOCX || ext === 'docx') {
       kind = 'docx';
       raw = officeText(buf, 'docx');
@@ -294,6 +297,6 @@ export async function extractFileText(
   }
   if (raw === null) return { ok: false, reason: 'unreadable' };
   // 页眉「--- 第 N 页 ---」之外没有字 → 当成空（扫描版 PDF）
-  if (!raw.replace(/---[^\n]*---/g, '').trim()) return { ok: false, reason: 'empty' };
-  return { ok: true, kind, ...clip(raw, maxChars) };
+  if (!raw.replace(/---[^\n]*---/g, '').trim()) return { ok: false, reason: 'empty', ...(pages !== undefined ? { pages } : {}) };
+  return { ok: true, kind, ...clip(raw, maxChars), ...(pages !== undefined ? { pages } : {}) };
 }

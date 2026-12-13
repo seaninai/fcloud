@@ -23,6 +23,14 @@ import type { UploadRecord, UploadSigner, UploadStore } from './uploads.js';
 export const CHAT_FILE_MAX_CHARS = 15_000;
 /** 一轮里所有文件文字加起来的上限。 */
 export const CHAT_FILES_TOTAL_CHARS = 30_000;
+/**
+ * 3.9.0：本条消息里的 PDF 原文件直接发给模型（网关把每页当图片看：图表、扫描件都能看懂）。
+ * 实测每页约 1000 token、150 页会被网关拒（超上下文），所以超过这个页数只给文字。
+ */
+export const PDF_DIRECT_MAX_PAGES = 60;
+/** 直接发的 PDF 大小上限：base64 后放进请求体，api 只有 256Mi。 */
+export const PDF_DIRECT_MAX_BYTES = 15 * 1024 * 1024;
+
 /** 之前消息里的文件最多再带几个（让追问「第二段什么意思」还能答）。 */
 export const CHAT_EARLIER_FILES_MAX = 4;
 
@@ -110,9 +118,11 @@ export interface ChatAttachments {
   skippedCount: number;
   /** 转成文字给模型的文件数（含之前消息里的）。 */
   documentCount: number;
+  /** 3.9.0：直接发给模型的 PDF 原文件（data URL）。只在本回合用，不进日志、不进消息库。 */
+  files: Array<{ filename: string; fileData: string }>;
 }
 
-const EMPTY: ChatAttachments = { images: [], note: null, imageCount: 0, skippedCount: 0, documentCount: 0 };
+const EMPTY: ChatAttachments = { images: [], note: null, imageCount: 0, skippedCount: 0, documentCount: 0, files: [] };
 
 const shortName = (name: string): string => {
   const chars = Array.from(name);
@@ -146,6 +156,7 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
       imageCount: 0,
       skippedCount: ids.length,
       documentCount: 0,
+      files: [],
     };
   }
 
@@ -196,20 +207,30 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
   let budget = CHAT_FILES_TOTAL_CHARS;
   let documentCount = 0;
   let docsFromThisMessage = 0;
+  const files: ChatAttachments['files'] = [];
   for (const [record, earlier] of [...documents.map((d) => [d, false] as const), ...earlierDocs.map((d) => [d, true] as const)]) {
     if (budget <= 0) {
       if (!earlier) nonImages.push(record.name);
       continue;
     }
-    const result = await readDocument(uploads, record, Math.min(CHAT_FILE_MAX_CHARS, budget));
+    const direct = !earlier && isPdf(record);
+    const { result, pdf } = await readDocument(uploads, record, Math.min(CHAT_FILE_MAX_CHARS, budget), direct);
+    if (pdf) files.push({ filename: record.name, fileData: pdf });
     if (!result.ok) {
-      if (!earlier) unreadableDocs.push(`${shortName(record.name)}（${UNREADABLE_REASON[result.reason]}）`);
+      if (pdf) {
+        // 扫描件 / 纯图片 PDF：文字层是空的，但原文件已经发给模型了
+        documentCount += 1;
+        docsFromThisMessage += 1;
+        blocks.push(`<<<文件：${shortName(record.name)}（没有文字层，可能是扫描件：请直接看随消息附带的 PDF 原文件）\n>>>`);
+      } else if (!earlier) {
+        unreadableDocs.push(`${shortName(record.name)}（${UNREADABLE_REASON[result.reason]}）`);
+      }
       continue;
     }
     budget -= Array.from(result.text).length;
     documentCount += 1;
     if (!earlier) docsFromThisMessage += 1;
-    const head = `<<<文件：${shortName(record.name)}${earlier ? '（之前上传的）' : ''}${result.truncated ? '（太长，只给了开头一部分）' : ''}`;
+    const head = `<<<文件：${shortName(record.name)}${earlier ? '（之前上传的）' : ''}${result.truncated ? '（太长，只给了开头一部分）' : ''}${pdf ? '（PDF 原文件也随消息附上了：图表、排版、扫描页看原文件，具体文字以这里为准）' : ''}`;
     blocks.push(`${head}\n${result.text}\n>>>`);
   }
   if (blocks.length > 0) {
@@ -247,6 +268,7 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
       requested: ids.length,
       images: images.length,
       documents: documentCount,
+      pdfFiles: files.length,
       skipped: skippedCount,
       // 概念性估算（不参与历史裁剪）：让运维能看出「这轮大概多花多少图 token」
       estimatedImageTokens: images.length * CHAT_IMAGE_TOKEN_ESTIMATE,
@@ -260,39 +282,59 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
     imageCount: images.length,
     skippedCount,
     documentCount,
+    files,
   };
 }
+
+const isPdf = (record: UploadRecord): boolean =>
+  record.contentType === 'application/pdf' || /\.pdf$/i.test(record.name);
 
 const UNREADABLE_REASON: Record<'unsupported' | 'unreadable' | 'empty' | 'too-large', string> = {
   unsupported: '格式不支持',
   unreadable: '文件损坏或无法解析',
   empty: '没有可读的文字，可能是扫描件或纯图片',
-  'too-large': `文件超过 ${FILE_TEXT_MAX_BYTES / 1024 / 1024}MB，聊天里不解析`,
+  'too-large': `文件太大（PDF 超过 ${PDF_DIRECT_MAX_BYTES / 1024 / 1024}MB、其他超过 ${FILE_TEXT_MAX_BYTES / 1024 / 1024}MB），聊天里不解析`,
 };
 
 type DocumentRead = FileTextResult | { ok: false; reason: 'too-large' };
 
-/** 读一个文档：先查缓存，再下载 + 解析（串行）。任何失败都只返回 ok:false，不抛。 */
-async function readDocument(uploads: ChatUploadsDeps, record: UploadRecord, maxChars: number): Promise<DocumentRead> {
-  if (record.size > FILE_TEXT_MAX_BYTES) return { ok: false, reason: 'too-large' };
+/**
+ * 读一个文档：先查缓存，再下载 + 解析（串行）。任何失败都只返回 ok:false，不抛。
+ * direct=true（本条消息里的 PDF）：不管缓存都下载原文件；页数不超过 PDF_DIRECT_MAX_PAGES 时
+ * 额外返回 data URL，让模型直接看原文件。
+ */
+async function readDocument(
+  uploads: ChatUploadsDeps,
+  record: UploadRecord,
+  maxChars: number,
+  direct = false,
+): Promise<{ result: DocumentRead; pdf?: string }> {
+  const limit = direct ? PDF_DIRECT_MAX_BYTES : FILE_TEXT_MAX_BYTES;
+  if (record.size > limit) return { result: { ok: false, reason: 'too-large' } };
   const cached = await uploads.cache?.get(record.id).catch(() => null);
   let result: FileTextResult | null = cached ?? null;
-  if (!result) {
+  let pdf: string | undefined;
+  if (!result || direct) {
     try {
-      result = await serialized(async () => {
-        const bytes = await uploads.reader!.read(record.objectKey, FILE_TEXT_MAX_BYTES);
-        if (!bytes) return { ok: false, reason: 'unreadable' } as const;
+      const out = await serialized(async () => {
+        const bytes = await uploads.reader!.read(record.objectKey, limit);
+        if (!bytes) return { text: { ok: false, reason: 'unreadable' } as FileTextResult, bytes: null };
         // 缓存按「单文件上限」存，本轮预算不足时下面再截
-        return extractFileText(bytes, record.contentType, record.name, CHAT_FILE_MAX_CHARS);
+        return { text: result ?? await extractFileText(bytes, record.contentType, record.name, CHAT_FILE_MAX_CHARS), bytes };
       });
+      if (!result) await uploads.cache?.set(record.id, out.text).catch(() => undefined);
+      result = out.text;
+      if (direct && out.bytes && (result.pages ?? Number.POSITIVE_INFINITY) <= PDF_DIRECT_MAX_PAGES) {
+        pdf = `data:application/pdf;base64,${Buffer.from(out.bytes).toString('base64')}`;
+      }
     } catch {
-      return { ok: false, reason: 'unreadable' };
+      return { result: { ok: false, reason: 'unreadable' } };
     }
-    await uploads.cache?.set(record.id, result).catch(() => undefined);
   }
-  if (!result.ok) return result;
+  if (!result.ok) return { result, ...(pdf ? { pdf } : {}) };
   const chars = Array.from(result.text);
-  return chars.length > maxChars
+  const clipped = chars.length > maxChars
     ? { ...result, text: chars.slice(0, maxChars).join(''), truncated: true }
     : result;
+  return { result: clipped, ...(pdf ? { pdf } : {}) };
 }

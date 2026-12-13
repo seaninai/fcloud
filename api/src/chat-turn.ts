@@ -121,16 +121,39 @@ export function chatSystemPrompt(
  */
 export function userMessageContent(
   text: string,
-  attachments?: { images: string[]; note?: string | null },
+  attachments?: { images: string[]; note?: string | null; files?: Array<{ filename: string; fileData: string }> },
 ): ChatContent {
   const withNote = attachments?.note ? `${text}\n\n${attachments.note}` : text;
   const images = attachments?.images ?? [];
-  if (images.length === 0) return withNote;
+  const files = attachments?.files ?? [];
+  if (images.length === 0 && files.length === 0) return withNote;
   return [
     { type: 'text', text: withNote },
     ...images.map((url): ChatContentPart => ({ type: 'image_url', image_url: { url } })),
+    ...files.map((f): ChatContentPart => ({ type: 'file', file: { filename: f.filename, file_data: f.fileData } })),
   ];
 }
+
+/**
+ * 3.9.0：去掉消息里的 PDF 原文件（网关拒收时退回「只发文字」）。返回是否真的去掉了东西。
+ * 文字部分已经含抽出来的 PDF 文字，所以退回后模型仍然能答文字类问题。
+ */
+export function stripFileParts(messages: ChatMessage[]): boolean {
+  let stripped = false;
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
+    const kept = message.content.filter((part) => part.type !== 'file');
+    if (kept.length !== message.content.length) {
+      stripped = true;
+      message.content = kept.length === 1 && kept[0]!.type === 'text' ? kept[0]!.text : kept;
+    }
+  }
+  return stripped;
+}
+
+/** 网关拒收请求内容（不是并发超限）：可以去掉 PDF 原文件再试一次。 */
+const isContentRejected = (e: unknown): boolean =>
+  e instanceof ChatLlmError && /返回 400/.test(e.message) && !/tier_limit_exceeded/.test(e.raw ?? '');
 
 /**
  * 历史条目：比 ChatMessage 多一个 `kind`，用来区分「用户原话」和「任务结果摘要」。
@@ -306,7 +329,9 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
    * 本轮用户消息附带的图片（2026-12 视觉输入）：预签名 GET URL + 非图片附件说明。
    * 图片只出现在**最后一条 user 消息**里，不进历史、不重复文字。
    */
-  userAttachments?: { images: string[]; note?: string | null };
+  userAttachments?: { images: string[]; note?: string | null; files?: Array<{ filename: string; fileData: string }> };
+  /** 3.9.0：PDF 原文件被网关拒收、已退回只发文字时回调（记日志用）。 */
+  onFileFallback?: (raw: string) => void;
   /** 
    * 执行非 build 的工具调用；结果可回灌给模型继续回答。
    * remember / forget 只在后续一轮移除；search_past_chats 沿用普通工具轮数限制。
@@ -399,7 +424,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
     const allowedTools = webToolRounds > 0 && round === maxToolRounds ? [] : roundTools
       .filter((name) => !webOnlyRounds || name === 'web_search' || name === 'web_fetch')
       .filter((name) => opts.isToolAvailable?.(name) ?? true);
-    const outcome = await runChatTurn({
+    const callModel = () => runChatTurn({
       baseUrl: deps.llm.baseUrl,
       apiKey: deps.llm.apiKey,
       model: deps.llm.model,
@@ -422,6 +447,15 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
       ...(opts.onQueueWait ? { onQueueWait: opts.onQueueWait } : {}),
       signal: opts.signal,
     });
+    let outcome: Awaited<ReturnType<typeof callModel>>;
+    try {
+      outcome = await callModel();
+    } catch (e) {
+      // 3.9.0：带 PDF 原文件的请求被网关拒（格式不认 / 超上下文）→ 去掉原文件、只发文字再试一次
+      if (!isContentRejected(e) || !stripFileParts(messages)) throw e;
+      opts.onFileFallback?.((e as ChatLlmError).raw ?? '');
+      outcome = await callModel();
+    }
     usage = {
       promptTokens: usage.promptTokens + outcome.usage.promptTokens,
       completionTokens: usage.completionTokens + outcome.usage.completionTokens,

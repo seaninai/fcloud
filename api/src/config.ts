@@ -168,7 +168,7 @@ export interface ApiConfig {
   /** 对象存储（上传用）。null = 没配，上传端点 503。 */
   s3: S3Config | null;
   /** 模型调用排队（3.5.0）：total=0 关闭。 */
-  llmConcurrency: { total: number; reservedInteractive: number };
+  llmConcurrency: { total: number; reservedInteractive: number; releaseHoldMs: number };
   llm: {
     baseUrl: string;
     apiKey: string;
@@ -289,6 +289,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
     llmConcurrency: {
       total: nonNegativeInt(env.LLM_CONCURRENCY_TOTAL, 0),
       reservedInteractive: nonNegativeInt(env.LLM_CONCURRENCY_RESERVED_INTERACTIVE, 1),
+      releaseHoldMs: nonNegativeInt(env.LLM_RELEASE_HOLD_MS, 0),
     },
   };
 }

@@ -26,6 +26,7 @@ async function main(): Promise<void> {
   setChatLlmGate(createLlmGate(config.llmConcurrency.total > 0 ? redis : null, {
     total: config.llmConcurrency.total,
     reservedInteractive: config.llmConcurrency.reservedInteractive,
+    releaseHoldMs: config.llmConcurrency.releaseHoldMs,
     log: (line) => console.log(`[api] ${line}`),
   }));
   // 路由装配在 server.ts 的 buildServer() 里（issue #97：注册逻辑必须能被接线测试覆盖）。

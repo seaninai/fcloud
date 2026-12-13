@@ -475,7 +475,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     // 只记张数，不记 URL / 文件名（预签名 URL 等同临时凭据）
     if ((job.uploadIds?.length ?? 0) > 0 || attachments.documentCount > 0) {
       log.info(
-        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, documents: attachments.documentCount, skipped: attachments.skippedCount },
+        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, documents: attachments.documentCount, pdfFiles: attachments.files.length, skipped: attachments.skippedCount },
         'Chat turn attachments',
       );
     }
@@ -486,9 +486,15 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         turnId: job.turnId,
         history: historyResult.history,
         userText: job.text,
-        ...(attachments.imageCount > 0 || attachments.note
-          ? { userAttachments: { images: attachments.images, ...(attachments.note ? { note: attachments.note } : {}) } }
+        ...(attachments.imageCount > 0 || attachments.note || attachments.files.length > 0
+          ? { userAttachments: {
+            images: attachments.images,
+            ...(attachments.note ? { note: attachments.note } : {}),
+            ...(attachments.files.length > 0 ? { files: attachments.files } : {}),
+          } }
           : {}),
+        // 只记网关的错误摘要，不记文件内容
+        onFileFallback: (raw) => log.warn({ turnId: job.turnId, raw: raw.slice(0, 200) }, 'PDF file part rejected, retried with text only'),
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
         tools: chatToolsFor(memoryContext),

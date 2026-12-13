@@ -15,6 +15,8 @@ export interface WorkerConfig {
     concurrencyTotal: number;
     /** 只给对话用的名额数（任务最多用 total - reserved）。 */
     concurrencyReservedInteractive: number;
+    /** 3.9.0：调用结束后名额再保留多久（毫秒），对齐网关的释放延迟。 */
+    releaseHoldMs: number;
   };
   agent: {
     maxTurns: number;
@@ -222,6 +224,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       // 3.5.0 模型调用排队：总名额 = 套餐并发上限；0 = 关闭（本地 / 测试默认）。
       concurrencyTotal: num(env.LLM_CONCURRENCY_TOTAL, 0),
       concurrencyReservedInteractive: num(env.LLM_CONCURRENCY_RESERVED_INTERACTIVE, 1),
+      releaseHoldMs: num(env.LLM_RELEASE_HOLD_MS, 0),
     },
     agent: {
       maxTurns: num(env.WORKER_MAX_TURNS, 60),

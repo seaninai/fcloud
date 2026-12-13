@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.9.0 — 2026-12-13
+
+### 中文
+- **PDF 原文件直接发给模型**：聊天里本条消息上传的 PDF（60 页以内、15MB 以内），除了抽出来的文字，原文件也一起发给模型。网关会把每页当图片看，所以图表、排版、扫描件都能看懂了；具体文字仍以抽出来的为准（实测看图读字会把 KIWI 读成 KWI）。扫描件（没有文字层）以前读不到，现在能读。网关拒收时自动退回只发文字，不会让回复失败。之前消息里的 PDF 仍只给文字，不重复发原文件。
+- **模型排队对齐网关的真实行为**：实测网关在请求结束后还会占名额约 2 秒，连续满载时只开 6 个请求也会被拒（40 秒里成功次数固定在 100 次）。现在名额在调用结束后再保留 2.5 秒才算空出来（`LLM_RELEASE_HOLD_MS`），总名额从 10 调到 9。
+
+### English
+- **PDFs go to the model as files**: a PDF uploaded in the current chat message (up to 60 pages and 15 MB) is now sent as the original file alongside its extracted text. The gateway reads each page as an image, so charts, layout and scanned pages are understood; exact wording still comes from the extracted text, because reading text from page images is lossy (in testing it read KIWI as KWI). Scanned PDFs with no text layer, which used to be unreadable, now work. If the gateway rejects the file, the turn retries with text only instead of failing. PDFs from earlier messages are still sent as text only, not re-sent as files.
+- **The model-call queue now matches the gateway's real behaviour**: measurements showed the gateway keeps a slot occupied for about 2 s after a request finishes, so under sustained load even 6 concurrent requests were rejected (successes plateaued at 100 per 40 s). A slot is now held for 2.5 s after each call before it counts as free (`LLM_RELEASE_HOLD_MS`), and the total was lowered from 10 to 9.
+
 ## 3.8.0 — 2026-12-13
 
 ### 中文

@@ -667,3 +667,49 @@ describe('runTurn：只调记忆工具、没说话时再问一轮（线上空回
   });
 });
 
+
+describe('PDF 原文件（3.9.0）', () => {
+  it('userMessageContent 把 PDF 放成 file 片段；stripFileParts 去掉后退回纯文字', async () => {
+    const { userMessageContent, stripFileParts } = await import('./chat-turn.js');
+    const content = userMessageContent('看看这个', { images: [], files: [{ filename: 'a.pdf', fileData: 'data:application/pdf;base64,AAAA' }] });
+    expect(content).toEqual([
+      { type: 'text', text: '看看这个' },
+      { type: 'file', file: { filename: 'a.pdf', file_data: 'data:application/pdf;base64,AAAA' } },
+    ]);
+    const messages = [{ role: 'user' as const, content }];
+    expect(stripFileParts(messages)).toBe(true);
+    expect(messages[0]!.content).toBe('看看这个');
+    expect(stripFileParts(messages)).toBe(false);
+  });
+});
+
+describe('runTurn：PDF 原文件被网关拒收时退回只发文字（3.9.0）', () => {
+  const deps = { redis: {} as never, llm: { baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 800 } };
+  const ok = () => new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  const files = [{ filename: 'a.pdf', fileData: 'data:application/pdf;base64,AAAA' }];
+
+  it('400（非并发超限）→ 去掉 file 片段再试一次，回调 onFileFallback', async () => {
+    const fn = vi.fn()
+      .mockResolvedValueOnce(new Response('{"error":{"code":"upstream_error"}}', { status: 400 }))
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal('fetch', fn);
+    const onFileFallback = vi.fn();
+    const out = await runTurn(deps, { turnId: 'f1', history: [], userText: '看看', userAttachments: { images: [], note: 'PDF 文字', files }, onFileFallback, onDelta: () => {} });
+    expect(out.text).toBe('ok');
+    expect(fn).toHaveBeenCalledTimes(2);
+    const first = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as { messages: Array<{ content: unknown }> };
+    const second = JSON.parse((fn.mock.calls[1]![1] as { body: string }).body) as { messages: Array<{ content: unknown }> };
+    expect(JSON.stringify(first.messages.at(-1)!.content)).toContain('"type":"file"');
+    expect(second.messages.at(-1)!.content).toBe('看看\n\nPDF 文字');
+    expect(onFileFallback).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('没有 PDF 时 400 照常抛错（不重试）', async () => {
+    const fn = vi.fn().mockResolvedValue(new Response('{"error":{"code":"upstream_error"}}', { status: 400 }));
+    vi.stubGlobal('fetch', fn);
+    await expect(runTurn(deps, { turnId: 'f2', history: [], userText: '看看', onDelta: () => {} })).rejects.toThrow(/400/);
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});
