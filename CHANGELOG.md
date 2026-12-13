@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.10.1 — 2026-12-13
+
+### 中文
+- **限制 agent 看图**：3.10.0 线上复测（14 个真实任务，都没有上传图片）里，agent 自己调用了 59 次 `view_image`：下载图库照片一批批挑、反复截图自查。一个网站任务看了约 110 张图，轮数用完失败；整批耗时从 13 分钟涨到 20 分钟。现在每个任务最多看 4 次图，提示词写明只在两种情况用：用户上传了图片、修复时看验收截图。不要用来挑素材，也不要自己截图自查，交付后 FinalCheck 会统一做视觉检查。
+- **视觉检查**：输出上限 4000 → 16000（思考模型 9 次里有 3 次推理用光额度、没给结论）；修正提示词里的桌面截图宽度（1440）。
+
+### English
+- **Agent image viewing is now limited**: in the v3.10.0 production re-test (14 real tasks, none with uploaded images) the agent called `view_image` 59 times on its own initiative, browsing stock photos batch by batch and repeatedly screenshotting its own work. One website task looked at about 110 images and ran out of turns; the whole batch went from 13 to 20 minutes. Each task may now view images at most 4 times, and the prompt limits it to two cases: images the user uploaded, and verification screenshots during a fix round. It should not use images to pick stock assets or to check its own work, since FinalCheck runs a visual check after delivery.
+- **Visual check**: output limit raised from 4,000 to 16,000 tokens (the reasoning model used up the budget without answering in 3 of 9 runs), and the desktop screenshot width in the prompt is corrected to 1440.
+
 ## 3.10.0 — 2026-12-13
 
 ### 中文

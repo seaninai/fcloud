@@ -275,6 +275,13 @@ async function runToolCall(
   }
 }
 
+/**
+ * 3.10.1：每次 runAgent 最多调用几次 view_image。
+ * 3.10.0 线上复测：没有任何上传图片的 14 个任务里，agent 自己调了 59 次 view_image
+ * （下载图库照片一批批挑、反复截图自查），一个任务看了约 110 张图、轮数耗尽失败。
+ */
+export const MAX_IMAGE_VIEWS_PER_RUN = 4;
+
 /** 一轮最多附几张图片（超出的丢弃并在文字里说明）。 */
 export const MAX_IMAGES_PER_ROUND = 6;
 const OLD_IMAGE_PLACEHOLDER = '[之前看过的图片已省略；需要的话再用 view_image 看一次]';
@@ -353,6 +360,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
    */
   const softTurnLimit = options.softTurnLimit ?? softTurnLimitFor(options.taskType);
   /** 软上限指令只追加一次，避免后续每轮都重复加。 */
+  let imageViews = 0;
   let softLimitNoticeSent = false;
 
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
@@ -525,6 +533,13 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         break;
       }
       emit('step', { title: `调用工具 ${call.function.name}` });
+      if (call.function.name === 'view_image' && ++imageViews > MAX_IMAGE_VIEWS_PER_RUN) {
+        const error = `view_image 已经用了 ${MAX_IMAGE_VIEWS_PER_RUN} 次，本任务不能再看图了。不要靠看图挑素材或自查效果：直接完成并交付，FinalCheck 会截图做视觉检查。`;
+        emit('tool', { name: 'view_image', summary: '已达看图次数上限', ok: false, durationMs: 0 });
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error }) });
+        handled += 1;
+        continue;
+      }
       const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, webSearch: options.webSearch, taskType: options.taskType });
       if (out.ok) allFailed = false;
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });

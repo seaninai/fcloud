@@ -12,7 +12,7 @@ export const VISUAL_CHECK_NAME = 'verify.visual';
 const VISUAL_MAX_SHOT_BYTES = 4 * 1024 * 1024;
 
 export const VISUAL_SYSTEM_PROMPT = [
-  '你是网页的视觉验收员。你会看到同一个网页在桌面（1280 宽）和手机（390 宽）下的截图（截图可能只截到页面上半部分）。',
+  '你是网页的视觉验收员。你会看到同一个网页在桌面（1440 宽）和手机（390 宽）下的截图（截图可能只截到页面上半部分）。',
   '只找会让普通用户觉得「页面坏了 / 没法用」的**严重**问题：',
   '- 文字看不清：文字和背景颜色几乎一样、字被图片或别的元素盖住；',
   '- 元素重叠、错位：按钮 / 标题 / 卡片互相压住，或挤出屏幕被截断；',
@@ -72,7 +72,8 @@ export async function runVisualReview(opts: {
   try {
     res = await opts.llm.complete({
       messages: [{ role: 'system', content: VISUAL_SYSTEM_PROMPT }, { role: 'user', content: parts }],
-      maxOutputTokens: 4000,
+      // 思考模型先推理再回答：4000 时实测 9 次里有 3 次推理用光额度、没有结论
+      maxOutputTokens: 16000,
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.tag ? { tag: opts.tag } : {}),
     });
