@@ -512,6 +512,47 @@ Throughput is essentially unchanged, since the gateway only admits about 100 req
 
 ---
 
+## 12. Letting the task agent see images, and adding a visual check to FinalCheck (v3.10.0)
+
+**Symptom**
+- Since v3.7 the chat model could see images, but the agent that actually writes the code could not. Uploaded reference images and sketches could only be copied and referenced as files, with no idea what they showed, and video preview frames were reported by file size only.
+- FinalCheck's website verification was entirely programmatic: console errors, failed resource loads, horizontal overflow and broken links. Screenshots were only for humans, so it couldn't catch text the same colour as its background, a button hidden behind an image, or cards crushed together on mobile.
+
+**Investigation**
+- The agent's message type only allowed plain text, and tool results were JSON strings. Images never reached a model request.
+- Gateway probe: in the middle of a tool-calling exchange, the model understood an image either inside the tool message or in a user message after all the tool messages. A 64×64 test image (red left, blue right) was described correctly both ways.
+
+**Root cause**
+The model had vision all along; the worker pipeline simply never gave it any images.
+
+**Fix**
+- Message types: user messages accept `image_url` parts. Tool results can carry `images`, and once every tool message for the round is in place, the agent loop appends one user message with the images. Tool calls must be immediately followed by their tool results, so nothing can go in between; this is also the most widely compatible layout.
+- New `view_image` tool: the sandbox's ffmpeg scales images to at most 1280 px wide as JPEG (about 1,000 tokens each). If ffmpeg fails, originals under 3 MB are sent as-is. Only `/workspace`, the preview-frame directory and the verification-screenshot directory are allowed.
+- `preview_frames` now attaches the frames as images.
+- **Keeping cost in check**: when a new set of images arrives, earlier ones are replaced with a short placeholder ("view it again if needed"), with at most 6 per round. Summary requests during context compaction carry no images, and images stay in memory only, never in the database.
+- **Visual check** (`verify/visual.ts`): after a website task is verified, the desktop and mobile screenshots go to the model, which reports **serious** problems only (unreadable text, overlap, a broken mobile layout, an essentially empty page, broken images, leftover placeholders, content that doesn't match the request). Taste doesn't count, and when in doubt it reports nothing.
+  - Failure → a fix round, with a hint to open the screenshots with `view_image`.
+  - Only visual issues left unfixed → the task still completes and the check shows as failed. The model's subjective judgement never fails a task on its own.
+  - Model error or non-JSON output → the visual check is skipped and the task is unaffected.
+
+**Results** (production test: a new conversation, a hand-drawn layout sketch uploaded, "build a one-page site from this sketch")
+
+| | Before | After |
+|---|---|---|
+| Agent can see the sketch | No (filename only) | Called `view_image` on the sketch as its first step |
+| Chat model's brief disagrees with the sketch | Agent follows the brief | Agent noticed the brief had the nav order wrong and followed the sketch |
+| Result | — | Brand, heading, button, the three cards' text, colour blocks and distances, and the footer all match the sketch |
+| FinalCheck | 9 programmatic checks | 10: a new visual check (passed, 0 serious and 3 minor issues) |
+| Total task time | — | 1 min 27 s |
+
+**Lessons learned**
+- "Can the model see images?" and "does the system give it images?" are different questions. The capability was there; the pipeline wasn't.
+- Multimodal messages still have to respect the protocol's ordering rules: tool calls and their results stay adjacent, and images go after the group.
+- When a model acts as a reviewer, tighten the bar: report only what would make a user think the page is broken, and never let it fail a task on its own. Otherwise subjective opinions cause endless rework.
+- Images are expensive (about 1,000 tokens each). Scaling them down, keeping only the latest set and leaving them out of summaries keeps the cost under control.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -527,3 +568,4 @@ Throughput is essentially unchanged, since the gateway only admits about 100 req
 | After a rejection, wait and retry with waits that double each time | Exponential backoff with jitter |
 | Hold a slot briefly after each call | Matching the server's accounting (a lease with a grace period) |
 | Send extracted text and the original file | Redundant multimodal input (text plus image grounding) |
+| A model reviewer reports only serious issues and never fails a task alone | Conservative LLM-as-judge thresholds with a human fallback |
