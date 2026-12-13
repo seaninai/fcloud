@@ -7,7 +7,12 @@
 //
 // 改后端文案时要同步改这里：worker/src/agent/loop.ts、worker/src/queue/{lifecycle,capacity}.ts、
 // worker/src/sandbox/k8s.ts、worker/src/verify/report.ts（humanizeError）、api/src/chat-turn-runner.ts。
+//
+// FinalCheck 验收清单每一项（`name` 以 `verify` 开头）的 summary 在 verify-text.ts 的
+// VERIFY_RULES 里；这里先查本表的 RULES，没命中再查它（两表都是 `^...$` 整句锚定，
+// 现有的进度 / 失败文案与验收清单文案互不重叠，顺序不影响结果）。
 import type { Lang } from '../i18n.js';
+import { VERIFY_RULES, localizeVerifyText } from './verify-text.js';
 
 type Rule = readonly [RegExp, string | ((...groups: string[]) => string)];
 
@@ -26,6 +31,12 @@ const REASONS: Record<string, string> = {
 };
 
 const reason = (text: string): string => REASONS[text.trim()] ?? text;
+
+/** 验收那几句里嵌着的原型是验收项的原话（中文），交给 verify-text.ts 的规则再翻一遍。 */
+const verifyText = (text: string): string => {
+  const out = localizeVerifyText(text, 'en');
+  return out === text ? reason(text) : out;
+};
 
 const RULES: readonly Rule[] = [
   // 进度步骤（agent loop）
@@ -50,8 +61,8 @@ const RULES: readonly Rule[] = [
   [/^已读到上一轮的工程笔记（\.fcloud\/NOTES\.md）$/, "Loaded the previous round's engineering notes (.fcloud/NOTES.md)"],
   [/^已带上上一轮的交接摘要$/, "Included the previous round's handoff summary"],
   [/^已放入 (\d+) 个上传文件$/, (n) => (n === '1' ? 'Added 1 uploaded file to the workspace' : `Added ${n} uploaded files to the workspace`)],
-  [/^这次没能自动验收（([\s\S]*)），任务照常完成$/, (r) => `Automatic verification could not run (${reason(r)}); the task completed anyway`],
-  [/^验收没通过，让 agent 修（第 (\d+)\/(\d+) 轮）：([\s\S]*)$/, (a, b, r) => `Verification failed; asking the agent to fix it (round ${a}/${b}): ${r}`],
+  [/^这次没能自动验收（([\s\S]*)），任务照常完成$/, (r) => `Automatic verification could not run (${verifyText(r)}); the task completed anyway`],
+  [/^验收没通过，让 agent 修（第 (\d+)\/(\d+) 轮）：([\s\S]*)$/, (a, b, r) => `Verification failed; asking the agent to fix it (round ${a}/${b}): ${verifyText(r)}`],
   [/^验收问题没能写进工程笔记（不影响本次修复）$/, 'Could not write the verification issues to the engineering notes (the fix continues)'],
   [/^源码归档失败（不影响产物）：([\s\S]*)$/, (r) => `Source archive failed (outputs unaffected): ${r}`],
   [/^第 (\d+) 次执行失败，将以第 (\d+) 次重试：([\s\S]*)$/, (a, b, r) => `Attempt ${a} failed; retrying as attempt ${b}: ${reason(r)}`],
@@ -78,6 +89,12 @@ export function localizeServerText(text: string, lang: Lang): string {
   if (lang !== 'en' || !text) return text;
   const trimmed = text.trim();
   for (const [pattern, out] of RULES) {
+    const m = pattern.exec(trimmed);
+    if (m) return typeof out === 'string' ? out : out(...m.slice(1).map((g) => g ?? ''));
+  }
+  // 验收清单（verify-text.ts）。放这里查有两处用处：验收分支的 summary，
+  // 以及「这次没能自动验收（…）/ 验收没通过：…」里嵌着的验收项原话。
+  for (const [pattern, out] of VERIFY_RULES) {
     const m = pattern.exec(trimmed);
     if (m) return typeof out === 'string' ? out : out(...m.slice(1).map((g) => g ?? ''));
   }
