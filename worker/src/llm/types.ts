@@ -7,11 +7,28 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+/** 3.10.0：user 消息可以带图片（工具看图 / 视觉验收）。图片只在内存里，从不落库。 */
+export type UserContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export type ChatMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string }
+  | { role: 'user'; content: string | UserContentPart[] }
   | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
+
+/** 消息正文里的文字部分（图片忽略）。 */
+export function contentText(content: string | null | UserContentPart[] | undefined): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((p) => (p.type === 'text' ? p.text : '')).filter(Boolean).join('\n');
+}
+
+/** 消息里有几张图片。 */
+export function contentImageCount(content: string | null | UserContentPart[] | undefined): number {
+  return Array.isArray(content) ? content.filter((p) => p.type === 'image_url').length : 0;
+}
 
 /** 模型可见的工具定义（OpenAI tools 数组的一项）。 */
 export interface ToolSchema {

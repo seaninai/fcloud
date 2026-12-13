@@ -112,6 +112,10 @@ const SAMPLES: readonly string[] = [
   '手机宽度（390px）页面打开正常',
   '桌面宽度（1440px）页面打开正常',
   '控制台没有报错',
+  // worker/src/verify/visual.ts（3.10.0）
+  '视觉检查通过：截图里没有看到严重的显示问题',
+  // 问题描述由模型按需求的语言写：英文需求 → 英文描述
+  '视觉检查发现：On mobile the heading is covered by the hero image',
   '控制台有 1 条报错：Uncaught TypeError: x is not a function',
   '控制台有 3 条报错：Failed to load resource: the server responded with a status of 404',
   '所有资源都加载成功',

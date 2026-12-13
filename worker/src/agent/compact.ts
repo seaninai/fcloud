@@ -7,7 +7,7 @@
 //
 // 移植时去掉的部分：writeTranscript（写本机文件）、restoreSnapshot（读本机磁盘 / git status）——
 // 沙箱里这些都要经 Sandbox 接口，属于 #5 / 后续工作，这里只保留消息级压缩。
-import type { ChatMessage } from '../llm/types.js';
+import { contentImageCount, contentText, type ChatMessage } from '../llm/types.js';
 
 export const BOUNDARY_HEAD = '[历史摘要]';
 export const USER_BLOCK_HEAD = '【用户原话（原样保留）】';
@@ -37,7 +37,8 @@ export function estimateTokens(text: string): number {
 export function estimateMessagesTokens(list: ChatMessage[]): number {
   return list.reduce((n, m) => {
     const calls = 'tool_calls' in m && Array.isArray(m.tool_calls) ? JSON.stringify(m.tool_calls) : '';
-    return n + estimateTokens(typeof m.content === 'string' ? m.content : '') + estimateTokens(calls);
+    // 图片按约 1000 token 一张估（网关实测：截图 / 一页 PDF 约 1000）
+    return n + estimateTokens(contentText(m.content)) + estimateTokens(calls) + contentImageCount(m.content) * IMAGE_TOKENS;
   }, 0);
 }
 
@@ -48,10 +49,14 @@ export function compactThreshold(contextWindow: number, maxOutputTokens: number)
 
 export const isRealUserText = (m: ChatMessage): boolean =>
   m.role === 'user' &&
+  typeof m.content === 'string' &&
   m.content.trim() !== '' &&
   !m.content.trim().startsWith('[系统]') &&
   !m.content.trim().startsWith(BOUNDARY_HEAD) &&
   !m.content.trim().startsWith(COMPACT_MARK);
+
+/** 估算用：一张图片约多少 token。 */
+export const IMAGE_TOKENS = 1000;
 
 export const isBoundaryMessage = (m: ChatMessage): boolean =>
   m.role === 'user' && typeof m.content === 'string' && m.content.startsWith(BOUNDARY_HEAD);

@@ -1,3 +1,4 @@
+import { contentText } from './types.js';
 // 脚本化假模型（issue #41）：只在端到端测试里替代真实 LLM，保证 CI 稳定、不花 token。
 //
 // 为什么是脚本而不是「录制回放」：
@@ -73,7 +74,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 function lastUserText(messages: ChatMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
-    if (message?.role === 'user') return message.content;
+    if (message?.role === 'user') return contentText(message.content);
   }
   return '';
 }
@@ -140,6 +141,9 @@ export function createFakeLLM(options: FakeLLMOptions = {}): LLMClient {
 
       const system = req.messages.find((message) => message.role === 'system')?.content ?? '';
       const slidesTask = system.includes('/opt/pptx/build.mjs') || system.includes('演示文稿 agent');
+
+      // 3.10.0 视觉验收请求：假模型一律判「没有严重问题」
+      if (system.includes('视觉验收员')) return textResult('{"blocking": [], "minor": []}');
 
       // 收尾轮（loop.ts 收尾请求不带 tools）：只输出结论。
       if (!req.tools || req.tools.length === 0) {

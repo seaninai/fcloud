@@ -189,13 +189,13 @@ describe('toolsForTask（issue #114 审查意见：render_video 只给视频任�
   it('视频任务带 render_video，也带 review_diff（issue #32 进通用清单）', () => {
     expect(names('video')).toEqual([
       'read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec',
-      'web_fetch', 'web_search', 'review_diff', 'render_video', 'preview_frames',
+      'web_fetch', 'web_search', 'review_diff', 'view_image', 'render_video', 'preview_frames',
     ]);
   });
 
   it('其他任务带 9 个通用工具（含联网 + review_diff），schemas 里没有 render_video', () => {
     for (const type of ['site', 'slides', 'review', 'docx', 'xlsx'] as const) {
-      expect(names(type), type).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'review_diff']);
+      expect(names(type), type).toEqual(['read_file', 'write_file', 'edit_file', 'list_dir', 'grep', 'exec', 'web_fetch', 'web_search', 'review_diff', 'view_image']);
       expect(names(type), type).not.toContain('render_video');
       expect(names(type), type).not.toContain('preview_frames');
     }

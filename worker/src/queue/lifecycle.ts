@@ -29,9 +29,10 @@ import type { TaskUpload } from '../db/mysql.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
+import { runVisualReview, VISUAL_CHECK_NAME } from '../verify/visual.js';
 import { runDocumentVerify } from '../verify/document.js';
 import { runSlidesVerify } from '../verify/slides.js';
-import { buildFixPrompt, humanizeError, infraFailureReport, truncate, type BrowserVerifyReport } from '../verify/report.js';
+import { buildFixPrompt, humanizeError, infraFailureReport, summarize, truncate, type BrowserVerifyReport } from '../verify/report.js';
 import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
 import { MAX_TASK_ATTEMPTS } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
@@ -645,6 +646,23 @@ export function createLifecycle(deps: LifecycleDeps) {
         }
 
         verifyReport = await runVerification(task, sandbox, result, progress);
+        // 3.10.0 视觉验收：网站任务把截图交给模型看一眼，找程序查不出的显示问题
+        if (task.type === 'site' && !verifyReport.infra) {
+          const started = Date.now();
+          const visual = await runVisualReview({ llm: deps.llm, prompt: task.prompt, viewports: verifyReport.viewports, signal, tag: taskId });
+          addUsage(visual.usage);
+          if (visual.check) {
+            const checks = [...verifyReport.checks, visual.check];
+            verifyReport = { ...verifyReport, checks, ...summarize(checks) };
+            void progress.fromAgent({
+              v: 1, taskId, seq: 0, ts: new Date().toISOString(), kind: 'tool',
+              data: { name: visual.check.name, summary: truncate(visual.check.detail ?? '', 200), ok: visual.check.ok, durationMs: Date.now() - started },
+            });
+            logger.info(`视觉检查 ${taskId}：blocking=${visual.blocking.length} minor=${visual.minor.length}`);
+          } else {
+            logger.info(`视觉检查跳过 ${taskId}：${visual.skipped ?? ''}`);
+          }
+        }
         // infra=true：验收工具坏了，不喂回修也不判 failed，直接按 done 收尾（审查意见）
         if (verifyReport.infra) {
           await progress.log(`这次没能自动验收（${verifyReport.summary}），任务照常完成`);
@@ -707,6 +725,11 @@ export function createLifecycle(deps: LifecycleDeps) {
         }
       }
 
+      // 3.10.0：只剩视觉问题没修好 → 不判失败（页面能用，只是模型觉得显示有问题）；检查项照样显示未通过
+      if (verifyReport && !verifyReport.ok && verifyReport.checks.every((c) => c.ok || c.name === VISUAL_CHECK_NAME)) {
+        await progress.log(`视觉问题修了 ${fixRounds} 轮仍没完全解决，任务照常完成：${verifyReport.summary}`);
+        verifyReport = { ...verifyReport, ok: true };
+      }
       // 验收仍不通过：写 failed，原因用人话（不整段原始输出）
       if (verifyReport && !verifyReport.ok) {
         await progress.error(verifyReport.summary);

@@ -118,7 +118,8 @@ describe('previewFramesTool.run', () => {
     const res = await previewFramesTool.run({ frames: [30, 400] }, ctx);
     expect(res.ok).toBe(true);
     expect(writes.map((w) => w.path)).toEqual([PREVIEW_SCRIPT_PATH]);
-    expect(calls).toHaveLength(1);
+    // 截帧命令只跑一次（之后的调用是 3.10.0 读帧图给模型看）
+    expect(calls.filter((c) => JSON.stringify(c).includes('.fcloud-preview.cjs'))).toHaveLength(1);
     expect(res.summary).toContain('疑似空白：299');
     const body = JSON.parse(res.content);
     expect(body.frames.map((f: { frame: number; suspectedBlank: boolean }) => [f.frame, f.suspectedBlank])).toEqual([[30, false], [299, true]]);
