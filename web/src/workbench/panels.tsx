@@ -1418,11 +1418,11 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
   /** 注入口（单测用）：默认 uploadFile = 预签名 + PUT 直传对象存储。 */
   upload?: (file: File) => Promise<UploadedAttachment>;
 }): React.JSX.Element {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [text, setText] = useState('');
   const [picker, setPicker] = useState<TemplateKind | null>(null);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
-  const draftFields = useMemo(() => draft ? templateFields(fullPrompt(draft.template)) : [], [draft?.template]);
+  const draftFields = useMemo(() => draft ? templateFields(fullPrompt(draft.template, lang)) : [], [draft?.template, lang]);
   const firstField = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
@@ -1576,7 +1576,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
   /** 「编辑完整提示词」：退回旧方式，把（已代入变量的）提示词放进输入框。 */
   function expandDraft(): void {
     if (!draft) return;
-    const filled = applyTemplateFields(fullPrompt(draft.template), draft.values, text, false);
+    const filled = applyTemplateFields(fullPrompt(draft.template, lang), draft.values, text, false, lang);
     setDraft(null);
     setText(filled);
     requestAnimationFrame(() => {
@@ -1601,7 +1601,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     if (stopMode) { onStop(); return; }
     const sentDraft = draft;
     const extra = text;
-    const value = sentDraft ? applyTemplateFields(fullPrompt(sentDraft.template), sentDraft.values, extra) : text.trim();
+    const value = sentDraft ? applyTemplateFields(fullPrompt(sentDraft.template, lang), sentDraft.values, extra, true, lang) : text.trim();
     // 上传中 / 失败时不能发：失败附件必须重试或移除，否则用户以为发出去了而实际没有。
     if (!value || sending || disabled || uploading || failed) return;
     setSending(true);

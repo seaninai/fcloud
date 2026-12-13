@@ -1,3 +1,4 @@
+import { readLang } from '../i18n.js';
 import { ARTIFACT_KINDS, LIMITS, TASK_STATUSES, isTerminal } from '@fcloud/shared';
 import type { ProgressEvent, Task, TurnToolEvent } from '@fcloud/shared';
 import { api, ApiRequestError } from '../api.js';
@@ -221,7 +222,7 @@ export function subscribeToTurn(turnId: string, conversationId: string, handlers
     handlers.done(result);
   }
 
-  const deadline = setTimeout(() => finish({ status: 'failed', taskId: null, error: '回复超时，请重试。' }), turnDeadline);
+  const deadline = setTimeout(() => finish({ status: 'failed', taskId: null, error: readLang() === 'en' ? 'The reply timed out. Please try again.' : '回复超时，请重试。' }), turnDeadline);
 
   source.addEventListener('progress', (message: MessageEvent<string>) => {
     if (finished) return;
@@ -270,7 +271,7 @@ export function subscribeToTurn(turnId: string, conversationId: string, handlers
     // 原生 EventSource 会带 Last-Event-ID 自动重连；连续失败（或已被关闭）就收尾，交给刷新兜底。
     failures += 1;
     if (source.readyState === EventSource.CLOSED || failures >= 5) {
-      finish({ status: latestSequence > 0 ? 'done' : 'failed', taskId: null, ...(latestSequence > 0 ? {} : { error: '回复连接中断，请重试。' }) });
+      finish({ status: latestSequence > 0 ? 'done' : 'failed', taskId: null, ...(latestSequence > 0 ? {} : { error: readLang() === 'en' ? 'The reply connection dropped. Please try again.' : '回复连接中断，请重试。' }) });
     }
   };
 

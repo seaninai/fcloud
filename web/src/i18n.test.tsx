@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Conversation, Task } from '@fcloud/shared';
 import { api } from './api.js';
-import { I18nProvider, readLang, useI18n } from './i18n.js';
+import { detectLang, I18nProvider, readLang, useI18n } from './i18n.js';
 import { STYLES } from './workbench/styles.js';
 import { KIND_META, TEMPLATES, templateDesc, templateName } from './workbench/templates.js';
 import { Workbench } from './workbench/Workbench.js';
@@ -87,8 +87,31 @@ describe('模板与风格的英文元数据', () => {
   });
 });
 
+describe('浏览器语言自动识别（3.6.0）', () => {
+  it('中文浏览器 → zh，其他 → en，拿不到 → zh', () => {
+    expect(detectLang(['zh-CN', 'en'])).toBe('zh');
+    expect(detectLang(['zh-TW'])).toBe('zh');
+    expect(detectLang(['en-IE', 'zh-CN'])).toBe('en');
+    expect(detectLang(['fr-FR'])).toBe('en');
+    expect(detectLang([])).toBe('zh');
+    expect(detectLang(undefined)).toBe('zh');
+  });
+
+  it('没手动选过 → 按浏览器语言；选过 → 用选过的', () => {
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-IE']);
+    expect(readLang()).toBe('en');
+    localStorage.setItem('fcloud-lang', 'zh');
+    expect(readLang()).toBe('zh');
+  });
+});
+
 describe('语言状态', () => {
-  it('readLang 默认 zh，只认 en，非法值回到 zh', () => {
+  beforeEach(() => {
+    // 这一组按中文浏览器测（切换 / 持久化的行为与默认语言无关）
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-CN']);
+  });
+
+  it('readLang：中文浏览器默认 zh，只认 en / zh，非法值按浏览器语言', () => {
     expect(readLang()).toBe('zh');
     localStorage.setItem('fcloud-lang', 'en');
     expect(readLang()).toBe('en');

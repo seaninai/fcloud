@@ -19,9 +19,11 @@ const VAR = /\[([^\]\n]{1,60})\]/g;
 // 紧挨在变量前面的「标签：」
 const LABEL_BEFORE = /([^，,。；;、：:[\]「」()（）*#\n]{1,16})[：:]\s*$/;
 const LIST_MARK = /^\s*(?:[-*•]|\d+[.、)])\s*/;
-const EXAMPLE = /^(一句话[，,]\s*)?例如/;
+// 3.6.0：英文模板（#49）的示例写成 [e.g. …]
+const EXAMPLE = /^(?:(一句话[，,]\s*)?例如|e\.g\.)/i;
 
-const stripExample = (raw: string): string => raw.replace(/^一句话[，,]\s*/, '').replace(/^例如\s*/, '').trim();
+const stripExample = (raw: string): string =>
+  raw.replace(/^一句话[，,]\s*/, '').replace(/^例如\s*/, '').replace(/^e\.g\.\s*/i, '').trim();
 
 export function templateFields(prompt: string): TemplateField[] {
   const fields = new Map<string, TemplateField>();
@@ -59,7 +61,7 @@ export function templateFields(prompt: string): TemplateField[] {
  * 把用户填的值代回提示词。没填的变量原样保留方括号，并在末尾提示模型合理设定；
  * 用户在输入框里写的补充要求附在最后。
  */
-export function applyTemplateFields(prompt: string, values: Record<string, string>, extra = '', noteUnfilled = true): string {
+export function applyTemplateFields(prompt: string, values: Record<string, string>, extra = '', noteUnfilled = true, lang: 'zh' | 'en' = 'zh'): string {
   // 别名变量取它所属那一项的值
   const lookup = new Map<string, string>();
   for (const field of templateFields(prompt)) {
@@ -76,8 +78,12 @@ export function applyTemplateFields(prompt: string, values: Record<string, strin
     return whole;
   });
   const parts = [filled.trim()];
-  if (unfilled && noteUnfilled) parts.push('注：方括号 [ ] 里的内容用户没有填写，请结合上下文合理设定（可以虚构，但要自洽、像真的）。');
+  if (unfilled && noteUnfilled) {
+    parts.push(lang === 'en'
+      ? 'Note: the user left the items in square brackets [ ] blank. Fill them in sensibly from context (they can be invented, but keep them consistent and realistic).'
+      : '注：方括号 [ ] 里的内容用户没有填写，请结合上下文合理设定（可以虚构，但要自洽、像真的）。');
+  }
   const note = extra.trim();
-  if (note) parts.push(`补充要求：${note}`);
+  if (note) parts.push(lang === 'en' ? `Additional requirements: ${note}` : `补充要求：${note}`);
   return parts.join('\n\n');
 }

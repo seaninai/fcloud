@@ -1,3 +1,4 @@
+import { STYLE_SPECS_EN } from './styles-en.js';
 // 设计风格库：模板提示词里附带的「设计规范」。
 //
 // 来源与授权：风格描述改编自两个 MIT 授权的开源仓库——
@@ -123,4 +124,7 @@ export const STYLES: Record<StyleId, { name: string; nameEn: string; spec: strin
   },
 };
 
-export const styleSpec = (id: StyleId): string => `\n\n【设计规范 · ${STYLES[id].name}】\n${STYLES[id].spec}`;
+export const styleSpec = (id: StyleId, lang: 'zh' | 'en' = 'zh'): string =>
+  lang === 'en' && STYLE_SPECS_EN[id]
+    ? `\n\n[Design spec · ${STYLES[id].nameEn ?? id}]\n${STYLE_SPECS_EN[id]}`
+    : `\n\n【设计规范 · ${STYLES[id].name}】\n${STYLES[id].spec}`;

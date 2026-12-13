@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.6.0 — 2026-12-13
+
+### 中文
+- **自动识别语言**：没手动选过语言时按浏览器语言显示，中文浏览器用中文，其他一律英文（以前一律中文）。
+- **首页、登录、注册中英双语**：导航栏有「EN / 中文」切换，选择会被记住。首页文案按英文读者重写，不是逐字翻译。
+- **英文模板**：英文界面下 50 个模板改用英文提示词和英文设计规范（数据来自 #49），没填的变量提示、补充要求也是英文。
+- 英文界面下的错误提示（登录、注册、上传、回复超时）和表单校验改成英文。
+
+### English
+- **Automatic language detection**: if you haven't picked a language, fcloud follows your browser: Chinese for a Chinese browser, English for everything else (previously it was always Chinese).
+- **Bilingual landing, login and sign-up pages**: the header has an EN / 中文 toggle, and your choice is remembered. The landing copy was rewritten for English readers rather than translated word for word.
+- **English templates**: in English, all 50 templates use English prompts and English design specs (data from #49); the notes for unfilled fields and extra requirements are in English too.
+- In English, error messages (login, sign-up, upload, reply timeout) and form validation are now in English.
+
 ## 3.5.1 — 2026-12-13
 
 ### 中文

@@ -1157,3 +1157,19 @@
 .landing .gallery .intro h2, .landing .more .intro h2 { text-wrap: nowrap; }
 .landing .more-grid .code { font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; }
 @media (max-width: 480px) { .landing .gallery .intro h2, .landing .more .intro h2 { text-wrap: wrap; } }
+
+/* 3.6.0 中英切换：和导航文字同一个调子，手机上也保留（.plain 在手机上会隐藏） */
+.landing .nav-r .lang-switch {
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s;
+}
+.landing .nav-r .lang-switch:hover {
+  color: var(--ink);
+}
