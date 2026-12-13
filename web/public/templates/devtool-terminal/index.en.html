@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0d14">
+  <meta name="description" content="A concept demo of the Stackflow developer CLI. Generate reviewable, reversible preview data from your local database.">
+  <title>Stackflow · Database sync CLI</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./main.en.js" defer></script>
+</head>
+<body>
+  <header id="top" class="site-header">
+    <div class="shell header-layout">
+      <a class="brand" href="#top" aria-label="Stackflow home">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="6"/><path d="m8 10 5 6-5 6m8 0h8"/></svg>
+        <span>Stackflow</span>
+      </a>
+      <nav aria-label="Main navigation"><a href="#features">Tools</a><a href="#comparison">Compare</a><a href="#changelog">Log</a></nav>
+      <button class="header-doc" type="button" data-resource="docs">Docs <span aria-hidden="true">↗</span></button>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="shell hero-grid">
+        <div class="hero-copy">
+          <a class="release-link" href="#changelog"><span>v1.4.0</span> Diff preview is live <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9M9 4l4 4-4 4"/></svg></a>
+          <h1 id="hero-title">One command,<br><em>database synced.</em></h1>
+          <p>From your local PostgreSQL to a cloud preview environment. Review the diff first, then push the data. Every run can be traced.</p>
+          <div class="install" role="group" aria-label="Install command">
+            <code><span aria-hidden="true">$ </span>npm i -g @stackflow-demo/cli</code>
+            <button type="button" class="copy" data-copy aria-label="Copy install command"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M5 13H4V4h9v1"/></svg><span>Copy</span></button>
+          </div>
+          <p class="copy-status" role="status">Fictional tool · install command shown for the demo only</p>
+        </div>
+
+        <div class="terminal" role="region" aria-label="Database sync terminal demo">
+          <div class="terminal-title">
+            <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span>inventory — bash</span>
+            <button type="button" id="replay" class="replay" aria-label="Replay terminal demo" title="Replay terminal demo"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 7.2a6 6 0 1 1-.2 5M4 3.8v4.6h4.6"/></svg></button>
+          </div>
+          <div class="terminal-body">
+            <div class="term-context"><span>~/inventory</span><span>git:(main)</span></div>
+            <div class="term-command"><span class="term-dollar" aria-hidden="true">$</span> <span id="typed-command">stackflow push --env preview</span><span class="cursor" aria-hidden="true"></span></div>
+            <div class="term-divider" aria-hidden="true"></div>
+            <ol class="term-output" id="term-output">
+              <li><span class="ok" aria-hidden="true">✓</span><span>Connected to PostgreSQL <small>inventory</small></span></li>
+              <li><span class="ok" aria-hidden="true">✓</span><span>Diff generated <small>3 tables · 1,284 rows</small></span></li>
+              <li><span class="term-dollar" aria-hidden="true">→</span><span>Streaming data to <small>preview</small></span></li>
+              <li class="progress-row"><div class="progress-track" aria-hidden="true"><span id="progress-fill"></span></div><span id="progress-value">100%</span></li>
+              <li class="term-success"><span class="ok" aria-hidden="true">✓</span><span>Sync complete <small>in 1.8 s</small></span></li>
+            </ol>
+          </div>
+          <div class="terminal-footer"><span><i></i> Simulated session</span><span>PostgreSQL <span class="terminal-slash">/</span> preview</span></div>
+        </div>
+      </div>
+      <div class="shell platform-line">
+        <span>Runs on</span><span>PostgreSQL</span><span>Desktop terminal</span><span>Server terminal</span><span>Local subsystem</span>
+      </div>
+    </section>
+
+    <section class="shell section" id="features" aria-labelledby="features-title">
+      <div class="section-head"><h2 id="features-title">From preview to rollback</h2><p>One CLI to inspect changes, publish data and restore the last snapshot.</p></div>
+      <div class="feature-grid">
+        <article class="feature">
+          <h3>Preview the diff</h3>
+          <p>See which tables and rows will be touched, check the target environment, then run.</p>
+          <div class="code-block" aria-label="Diff preview example">
+            <div class="code-head"><span>Terminal</span><span>01 — diff</span></div>
+            <ol><li><code><b>stackflow</b> diff</code></li><li><code>&nbsp; <em>--env</em> <mark>preview</mark></code></li><li><code><small># +32 rows, 5 updated</small></code></li></ol>
+          </div>
+        </article>
+        <article class="feature">
+          <h3>Declare the environment</h3>
+          <p>List the tables to sync in your project config so the whole team can reuse it.</p>
+          <div class="code-block" aria-label="Sync table config example">
+            <div class="code-head"><span>stackflow.yml</span><span>02 — config</span></div>
+            <ol><li><code><b>target:</b> <mark>preview</mark></code></li><li><code><b>tables:</b> [<mark>catalog</mark>]</code></li><li><code><b>snapshot:</b> <em>true</em></code></li></ol>
+          </div>
+        </article>
+        <article class="feature">
+          <h3>Restore a snapshot</h3>
+          <p>A snapshot is kept before every sync, so you can roll the target back by version at any time.</p>
+          <div class="code-block" aria-label="Snapshot restore example">
+            <div class="code-head"><span>Terminal</span><span>03 — restore</span></div>
+            <ol><li><code><b>stackflow</b> restore</code></li><li><code>&nbsp; <em>--snapshot</em> <mark>v038</mark></code></li><li><code><small># preview environment restored</small></code></li></ol>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="compare-section" id="comparison" aria-labelledby="comparison-title">
+      <div class="shell section compare-grid">
+        <div class="section-head">
+          <h2 id="comparison-title">Fewer steps</h2>
+          <p id="compare-note">Sample data from the same preview database sync, measured against a manual export, upload and import.</p>
+        </div>
+        <table class="comparison-table" aria-describedby="compare-note">
+          <thead><tr><th scope="col">Item</th><th scope="col">Stackflow</th><th scope="col">Manual flow</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Sync time</th><td><code>1.8 s</code></td><td><code>≈ 8 min</code></td></tr>
+            <tr><th scope="row">Configuration</th><td><code>1</code> file</td><td><code>4</code> settings</td></tr>
+            <tr><th scope="row">Diff preview</th><td><span class="ok" aria-hidden="true">✓</span> Built in</td><td><span class="bad" aria-hidden="true">✗</span> Manual</td></tr>
+            <tr><th scope="row">Snapshot restore</th><td><span class="ok" aria-hidden="true">✓</span> Built in</td><td><span class="bad" aria-hidden="true">✗</span> Manual</td></tr>
+            <tr><th scope="row">Price</th><td><code>€0</code> local edition</td><td><code>€0</code> do it yourself</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="shell section logs" id="changelog" aria-labelledby="changelog-title">
+      <div class="section-head"><h2 id="changelog-title">Changelog</h2><p>Browse version changes and the migration notes that go with them.</p></div>
+      <article class="log-entry">
+        <div><h3>v1.4.0</h3><time datetime="2026-11-18">2026-11-18</time></div>
+        <ul><li><span class="tag new">New</span> See added, updated and deleted row counts per table before syncing.</li><li><span class="tag fixed">Fixed</span> The terminal now reports retry progress correctly after a brief network drop.</li></ul>
+      </article>
+      <article class="log-entry">
+        <div><h3>v1.3.0</h3><time datetime="2026-10-28">2026-10-28</time></div>
+        <ul><li><span class="tag new">New</span> Preview the affected tables before restoring a snapshot.</li><li><span class="tag breaking">Breaking</span> <span>Renamed <code>--target</code> to <code>--env</code>.</span></li></ul>
+      </article>
+    </section>
+
+    <section class="bottom-install">
+      <div class="shell bottom-inner">
+        <div><h2>Install command</h2><p class="copy-status" role="status">Fictional tool · install command shown for the demo only</p></div>
+        <div class="install" role="group" aria-label="Install command">
+          <code><span aria-hidden="true">$ </span>npm i -g @stackflow-demo/cli</code>
+          <button type="button" class="copy" data-copy aria-label="Copy install command"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1"/><path d="M5 13H4V4h9v1"/></svg><span>Copy</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell site-footer">
+    <div class="footer-copy"><a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="6"/><path d="m8 10 5 6-5 6m8 0h8"/></svg><span>Stackflow</span></a><span>A concept demo of a database sync CLI</span></div>
+    <nav aria-label="Resources"><button type="button" data-resource="source">Repository</button><button type="button" data-resource="docs">Docs</button><button type="button" data-resource="community">Community</button></nav>
+  </footer>
+  <dialog id="resource-dialog" aria-labelledby="resource-title">
+    <div class="resource-heading"><h2 id="resource-title"></h2><form method="dialog"><button class="replay" aria-label="Close" autofocus><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button></form></div>
+    <p id="resource-description"></p>
+  </dialog>
+</body>
+</html>

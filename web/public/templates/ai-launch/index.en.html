@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Nightfall is a concept-short generator. Start from a written shot list and build footage you can cut.">
+  <title>Nightfall · AI Film Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./main.en.js" defer></script>
+</head>
+<body>
+  <header class="topbar" id="top">
+    <div class="shell nav-inner">
+      <a class="brand" href="#top" aria-label="Nightfall home">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 22 14 3l11 19H3Z M9 22l5-8 9 2"/></svg> Nightfall
+      </a>
+      <nav aria-label="Main navigation"><a href="#capabilities">Capabilities</a><a href="#films">Films</a></nav>
+      <a class="nav-cta" href="#waitlist">Waitlist <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="launch-title">
+      <div class="hero-art" aria-hidden="true"><canvas id="lightfield"></canvas></div>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="shell hero-stage">
+        <div class="frame" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="hero-copy">
+          <div class="hero-label"><span></span> AI Film Studio</div>
+          <div class="title-mask"><h1 id="launch-title">Nightfall</h1></div>
+          <p>Turn a single line of description into cinematic footage. Give your imagination a picture.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#waitlist">Join the waitlist <span aria-hidden="true">↗</span></a>
+            <button type="button" class="button secondary" data-watch><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 7 5-7 5Z"/></svg>Watch the demo</button>
+          </div>
+        </div>
+        <div class="hero-caption">
+          <span><b>Light field</b> <span class="timecode"> / 00:00:12:00</span></span>
+          <a href="#capabilities">Scroll down <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="spec-band" aria-label="Output specs">
+      <div class="shell spec-grid">
+        <div><strong>4K</strong><span>Output resolution / 3840 × 2160</span></div>
+        <div><strong>12<span> sec</span></strong><span>Shot length / max</span></div>
+        <div><strong>60<span> fps</span></strong><span>Frame rate / max</span></div>
+      </div>
+    </section>
+
+    <section class="shell capabilities" id="capabilities" aria-labelledby="abilities-title">
+      <div class="section-head">
+        <h2 id="abilities-title">From idea to shot</h2>
+        <p>Write the scene, set the camera moves, then hand your favourite frames to the edit.</p>
+      </div>
+      <article class="feature">
+        <div class="shot shot-orbit moving" role="img" aria-label="A pink-violet halo drifting slowly around the edge of a teal planet"><span class="scene"></span><span class="shot-id">01 / TOMORROW</span></div>
+        <div class="feature-copy">
+          <h3>Text to footage</h3>
+          <p>Give it one line of shot description and specify time, space and light however you like. Nightfall turns the words into a continuous shot with real rise and fall.</p>
+        </div>
+      </article>
+      <article class="feature reverse">
+        <div class="shot shot-dunes moving" role="img" aria-label="Evening light sweeping across valleys and dunes"><span class="scene"></span><span class="shot-id">02 / AFTERGLOW</span></div>
+        <div class="feature-copy">
+          <h3>Camera moves on command</h3>
+          <p>Push in, orbit or follow, and lock the subject and depth of field. Give every shot an explicit direction of motion.</p>
+        </div>
+      </article>
+      <article class="feature">
+        <div class="shot shot-wave moving" role="img" aria-label="Cyan and violet ripples flowing in deep water"><span class="scene"></span><span class="shot-id">03 / DEEP WATER</span></div>
+        <div class="feature-copy">
+          <h3>Keep the look going</h3>
+          <p>Carry the colour and rhythm of the last shot into the next one. Export in 4K and drop the clips into the timeline you already know.</p>
+        </div>
+      </article>
+    </section>
+
+    <section class="screening" id="films" aria-labelledby="films-title">
+      <div class="shell section-head film-heading">
+        <div><h2 id="films-title">Screening room</h2><p>A selection of Nightfall concept shots. Open any frame to see it move.</p></div>
+        <div class="carousel-controls" aria-label="Film strip controls">
+          <button type="button" class="icon-button" id="film-prev" aria-label="Scroll left"><span aria-hidden="true">←</span></button>
+          <button type="button" class="icon-button" id="film-next" aria-label="Scroll right"><span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+      <div class="film-strip shell" id="film-strip" tabindex="0" aria-label="Scroll sideways through the films">
+        <button type="button" class="film" data-watch="0"><span class="shot shot-orbit" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>Tomorrow Orbit</b><span>00:12</span></span></button>
+        <button type="button" class="film" data-watch="1"><span class="shot shot-dunes" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>Last Afterglow</b><span>00:12</span></span></button>
+        <button type="button" class="film" data-watch="2"><span class="shot shot-wave" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>Deep Water Echo</b><span>00:10</span></span></button>
+        <button type="button" class="film" data-watch="3"><span class="shot shot-horizon" aria-hidden="true"><span class="scene"></span></span><span class="film-caption"><b>Beyond the Horizon</b><span>00:08</span></span></button>
+      </div>
+    </section>
+
+    <section class="waitlist" id="waitlist" aria-labelledby="waitlist-title">
+      <div class="shell waitlist-grid">
+        <div>
+          <h2 id="waitlist-title">Shoot your<br>first frame</h2>
+          <p>Leave your email and what you want to make, and try the waitlist flow. Demo records stay in this browser.</p>
+        </div>
+        <form id="signup">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="Enter your email" required maxlength="254">
+          <label for="purpose">What you'll make</label>
+          <select id="purpose" name="purpose" required>
+            <option value="" selected disabled>Choose a use case</option>
+            <option value="writing">Shot lists and shorts</option>
+            <option value="design">Brand and visual design</option>
+            <option value="personal">Personal work</option>
+          </select>
+          <button class="button primary" type="submit">Join the waitlist <span aria-hidden="true">↗</span></button>
+          <p id="signup-status" class="form-status" role="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="#top"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M3 22 14 3l11 19H3Z M9 22l5-8 9 2"/></svg> Nightfall</a>
+      <span>Fictional product demo · Nightfall Film Studio</span>
+      <a href="#top">Back to top <span aria-hidden="true">↑</span></a>
+    </div>
+  </footer>
+
+  <dialog id="screening-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top">
+      <h2 id="dialog-title">Shot demo</h2>
+      <form method="dialog"><button class="icon-button" aria-label="Close the demo" autofocus><span aria-hidden="true">×</span></button></form>
+    </div>
+    <div id="dialog-shot" class="shot shot-orbit moving" aria-hidden="true"><span class="scene"></span></div>
+    <div class="dialog-controls">
+      <p id="dialog-caption"></p>
+      <button id="dialog-next" class="button secondary" type="button">Next shot <span aria-hidden="true">→</span></button>
+    </div>
+  </dialog>
+</body>
+</html>

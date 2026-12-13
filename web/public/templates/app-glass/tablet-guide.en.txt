@@ -1,0 +1,7 @@
+Sprout · Tablet guide
+
+Sprout is a fictional light habit-tracking app. Open this page in a tablet browser and try the basics in the phone preview on the home page.
+
+1. In Today, tap any habit and watch the progress ring change.
+2. Switch to Trends to see your weekly check-ins.
+3. Switch to Me, then return to Today from the bottom bar.

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Tidy Things is a fictional desk accessories shop selling storage, stationery and lighting.">
+  <title>Tidy Things · Desk accessories shop</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./catalog.en.js" defer></script>
+  <script src="./main.en.js" defer></script>
+</head>
+<body>
+  <header id="top" class="site-header">
+    <div class="shell masthead">
+      <a class="brand" href="#top">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1"/><rect x="14" y="2" width="8" height="8" rx="1"/><rect x="2" y="14" width="8" height="8" rx="1"/><rect x="14" y="14" width="8" height="8" rx="1"/></svg>
+        Tidy Things
+      </a>
+      <nav aria-label="Main navigation"><a href="#catalog">All products</a><a href="#store">About the shop</a></nav>
+      <button class="cart-button" id="open-cart" type="button" aria-label="Open cart">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8h15l1 13h-17l1-13Z M8.5 10V6a3.5 3.5 0 1 1 7 0v4"/></svg>
+        <span>Cart</span><strong id="cart-count">0</strong>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="shell hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Desk space,<br>with breathing room.</h1>
+        <p>From pen pots to table lamps, pick a few quiet, useful pieces. Give everything on the desk its own place.</p>
+        <a class="button primary" href="#catalog">Shop the collection <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure class="hero-display" aria-label="Still life of a folding lamp, a stacking tray and a grid notebook">
+        <div class="hero-art" id="hero-art" aria-hidden="true"></div>
+        <figcaption><span>Folding Desk Lamp · Stacking Tray · Grid Notebook</span></figcaption>
+      </figure>
+    </section>
+
+    <section class="shell catalog" id="catalog" aria-labelledby="catalog-title">
+      <div class="catalog-title"><h2 id="catalog-title">Desk accessories</h2><p id="catalog-count" aria-live="polite"></p></div>
+      <div class="catalog-filters">
+        <div class="category-list" role="group" aria-label="Filter by category">
+          <button type="button" data-category="all" aria-pressed="true">All</button>
+          <button type="button" data-category="storage" aria-pressed="false">Storage</button>
+          <button type="button" data-category="stationery" aria-pressed="false">Stationery</button>
+          <button type="button" data-category="lighting" aria-pressed="false">Lighting</button>
+        </div>
+        <label class="sort-label" for="sort-order"><span>Sort</span><select id="sort-order"><option value="default">Featured</option><option value="asc">Price, low to high</option><option value="desc">Price, high to low</option></select></label>
+      </div>
+      <div class="products" id="products"></div>
+      <p class="notice" id="shop-notice" role="status"></p>
+    </section>
+  </main>
+
+  <footer class="store" id="store">
+    <div class="shell store-inner">
+      <div><h2>Tidy Things</h2><p>A fictional desk accessories shop. The cart is stored in this browser, and the delivery details are only used for the demo checkout.</p></div>
+      <a href="#top" class="button secondary">Back to top <span aria-hidden="true">↑</span></a>
+    </div>
+  </footer>
+
+  <dialog id="product-dialog" aria-labelledby="product-name">
+    <div class="dialog-close"><form method="dialog"><button class="close" type="submit" aria-label="Close product details" autofocus>×</button></form></div>
+    <div class="product-dialog-grid">
+      <div id="product-art" class="product-large artboard" aria-hidden="true"></div>
+      <div class="product-dialog-copy">
+        <h2 id="product-name"></h2>
+        <p id="product-description"></p>
+        <form id="product-form">
+          <label for="product-spec">Option</label><select required name="spec" id="product-spec"></select>
+          <label for="product-quantity">Quantity</label><input required name="quantity" type="number" id="product-quantity" inputmode="numeric" min="1" max="99" value="1">
+          <button class="button primary" type="submit">Add to cart <span id="product-price"></span></button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="cart-dialog" class="drawer" aria-labelledby="cart-title">
+    <div class="dialog-heading">
+      <h2 id="cart-title">Cart</h2>
+      <form method="dialog"><button class="close" type="submit" aria-label="Close cart" autofocus>×</button></form>
+    </div>
+    <div id="cart-items" class="cart-items"></div>
+    <p id="cart-empty">Your cart is empty. Have a look at the desk accessories.</p>
+    <div class="cart-summary">
+      <p><span>Subtotal</span><strong id="cart-total">€0</strong></p>
+      <button class="button primary" id="open-checkout" type="button" disabled>Checkout</button>
+    </div>
+  </dialog>
+
+  <dialog id="checkout-dialog" aria-labelledby="checkout-title">
+    <div class="dialog-heading">
+      <h2 id="checkout-title">Checkout</h2>
+      <form method="dialog"><button class="close" type="submit" aria-label="Close checkout" autofocus>×</button></form>
+    </div>
+    <div id="checkout-content" class="checkout-grid">
+      <form id="checkout-form" autocomplete="off">
+        <label for="recipient">Recipient</label><input id="recipient" name="recipient" required minlength="2" maxlength="24" placeholder="Enter a demo name">
+        <label for="phone">Phone</label><input id="phone" name="phone" type="tel" inputmode="numeric" required pattern="1[3-9][0-9]{9}" maxlength="11" placeholder="Enter an 11-digit mobile number">
+        <label for="address">Delivery address</label><textarea id="address" name="address" required minlength="5" maxlength="120" rows="2" placeholder="Enter a demo address"></textarea>
+        <button class="button primary" type="submit">Place demo order</button>
+      </form>
+      <aside class="checkout-order" aria-label="Order summary"><h3>Order summary</h3><div id="checkout-items"></div><p><span>Total</span><strong id="checkout-total"></strong></p><small>Demo only. Nothing is charged or shipped.</small></aside>
+    </div>
+    <div id="order-complete" class="order-complete" hidden>
+      <h3 tabindex="-1" id="success-title">Order placed (demo)</h3>
+      <p>Your demo order is complete.</p>
+      <form method="dialog"><button class="button primary" type="submit">Keep browsing</button></form>
+    </div>
+  </dialog>
+</body>
+</html>
