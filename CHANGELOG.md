@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.6.1 — 2026-12-13
+
+### 中文
+- **产出语言跟随用户**：以前 Word / PPT 的提示词写死「内容必须是中文」，对话也要求「用中文」回答，英文用户拿到的是中文回复和中文文档。现在所有任务和对话都用用户写需求时的语言；对话交给 agent 的任务说明也用用户的语言写。
+- **进度和失败提示的英文版**：英文界面下，后端发来的进度步骤、排队提示（等待模型空闲、等待重活名额、资源排队）、沙箱启动提示、失败原因和对话出错提示都显示英文；老任务的记录切到英文也能看。
+- 修了英文首页「Also」卡片标题和类型标签重复的问题；登录、注册页的浏览器标签标题也分了语言。
+- 还没翻译：验收清单的明细（展开后才看到）和管理后台。
+
+### English
+- **Output follows the user's language**: the Word and slides prompts used to hard-code "content must be Chinese", and chat was told to answer in Chinese, so English users got Chinese replies and documents. All tasks and chat now use the language the user wrote in, and the task brief chat hands to the agent is written in that language too.
+- **English progress and failure messages**: in English, the progress steps, queue notices (waiting for the model, waiting for a heavy-job slot, resource queueing), sandbox start-up notices, failure reasons and chat errors sent by the backend are shown in English, including in older task history.
+- Fixed the duplicated type label and title on the English landing page's "Also" cards; the login and sign-up pages now have language-specific tab titles.
+- Not translated yet: the detailed verification checklist (visible when expanded) and the admin console.
+
 ## 3.6.0 — 2026-12-13
 
 ### 中文

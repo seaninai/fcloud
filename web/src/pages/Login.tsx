@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { Field, FormAlert, inputClass, buttonClass } from '../components/ui.js';
@@ -19,6 +19,7 @@ function LoginInner(): React.JSX.Element {
   const { lang } = useI18n();
   const c = AUTH_COPY[lang];
   const l = c.login;
+  useEffect(() => { document.title = l.docTitle; }, [l]);
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

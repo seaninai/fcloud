@@ -270,14 +270,14 @@ const en: LandingCopy = {
     titleA: 'Assignments, reports, spreadsheets:',
     titleB: 'easy wins.',
     items: {
-      slides: { title: 'Slides', desc: 'Reports, pitches, lectures. An editable .pptx, plus a PDF.' },
+      slides: { title: 'Slide decks', desc: 'Reports, pitches, lectures. An editable .pptx, plus a PDF.' },
       docx: { title: 'Word documents', desc: 'Weekly reports, proposals, CVs, meeting notes, formatted and ready to hand in.' },
       xlsx: { title: 'Excel sheets', desc: 'Budgets, schedules, inventory, attendance. Formulas and charts stay live.' },
       video: { title: 'Explainer videos', desc: 'Explainers, product demos, intros and outros, rendered to mp4.' },
     },
     alt: (title) => `${title} example`,
     reviewNote: '↳ assignment instead of comparison: always false',
-    reviewTitle: 'Code review',
+    reviewTitle: 'Line-by-line review',
     reviewDesc: 'Share a repo or a change and get each issue spelled out: what is wrong, why, and how to fix it.',
   },
   engine: {

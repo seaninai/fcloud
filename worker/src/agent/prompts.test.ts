@@ -7,6 +7,7 @@ import {
   VIDEO_SYSTEM_PROMPT,
   XLSX_SYSTEM_PROMPT,
   systemPromptForTask,
+  LANGUAGE_RULE,
 } from './prompts.js';
 import { OFFICE_SOFT_TURN_LIMIT, SOFT_LIMIT_INSTRUCTION, XLSX_SOFT_TURN_LIMIT, softTurnLimitFor } from './loop.js';
 import { NOTES_SECTIONS, notesInstructions } from './notes.js';
@@ -177,5 +178,15 @@ describe('softTurnLimit：Office 任务的轮数软上限（issue #135）', () =
     expect(SOFT_LIMIT_INSTRUCTION).toContain('现在就收尾');
     expect(SOFT_LIMIT_INSTRUCTION).toContain('不再调用工具');
     expect(SOFT_LIMIT_INSTRUCTION).toContain('只用 1 轮');
+  });
+});
+
+describe('语言跟随用户（3.6.1）', () => {
+  it('每种任务的系统提示词都带「语言」规则，且不再写死中文输出', () => {
+    for (const type of ['site', 'docx', 'xlsx', 'slides', 'video', 'review']) {
+      const p = systemPromptForTask(type);
+      expect(p).toContain(LANGUAGE_RULE);
+      expect(p).not.toMatch(/内容必须是\*\*中文\*\*|中文文案要正式|中文业务数据/);
+    }
   });
 });

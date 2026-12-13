@@ -11,6 +11,7 @@ import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, upl
 import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, recentTemplates, rememberTemplate, searchTemplates, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
+import { localizeServerText } from './server-text.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
 import { applyTemplateFields, templateFields, type TemplateField } from './template-fields.js';
 import type { ProgressConnection } from './progress.js';
@@ -655,7 +656,7 @@ function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: 
       if (THINKING.test(event.data.title)) { thinkingSince = Date.parse(event.ts); liveText = ''; }
       else if (WRITING.test(event.data.title)) thinkingSince = undefined;
       else if (!CALLING.test(event.data.title)) {
-        out.push({ key: `s${event.seq}`, kind: 'log', icon: <Lightbulb {...ICON} />, label: t('timeline.step'), detail: event.data.title });
+        out.push({ key: `s${event.seq}`, kind: 'log', icon: <Lightbulb {...ICON} />, label: t('timeline.step'), detail: localizeServerText(event.data.title, lang) });
       }
       continue;
     }
@@ -697,7 +698,7 @@ function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: 
       const look = toolLook(name);
       const targetInfo = toolTarget(name, summary, target);
       const meta = [targetInfo.extra, durationMs > 0 ? fmtToolMs(durationMs) : ''].filter(Boolean).join(' · ');
-      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: 'turnId' in event ? name : look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
+      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: 'turnId' in event ? localizeServerText(name, lang) : look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
       const looksLikePath = /[/\.]/.test(targetInfo.value) && !/\s/.test(targetInfo.value);
       const full = looksLikePath && ok ? undefined : `${name}\n${summary}`;
       if (look.kind === 'file' && looksLikePath) {
@@ -709,7 +710,7 @@ function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: 
       continue;
     }
     if (event.kind === 'error') {
-      out.push({ key: `e${event.seq}`, kind: 'error', icon: <CircleAlert {...ICON} />, label: t('timeline.error'), detail: shortError(event.data.message), full: event.data.message, ok: false });
+      out.push({ key: `e${event.seq}`, kind: 'error', icon: <CircleAlert {...ICON} />, label: t('timeline.error'), detail: shortError(localizeServerText(event.data.message, lang)), full: localizeServerText(event.data.message, lang), ok: false });
     }
   }
   if (thinkingSince !== undefined) {
@@ -919,7 +920,7 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
   const activity = status === 'queued' ? queueLabel(queueInfo, lang) : status === 'verifying' ? t('timeline.activityVerify')
     : lastStep?.kind === 'step' ? (THINKING.test(lastStep.data.title) ? 'Thinking…'
       : CALLING.test(lastStep.data.title) ? t('timeline.calling', { name: lastStep.data.title.replace(CALLING, '') })
-      : WRITING.test(lastStep.data.title) ? t('timeline.writing', { name: lastStep.data.title.replace(WRITING, '') }) : lastStep.data.title)
+      : WRITING.test(lastStep.data.title) ? t('timeline.writing', { name: lastStep.data.title.replace(WRITING, '') }) : localizeServerText(lastStep.data.title, lang))
     : t('timeline.working');
   const failure = status === 'failed' ? task.error ?? [...events].reverse().find((e) => e.kind === 'error')?.data.message : undefined;
 
@@ -979,8 +980,9 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
   );
 });
 
-function FailureNote({ message }: { message: string }): React.JSX.Element {
-  const { t } = useI18n();
+function FailureNote({ message: raw }: { message: string }): React.JSX.Element {
+  const { lang, t } = useI18n();
+  const message = localizeServerText(raw, lang);
   const [more, setMore] = useState(false);
   const short = shortError(message);
   return (
