@@ -458,6 +458,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           if (reasoning) sendThought();
           emit('step', { title: `生成工具调用 ${name}` });
         },
+        // 3.5.0 模型调用排队：等了 2 秒以上才提示，平时不打扰
+        onQueueWait: () => emit('step', { title: '等待模型空闲…' }),
+        tag: taskId,
       });
     } catch (error) {
       // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。

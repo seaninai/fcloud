@@ -193,3 +193,22 @@ describe('createOpenAICompatClient', () => {
     expect(captured).not.toHaveProperty('tools');
   });
 });
+
+describe('套餐并发超限（3.5.0）', () => {
+  it('400 tier_limit_exceeded：不再「去掉 stream_options 立刻重发」，直接抛给模型调用排队处理', async () => {
+    let calls = 0;
+    const client = createOpenAICompatClient({
+      baseUrl: 'http://llm.test/v1',
+      apiKey: 'k',
+      model: 'm',
+      fetchImpl: async () => {
+        calls += 1;
+        return new Response('{"error":{"code":"tier_limit_exceeded","message":"Plan concurrency limit exceeded (10)"}}', { status: 400 });
+      },
+    });
+    const err = await client.complete({ messages: [{ role: 'user', content: 'hi' }] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LLMHttpError);
+    expect((err as LLMHttpError).status).toBe(400);
+    expect(calls).toBe(1);
+  });
+});

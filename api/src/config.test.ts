@@ -29,6 +29,7 @@ describe('API configuration', () => {
       webSearch: { thirdPartyFallback: false },
       // 重活令牌面板：与 worker 读同一个 HEAVY_TOKEN_ENABLED，没设就是关
       heavyTokens: { enabled: false, total: 3 },
+      llmConcurrency: { total: 0, reservedInteractive: 1 },
     });
     expect(parseApiConfig({ ...valid, PORT: '18000' }).port).toBe(18000);
   });

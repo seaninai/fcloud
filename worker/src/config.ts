@@ -11,6 +11,10 @@ export interface WorkerConfig {
     maxOutputTokens: number;
     /** provider 选择（issue #41）：openai（默认）/ fake（仅 NODE_ENV=test）。 */
     provider: LlmProvider;
+    /** 模型调用排队（3.5.0）：全局同时在途的模型请求上限；0 = 关闭。 */
+    concurrencyTotal: number;
+    /** 只给对话用的名额数（任务最多用 total - reserved）。 */
+    concurrencyReservedInteractive: number;
   };
   agent: {
     maxTurns: number;
@@ -215,6 +219,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       model,
       maxOutputTokens: num(env.LLM_MAX_OUTPUT_TOKENS, 32768), // 思考模型推理就要上万 token，8192 会整段被推理吃光
       provider,
+      // 3.5.0 模型调用排队：总名额 = 套餐并发上限；0 = 关闭（本地 / 测试默认）。
+      concurrencyTotal: num(env.LLM_CONCURRENCY_TOTAL, 0),
+      concurrencyReservedInteractive: num(env.LLM_CONCURRENCY_RESERVED_INTERACTIVE, 1),
     },
     agent: {
       maxTurns: num(env.WORKER_MAX_TURNS, 60),

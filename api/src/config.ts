@@ -167,6 +167,8 @@ export interface ApiConfig {
   trustProxy: string[];
   /** 对象存储（上传用）。null = 没配，上传端点 503。 */
   s3: S3Config | null;
+  /** 模型调用排队（3.5.0）：total=0 关闭。 */
+  llmConcurrency: { total: number; reservedInteractive: number };
   llm: {
     baseUrl: string;
     apiKey: string;
@@ -283,5 +285,17 @@ export function parseApiConfig(env: Environment): ApiConfig {
     // 重活令牌面板：与 worker 读同一个 HEAVY_TOKEN_ENABLED（同一个 ConfigMap 注入）。
     // 没设就是 false → 后台显示「未启用」。
     heavyTokens: { enabled: parseHeavyEnabled(env), total: parseHeavyTotal(env) },
+    // 3.5.0 模型调用排队：与 worker 读同一组变量（同一个 ConfigMap），共用 Redis 上的名额池。
+    llmConcurrency: {
+      total: nonNegativeInt(env.LLM_CONCURRENCY_TOTAL, 0),
+      reservedInteractive: nonNegativeInt(env.LLM_CONCURRENCY_RESERVED_INTERACTIVE, 1),
+    },
   };
+}
+
+/** 非负整数 env；没设 / 非法 → 默认值。 */
+function nonNegativeInt(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
 }

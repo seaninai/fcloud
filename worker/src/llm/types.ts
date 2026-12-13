@@ -49,6 +49,10 @@ export interface LLMRequest {
   onReasoning?: (text: string) => void;
   /** 流里出现一个新的工具调用名（参数还在生成）：前端显示「Writing write_file…」。 */
   onToolCallStart?: (name: string) => void;
+  /** 模型调用排队超过 2 秒时回调一次（3.5.0）：前端显示「等待模型空闲…」。 */
+  onQueueWait?: (waitedMs: number) => void;
+  /** 观测标签（任务 id），只进 llm_call 日志行。 */
+  tag?: string;
 }
 
 export interface LLMClient {

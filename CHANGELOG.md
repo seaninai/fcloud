@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 3.5.0 — 2026-12-13
+
+### 中文
+- **模型调用排队**：模型套餐同时最多只允许 10 个在途请求，超出会返回 400 `tier_limit_exceeded`。3.4.0 压测 14 / 20 并发时，这导致 5 / 9 个任务失败。
+  - 现在 api（对话）和 worker（任务）共用 Redis 上的一个名额池，共 10 个名额，并**预留 1 个只给对话**，任务最多同时用 9 个。名额只在调用模型时占用。
+  - 套餐仍然拒绝时，退避后重新排队，不再让任务失败；客户端也不再「去掉 stream_options 立刻重发」。
+  - Redis 出错或等待超时会降级直接调用，绝不卡住任务。
+  - 排队超过 2 秒时，任务进度里显示「等待模型空闲…」。
+  - 每次模型调用记录排队耗时和调用耗时（`llm_call` 日志）。
+- 配置：`LLM_CONCURRENCY_TOTAL=10`、`LLM_CONCURRENCY_RESERVED_INTERACTIVE=1`（设为 0 = 关闭）。
+- 优化笔记（中英）新增第 9 条。
+
+### English
+- **Model-call queue**: the model plan allows at most 10 requests in flight and rejects the rest with 400 `tier_limit_exceeded`. In the v3.4.0 load tests at 14 and 20 concurrent tasks, that failed 5 and 9 tasks respectively.
+  - The api (chat) and the worker (tasks) now share one Redis-backed pool of 10 slots, with **1 slot reserved for chat**, so tasks use at most 9 at once. A slot is held only while a model call is in flight.
+  - When the plan still rejects a call, it backs off and queues again instead of failing the task; the client no longer immediately re-sends without `stream_options`.
+  - On a Redis error or after a wait timeout, calls fall back to going straight through, so a task never gets stuck.
+  - If a call has waited more than 2 s, the task's progress shows "waiting for the model…".
+  - Every model call logs its queue time and call duration (`llm_call` log line).
+- Config: `LLM_CONCURRENCY_TOTAL=10`, `LLM_CONCURRENCY_RESERVED_INTERACTIVE=1` (0 = off).
+- Optimization log (zh/en): new entry 9.
+
 ## 3.4.0 — 2026-12-13
 
 ### 中文
