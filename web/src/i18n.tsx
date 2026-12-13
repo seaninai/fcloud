@@ -17,10 +17,26 @@ export const LANG_STORAGE_KEY = 'fcloud-lang';
 
 const HTML_LANG: Record<Lang, string> = { zh: 'zh-CN', en: 'en' };
 
-/** localStorage 里只有明确写了 'en' 才切英文，其余（含异常）都回到默认中文。 */
+/**
+ * 3.6.0：用户手动选过就用选过的；没选过按浏览器语言判断 —— 中文浏览器用中文，其他一律英文
+ * （产品面向欧洲用户；以前没选过时一律中文，外国用户第一眼看到的是满屏中文）。
+ */
+export function detectLang(languages: readonly string[] | undefined): Lang {
+  const first = (languages ?? []).find((value) => typeof value === 'string' && value.trim() !== '');
+  if (!first) return 'zh';
+  return first.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
 export function readLang(): Lang {
   try {
-    return localStorage.getItem(LANG_STORAGE_KEY) === 'en' ? 'en' : 'zh';
+    const stored = localStorage.getItem(LANG_STORAGE_KEY);
+    if (stored === 'en' || stored === 'zh') return stored;
+  } catch {
+    /* 读不到 localStorage 就按浏览器语言 */
+  }
+  try {
+    const nav = globalThis.navigator;
+    return detectLang(nav?.languages?.length ? nav.languages : nav?.language ? [nav.language] : undefined);
   } catch {
     return 'zh';
   }

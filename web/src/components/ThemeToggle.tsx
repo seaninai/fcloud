@@ -9,6 +9,7 @@
 // 用户此后选深色会写新 key，刷新后保持。
 import { useCallback, useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
+import { useI18n } from '../i18n.js';
 
 export type Theme = 'light' | 'dark';
 
@@ -42,13 +43,15 @@ export function ThemeToggle(): React.JSX.Element {
   }, [theme]);
 
   const toggle = useCallback(() => setTheme((t) => (t === 'dark' ? 'light' : 'dark')), []);
+  const { t } = useI18n();
+  const label = t(theme === 'dark' ? 'theme.toLight' : 'theme.toDark');
 
   return (
     <button
       type="button"
       onClick={toggle}
-      aria-label={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
-      title={theme === 'dark' ? '切换到亮色模式' : '切换到暗色模式'}
+      aria-label={label}
+      title={label}
       className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
     >
       {theme === 'dark' ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}

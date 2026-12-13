@@ -4,6 +4,7 @@
 // → 发消息时只带 uploadIds（消息内容仍是 `{ type: 'uploads', uploadIds }`）。
 //
 // 单测见 upload.test.ts：只 stub fetch，不发真请求。
+import { readLang } from './i18n.js';
 import { LIMITS } from '@fcloud/shared';
 import { ApiRequestError, request } from './api.js';
 import type { MessageKey } from './i18n.js';
@@ -118,10 +119,10 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Uplo
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new ApiRequestError('UPLOAD_FAILED', '上传失败，请检查网络后重试', 0);
+    throw new ApiRequestError('UPLOAD_FAILED', readLang() === 'en' ? 'Upload failed. Check your connection and try again' : '上传失败，请检查网络后重试', 0);
   }
   if (!response.ok) {
-    throw new ApiRequestError('UPLOAD_REJECTED', `上传失败（${response.status}），请重试`, response.status);
+    throw new ApiRequestError('UPLOAD_REJECTED', readLang() === 'en' ? `Upload failed (${response.status}). Please try again` : `上传失败（${response.status}），请重试`, response.status);
   }
   return {
     uploadId: target.uploadId,

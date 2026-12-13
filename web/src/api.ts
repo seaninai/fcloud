@@ -4,6 +4,7 @@
 // - 统一解析 { error: { code, message } }，给出中文提示
 //
 // 单测见 api.test.ts：错误解析与网络异常都要有明确的中文文案。
+import { readLang, type Lang } from './i18n.js';
 import type { ApiError, Conversation, MemorySettings, Message, Task, TaskType, User, UserMemory } from '@fcloud/shared';
 
 export interface QueuePosition { position: number | null; etaMinutes: number | null }
@@ -55,9 +56,31 @@ const ERROR_MESSAGES: Record<string, string> = {
   NOT_FOUND: '请求的资源不存在',
 };
 
-/** 错误码的中文文案；后端给了中文用后端，否则用本地映射，最后给通用文案。 */
-export function describeError(code: string, backendMessage?: string): string {
+/** 3.6.0：英文界面的错误文案（后端 message 是中文，英文界面不直接显示它）。 */
+const ERROR_MESSAGES_EN: Record<string, string> = {
+  INVALID_INVITE: 'This invite code is invalid or has been used up',
+  INVITE_EXPIRED: 'This invite code has expired',
+  EMAIL_EXISTS: 'This email is already registered',
+  EMAIL_TAKEN: 'This email is already registered',
+  INVALID_CREDENTIALS: 'Incorrect email or password',
+  UNAUTHORIZED: 'Your session has expired. Please log in again',
+  FORBIDDEN: 'You do not have permission to do this',
+  RATE_LIMITED: 'Too many requests. Please try again shortly',
+  VALIDATION_FAILED: 'Some of the details you entered are not valid',
+  NOT_FOUND: 'The requested item does not exist',
+  NETWORK: 'Cannot reach the server. Check your connection and try again',
+};
+
+/** 错误码的提示文案；中文界面：后端给了中文用后端，否则用本地映射，最后给通用文案。 */
+export function describeError(code: string, backendMessage?: string, lang: Lang = readLang()): string {
   const msg = (backendMessage ?? '').trim();
+  if (lang === 'en') {
+    const known = ERROR_MESSAGES_EN[code];
+    if (known) return known;
+    // 后端是中文提示就不直接显示；英文的（或纯技术信息）照用
+    if (msg && !/[\u4e00-\u9fff]/.test(msg)) return msg;
+    return `Request failed (${code}). Please try again later`;
+  }
   // 后端 message 是中文就直接用（它比前端猜的文案更贴合具体失败原因）
   if (msg && /[\u4e00-\u9fff]/.test(msg)) return msg;
   const known = ERROR_MESSAGES[code];
@@ -89,7 +112,7 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     });
   } catch {
     // 网络层失败（DNS / 断网 / 代理未起）：给一句能指导用户的中文
-    throw new ApiRequestError('NETWORK', '无法连接服务器，请检查网络后重试', 0);
+    throw new ApiRequestError('NETWORK', readLang() === 'en' ? ERROR_MESSAGES_EN.NETWORK! : '无法连接服务器，请检查网络后重试', 0);
   }
 
   opts.onResponse?.(res);
@@ -141,23 +164,46 @@ export interface FieldErrors {
  * 注册表单的前端校验（issue 要求：邮箱格式、密码 ≥ 8 位、两次一致）。
  * 返回每个字段的错误文案；空对象表示通过。
  */
-export function validateRegisterForm(input: RegisterInput): FieldErrors {
+const FORM_TEXT = {
+  zh: {
+    inviteRequired: '请填写邀请码',
+    emailRequired: '请填写邮箱',
+    emailInvalid: '邮箱格式不正确',
+    passwordRequired: '请填写密码',
+    passwordShort: (n: number) => `密码至少 ${n} 位`,
+    confirmRequired: '请再输入一次密码',
+    confirmMismatch: '两次输入的密码不一致',
+  },
+  en: {
+    inviteRequired: 'Enter your invite code',
+    emailRequired: 'Enter your email',
+    emailInvalid: 'That email address does not look right',
+    passwordRequired: 'Enter your password',
+    passwordShort: (n: number) => `Password must be at least ${n} characters`,
+    confirmRequired: 'Enter your password again',
+    confirmMismatch: 'The passwords do not match',
+  },
+} as const;
+
+export function validateRegisterForm(input: RegisterInput, lang: Lang = readLang()): FieldErrors {
+  const t = FORM_TEXT[lang];
   const errors: FieldErrors = {};
-  if (input.inviteCode.trim() === '') errors.inviteCode = '请填写邀请码';
-  if (input.email.trim() === '') errors.email = '请填写邮箱';
-  else if (!isValidEmail(input.email)) errors.email = '邮箱格式不正确';
-  if (input.password === '') errors.password = '请填写密码';
-  else if (input.password.length < PASSWORD_MIN_LENGTH) errors.password = `密码至少 ${PASSWORD_MIN_LENGTH} 位`;
-  if (input.confirmPassword === '') errors.confirmPassword = '请再输入一次密码';
-  else if (input.confirmPassword !== input.password) errors.confirmPassword = '两次输入的密码不一致';
+  if (input.inviteCode.trim() === '') errors.inviteCode = t.inviteRequired;
+  if (input.email.trim() === '') errors.email = t.emailRequired;
+  else if (!isValidEmail(input.email)) errors.email = t.emailInvalid;
+  if (input.password === '') errors.password = t.passwordRequired;
+  else if (input.password.length < PASSWORD_MIN_LENGTH) errors.password = t.passwordShort(PASSWORD_MIN_LENGTH);
+  if (input.confirmPassword === '') errors.confirmPassword = t.confirmRequired;
+  else if (input.confirmPassword !== input.password) errors.confirmPassword = t.confirmMismatch;
   return errors;
 }
 
-export function validateLoginForm(input: LoginInput): FieldErrors {
+export function validateLoginForm(input: LoginInput, lang: Lang = readLang()): FieldErrors {
+  const t = FORM_TEXT[lang];
   const errors: FieldErrors = {};
-  if (input.email.trim() === '') errors.email = '请填写邮箱';
-  else if (!isValidEmail(input.email)) errors.email = '邮箱格式不正确';
-  if (input.password === '') errors.password = '请填写密码';
+  if (input.email.trim() === '') errors.email = t.emailRequired;
+  else if (!isValidEmail(input.email)) errors.email = t.emailInvalid;
+  if (input.password === '') errors.password = t.passwordRequired;
   return errors;
 }
 

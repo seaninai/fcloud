@@ -28,6 +28,8 @@ export default defineConfig({
   outputDir: 'test-results',
   use: {
     baseURL: WEB_URL,
+    // 3.6.0 起没选过语言时按浏览器语言显示；e2e 的选择器是中文文案，固定成中文浏览器
+    locale: 'zh-CN',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

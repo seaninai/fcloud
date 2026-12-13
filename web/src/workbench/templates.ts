@@ -9,6 +9,7 @@
 // 提示词控制在一两千字内：说清楚给谁用、有哪些区块、长什么样、怎么验收，模型更容易照做。
 
 import { styleSpec, type StyleId } from './styles.js';
+import { PROMPTS_EN } from './templates-en.js';
 
 export type TemplateKind = 'site' | 'slides' | 'video' | 'docx' | 'xlsx';
 
@@ -976,11 +977,17 @@ App 名：[App 名]
  * slides 不追加网页 CSS 规范（styleSpec）：PPTX 的版式由 worker 的 helper 固定，
  * 再塞 HTML/CSS 规则只会把模型带回「做网页」的老路；只保留模板的强调色。
  */
-export const fullPrompt = (template: Template): string => {
+export const fullPrompt = (template: Template, lang: 'zh' | 'en' = 'zh'): string => {
+  // 3.6.0：英文界面用 PROMPTS_EN（#49）；缺了就回退中文，不会出现空白模板
+  const en = lang === 'en' ? PROMPTS_EN[template.id]?.trim() : undefined;
+  const prompt = en || template.prompt.trim();
+  const english = Boolean(en);
   if (template.kind === 'slides') {
-    return `${template.prompt.trim()}\n\n配色强调色：${template.palette[2]}（写进 deck.json 的 theme.accent，不带 #）。`;
+    return english
+      ? `${prompt}\n\nAccent colour: ${template.palette[2]} (put it in deck.json theme.accent, without the #).`
+      : `${prompt}\n\n配色强调色：${template.palette[2]}（写进 deck.json 的 theme.accent，不带 #）。`;
   }
-  return template.style ? `${template.prompt.trim()}${styleSpec(template.style)}` : template.prompt.trim();
+  return template.style ? `${prompt}${styleSpec(template.style, english ? 'en' : 'zh')}` : prompt;
 };
 
 export const templatesOf = (kind: TemplateKind): Template[] => TEMPLATES.filter((template) => template.kind === kind);
