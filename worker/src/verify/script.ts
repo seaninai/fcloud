@@ -278,6 +278,15 @@ async function verifyViewport(browser, vp) {
       overflowPx = Math.max(0, Number(parsed.sw || 0) - Number(parsed.cw || 0));
     } catch { /* ignore */ }
 
+    // 3.10.2：截图前像真人一样往下滚一遍再回顶部，触发「滚动到才淡入」的内容。
+    // 3.10.1 复测：9 个网站里 2 个被视觉检查判成「首屏以下全黑」，其实是淡入动效没触发，白返工一轮。
+    try {
+      await cdp.send('Runtime.evaluate', {
+        expression: '(async () => { const max = Math.min(document.documentElement.scrollHeight, ' + CONFIG.shotMaxHeight + '); const step = Math.max(200, Math.floor(innerHeight * 0.8)); for (let y = 0; y < max; y += step) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 120)); } scrollTo(0, max); await new Promise((r) => setTimeout(r, 600)); scrollTo(0, 0); await new Promise((r) => setTimeout(r, 300)); })()',
+        awaitPromise: true,
+      }, page.sid);
+    } catch { /* 滚不动不影响验收 */ }
+
     const layout = await cdp.send('Page.getLayoutMetrics', {}, page.sid);
     const size = layout.cssContentSize || layout.contentSize || { width: vp.width, height: vp.height };
     // 截图降峰（2026-12-06）：原来是 captureBeyondViewport 整页 + scale 1，1440×8000 的 bitmap

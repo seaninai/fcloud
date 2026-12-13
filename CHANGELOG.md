@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.10.2 — 2026-12-13
+
+### 中文
+- **`view_image` 按需提供**：只有用户上传了图片，或者修复视觉检查发现的问题时，agent 才拿到这个工具。3.10.1 复测中，没有上传图片的任务里 agent 仍自己看图 13 次；把 9 对网站放在一起比，画面质量看不出差别。
+- **视觉检查截图前先滚动页面**：像真人一样从上滚到下再回到顶部，触发「滚动到才淡入」的内容。3.10.1 复测有 2 个网站被误判成「首屏以下全黑」，白白返工了一轮。
+
+### English
+- **`view_image` is now offered only when it is needed**: the agent gets the tool only when the user uploaded images, or in a fix round for issues found by the visual check. In the v3.10.1 re-test the agent still looked at images 13 times in tasks without any uploads, and a side-by-side review of 9 website pairs showed no visible quality difference.
+- **The visual check now scrolls the page before taking screenshots**: it scrolls top to bottom and back, the way a person would, so scroll-triggered fade-ins actually appear. In the v3.10.1 re-test two sites were wrongly flagged as "everything below the fold is black" and went through an unnecessary fix round.
+
 ## 3.10.1 — 2026-12-13
 
 ### 中文

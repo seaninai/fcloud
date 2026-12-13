@@ -1255,7 +1255,6 @@ const GENERAL_TOOLS: AgentTool[] = [
   webFetchTool,
   webSearchTool,
   reviewDiffTool,
-  viewImageTool,
 ];
 
 /**
@@ -1264,8 +1263,16 @@ const GENERAL_TOOLS: AgentTool[] = [
  * render_video 只给视频任务：它对别的类型没有意义，还会白占 schema token，
  * 模型也可能误调（渲染一个不存在的 Remotion 工程）。网站 / 文档 / 表格任务用通用工具（含联网）。
  */
-export function toolsForTask(taskType: TaskType): AgentTool[] {
-  return taskType === 'video' ? [...GENERAL_TOOLS, renderVideoTool, previewFramesTool] : [...GENERAL_TOOLS];
+export function toolsForTask(taskType: TaskType, opts: { viewImage?: boolean } = {}): AgentTool[] {
+  const base = taskType === 'video' ? [...GENERAL_TOOLS, renderVideoTool, previewFramesTool] : [...GENERAL_TOOLS];
+  // 3.10.2：view_image 只在用得上时给（用户上传了图片 / 修复视觉问题）。
+  // 3.10.1 复测：没有上传图片的任务里 agent 仍会自己看图 13 次，9 对网站的前后对比看不出画面变好。
+  return opts.viewImage ? [...base, viewImageTool] : base;
+}
+
+/** 上传文件里有没有图片（决定给不给 view_image）。 */
+export function hasImageUpload(files: Array<{ name: string; contentType: string }>): boolean {
+  return files.some((f) => f.contentType.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name));
 }
 
 export const TOOL_SCHEMAS: ToolSchema[] = AGENT_TOOLS.map((tool) => tool.schema);

@@ -40,7 +40,7 @@ import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
 import { prepareReviewBaseline } from '../tools/review-baseline.js';
 import { WORKSPACE } from '../sandbox/paths.js';
 import { verifyFailureDetail } from '../verify/report.js';
-import { toolsForTask } from '../tools/index.js';
+import { hasImageUpload, toolsForTask } from '../tools/index.js';
 import {
   CAPACITY_WAITING_TEXT,
   HEAVY_WAITING_TEXT,
@@ -565,7 +565,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         taskId,
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
-        tools: toolsForTask(task.type),
+        tools: toolsForTask(task.type, { viewImage: hasImageUpload(staged) }),
         prompt: `${task.prompt}${uploadsPromptSection(staged)}`,
         history,
         notes,
@@ -689,7 +689,9 @@ export function createLifecycle(deps: LifecycleDeps) {
           taskId,
           taskType: task.type,
           // 修复轮同样按类型给工具（视频任务这一轮可能重渲）
-          tools: toolsForTask(task.type),
+          tools: toolsForTask(task.type, {
+            viewImage: hasImageUpload(staged) || verifyReport.checks.some((c) => c.name === VISUAL_CHECK_NAME && !c.ok),
+          }),
           prompt: buildFixPrompt(verifyReport),
           history: historyToChatMessages(await deps.db.getHistory(taskId)),
           // 修复轮同样带上记忆：模型改的正是「上一轮/上一段」留下的工程
