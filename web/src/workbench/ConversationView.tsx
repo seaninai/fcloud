@@ -1,10 +1,11 @@
+import { localizeServerText } from './server-text.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
 import type { Message, ProgressEvent, Task, TaskResultFile, TaskType, TurnToolEvent } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
 import { uploadDetails, type UploadInfo } from '../upload.js';
-import { useI18n, type MessageKey } from '../i18n.js';
+import { readLang, useI18n, type MessageKey } from '../i18n.js';
 import type { TemplateKind } from './templates.js';
 import { AssistantText, AssistantTurn, ChatTurnTimeline, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
 import type { AttachmentSummary, AttachmentView } from './attachments.js';
@@ -273,7 +274,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
         ? { ...current, toolEvents: [...(current.toolEvents ?? []), event] } : current),
       done: (result) => {
         setTurn((current) => current?.id === turnId ? { ...current, finishedAt: new Date().toISOString() } : current);
-        if (result.status === 'failed') setSendError(result.error ?? tRef.current('conv.replyFailed'));
+        if (result.status === 'failed') setSendError(result.error ? localizeServerText(result.error, readLang()) : tRef.current('conv.replyFailed'));
         const signal = lifetime.current?.signal;
         const clear = (): void => setTurn((current) => current?.id === turnId ? null : current);
         if (!signal || signal.aborted) return clear();

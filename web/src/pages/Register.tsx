@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { Field, FormAlert, inputClass, buttonClass } from '../components/ui.js';
@@ -20,6 +20,7 @@ function RegisterInner(): React.JSX.Element {
   const { lang } = useI18n();
   const c = AUTH_COPY[lang];
   const r = c.register;
+  useEffect(() => { document.title = r.docTitle; }, [r]);
   const [inviteCode, setInviteCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

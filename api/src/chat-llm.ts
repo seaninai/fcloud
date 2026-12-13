@@ -168,7 +168,7 @@ export function buildToolSchema(): unknown {
           },
           brief: {
             type: 'string',
-            description: '给执行 agent 的完整任务说明：做什么、给谁、包含哪些内容板块、风格偏好。用中文，写具体。',
+            description: '给执行 agent 的完整任务说明：做什么、给谁、包含哪些内容板块、风格偏好。用用户的语言写（用户说英文就写英文，产物也会是英文），写具体。',
           },
         },
         required: ['type', 'brief'],

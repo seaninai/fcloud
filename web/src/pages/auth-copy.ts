@@ -9,6 +9,7 @@ export const AUTH_COPY = {
     email: '邮箱',
     password: '密码',
     login: {
+      docTitle: 'fcloud — 登录',
       headlineA: '欢迎回来，',
       headlineB: '继续',
       headlineEm: '验收过',
@@ -24,6 +25,7 @@ export const AUTH_COPY = {
       failed: '登录失败，请稍后再试',
     },
     register: {
+      docTitle: 'fcloud — 用邀请码注册',
       headlineA: '说一句话，',
       headlineB: '得到一个',
       headlineEm: '验收过',
@@ -54,6 +56,7 @@ export const AUTH_COPY = {
     email: 'Email',
     password: 'Password',
     login: {
+      docTitle: 'fcloud — Log in',
       headlineA: 'Welcome back.',
       headlineB: 'Pick up your ',
       headlineEm: 'verified',
@@ -69,6 +72,7 @@ export const AUTH_COPY = {
       failed: 'Login failed. Please try again later',
     },
     register: {
+      docTitle: 'fcloud — Sign up',
       headlineA: 'Say one sentence.',
       headlineB: 'Get a ',
       headlineEm: 'verified',

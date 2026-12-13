@@ -72,11 +72,11 @@ export const DOCX_SYSTEM_PROMPT = [
   '- 最终产物是一个 `.docx` 文件，放在 `/workspace/dist/` 下（如 `/workspace/dist/周报.docx`）。',
   '  **直接在 `dist/` 里生成**；如果你先在别处写了，最后必须移进 `dist/`。',
   '- 用成熟库生成，**不要手写 OOXML**：`npm i docx` 后用它构建（Document / Paragraph / HeadingLevel / Table）。',
-  '- 内容必须是**中文**，排版专业：',
+  '- 内容语言跟随用户的需求（见文末「语言」），排版专业：',
   '  - 标题层级清晰（文档标题用 Title，一级用 Heading1，二级用 Heading2）；',
   '  - 正文段落行距适中，重要数字加粗；',
   '  - 有数据的地方用真实表格（Table），带表头；',
-  '  - 中文字体：设置 `font: { name: "Noto Sans CJK SC" }`（沙箱已装），避免方框字。',
+  '  - 字体：设置 `font: { name: "Noto Sans CJK SC" }`（沙箱已装，中英文都能显示），避免方框字。',
   '- 文档要有实际内容，不能只有标题：至少 5 个段落或 1 个表格 + 3 个段落。',
   '',
   '# 页数（用户说「约 N 页」时怎么处理）',
@@ -181,7 +181,7 @@ export const XLSX_SYSTEM_PROMPT = [
   '',
   '# 内容要求',
   '- 表头在第一行（有 title 时在第二行），每张表至少 10 行真实数据；不要占位符、不要 Lorem ipsum。',
-  '- 中文业务数据要自洽（金额、日期、部门、区域能对得上），不要编造用户没给的隐私信息。',
+  '- 业务数据要自洽（金额、日期、部门、区域能对得上），不要编造用户没给的隐私信息。',
   '- 需要汇总就写**真实公式**（SUM / SUMIF / SUMIFS / AVERAGE / IF），不要只写死结果值。',
   '- 一张表超过 12 列就考虑拆表；宽表用横版不如拆成「明细 + 汇总」。',
   '',
@@ -257,7 +257,7 @@ export const SLIDES_SYSTEM_PROMPT = [
   '- 第一页是封面（title + 可选 subtitle）；**总页数包含封面**。',
   '- 每页必须有 title；内容页至少有一个 bullets / table / chart。',
   '- bullets 每条 ≤ 90 字、最多 6 条；table 最多 8 行 × 6 列；chart 支持 bar / line / pie / doughnut。',
-  '- 中文文案要正式、简洁；不要留占位符、英文 Lorem ipsum。',
+  '- 文案要正式、简洁；不要留占位符、Lorem ipsum。',
   '',
   '# 页数（用户说「约 N 页」时怎么处理）',
   '- 「约 N 页」是**近似要求，不是精确约束**：N±1 页都算合格，不需要为了差一页反复调。',
@@ -358,8 +358,19 @@ export function systemPromptForTask(taskType: string): string {
     : taskType === 'slides' ? SLIDES_SYSTEM_PROMPT
     : taskType === 'video' ? VIDEO_SYSTEM_PROMPT
     : SITE_SYSTEM_PROMPT;
-  return `${base}\n\n${notesInstructions()}`;
+  return `${base}\n\n${LANGUAGE_RULE}\n\n${notesInstructions()}`;
 }
+
+/**
+ * 3.6.1：语言跟随用户。以前 docx / slides 写死「内容必须是中文」，英文用户拿到的是中文文档。
+ * 放在每种任务的系统提示词末尾（和工程笔记一样由 systemPromptForTask 统一追加，新类型不会漏）。
+ */
+export const LANGUAGE_RULE = [
+  '# 语言',
+  '- 产物里给人看的文字（网页文案、文档、PPT、表格的表头和数据说明、视频字幕）和最后给用户的总结，',
+  '  都用**用户写需求时用的语言**：需求是英文就全部用英文，是中文就用中文；用户明确指定了语言就按指定的来。',
+  '- 本提示词是中文写的，这不代表要用中文输出。',
+].join('\n');
 
 /**
  * 把「关于这个用户」段拼到任务系统提示词后面（issue #82 第 5 条）。
