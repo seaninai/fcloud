@@ -355,3 +355,28 @@ describe('runAgent：工具返回图片（3.10.0）', () => {
     expect(parts.filter((p) => p.type === 'image_url')).toHaveLength(2);
   });
 });
+
+describe('runAgent：看图次数上限（3.10.1）', () => {
+  it('超过 MAX_IMAGE_VIEWS_PER_RUN 次的 view_image 直接拒绝，不执行', async () => {
+    const { MAX_IMAGE_VIEWS_PER_RUN } = await import('./loop.js');
+    let n = 0;
+    let runs = 0;
+    const llm: import('../llm/types.js').LLMClient = {
+      async complete() {
+        n += 1;
+        if (n <= MAX_IMAGE_VIEWS_PER_RUN + 2) {
+          return { content: '', finishReason: 'tool_calls', usage: { promptTokens: 1, completionTokens: 1 },
+            toolCalls: [{ id: `c${n}`, type: 'function', function: { name: 'view_image', arguments: '{"paths":["a.png"]}' } }] };
+        }
+        return { content: '完成', toolCalls: [], finishReason: 'stop', usage: { promptTokens: 1, completionTokens: 1 } };
+      },
+    };
+    const viewImage = {
+      schema: { type: 'function' as const, function: { name: 'view_image', description: 'x', parameters: { type: 'object', properties: {} } } },
+      async run() { runs += 1; return { ok: true, summary: 'v', content: '{}', images: [{ label: 'a', url: 'data:image/png;base64,AA' }] }; },
+    };
+    const out = await runAgent({ taskId: 'cap', taskType: 'site', prompt: 'x', sandbox: createFakeSandbox(), llm, tools: [viewImage] });
+    expect(runs).toBe(MAX_IMAGE_VIEWS_PER_RUN);
+    expect(out.stopReason).toBe('final');
+  });
+});
