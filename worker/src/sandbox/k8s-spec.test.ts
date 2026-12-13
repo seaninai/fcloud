@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSandboxPod, exitCodeFromStatus, isQuotaRejection, sandboxPodName } from './k8s-spec.js';
+import { buildSandboxPod, exitCodeFromStatus, isQuotaRejection, sandboxPodName, validQuantity } from './k8s-spec.js';
 
 describe('k8s 沙箱 Pod 规格', () => {
   const pod = buildSandboxPod({
@@ -86,5 +86,28 @@ describe('k8s 沙箱 Pod 规格', () => {
     ).toBe(124);
     expect(exitCodeFromStatus({ status: 'Failure' })).toBe(1);
     expect(exitCodeFromStatus(null)).toBe(-1);
+  });
+});
+
+describe('沙箱 request 可由配置覆盖（容量实验）', () => {
+  const base = { name: 'sbx-x', taskId: 'x', profile: 'build' as const, image: 'img', maxLifetimeSeconds: 60 };
+  const requests = (o: Parameters<typeof buildSandboxPod>[0]) =>
+    (buildSandboxPod(o) as { spec: { containers: Array<{ resources: { requests: Record<string, string> } }> } }).spec.containers[0]!.resources.requests;
+
+  it('不设 → 默认 50m / 64Mi', () => {
+    expect(requests(base)).toMatchObject({ cpu: '50m', memory: '64Mi' });
+  });
+  it('设了合法值 → 用配置', () => {
+    expect(requests({ ...base, cpuRequest: '25m', memoryRequest: '48Mi' })).toMatchObject({ cpu: '25m', memory: '48Mi' });
+  });
+  it('非法值 → 退回默认，不把坏值写进 Pod', () => {
+    expect(requests({ ...base, cpuRequest: '25 m; rm', memoryRequest: 'lots' })).toMatchObject({ cpu: '50m', memory: '64Mi' });
+  });
+  it('validQuantity', () => {
+    expect(validQuantity('25m', 'cpu')).toBe('25m');
+    expect(validQuantity('0.5', 'cpu')).toBe('0.5');
+    expect(validQuantity('64Mi', 'memory')).toBe('64Mi');
+    expect(validQuantity('64Mi', 'cpu')).toBeUndefined();
+    expect(validQuantity('', 'memory')).toBeUndefined();
   });
 });

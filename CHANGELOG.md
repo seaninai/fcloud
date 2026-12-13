@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.4.0 — 2026-12-13
+
+### 中文
+- 沙箱的 CPU / 内存 request 可以用环境变量 `SANDBOX_CPU_REQUEST` / `SANDBOX_MEMORY_REQUEST` 覆盖，做容量实验不用再发版。值不合法时退回默认值（50m / 64Mi），不会把坏值写进 Pod。
+- 线上默认值不变。
+
+### English
+- Sandbox CPU and memory requests can now be overridden with `SANDBOX_CPU_REQUEST` / `SANDBOX_MEMORY_REQUEST`, so capacity experiments no longer need a release. Invalid values fall back to the defaults (50m / 64Mi) and never reach the pod spec.
+- Production defaults are unchanged.
+
 ## 3.3.1 — 2026-12-13
 
 ### 中文

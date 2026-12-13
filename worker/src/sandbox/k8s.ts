@@ -43,6 +43,9 @@ export interface K8sSandboxDriverOptions {
    * 不设 = 按 k8s-spec 的默认值（1536Mi），线上行为不变。
    */
   renderMemory?: string;
+  /** 容量实验：覆盖沙箱 CPU / 内存 request（SANDBOX_CPU_REQUEST / SANDBOX_MEMORY_REQUEST）。 */
+  cpuRequest?: string;
+  memoryRequest?: string;
 }
 
 export class K8sSandbox implements Sandbox {
@@ -226,6 +229,8 @@ export class K8sSandboxDriver implements SandboxDriver {
       imagePullSecret: this.opts.imagePullSecret,
       // 只覆盖 render；build / office 仍按 CONTRACTS §9 的固定规格
       ...(o.profile === 'render' && this.opts.renderMemory ? { memoryLimit: this.opts.renderMemory } : {}),
+      ...(this.opts.cpuRequest ? { cpuRequest: this.opts.cpuRequest } : {}),
+      ...(this.opts.memoryRequest ? { memoryRequest: this.opts.memoryRequest } : {}),
     });
     const path = this.api.podPath(this.ns);
     try {
@@ -434,6 +439,9 @@ export function createK8sSandboxDriverFromEnv(env: NodeJS.ProcessEnv = process.e
     progressEveryMs: envInt(env.SANDBOX_PULL_NOTICE_EVERY_MS, 30_000),
     // 压测用：render 规格的内存上限（默认不设 = 1536Mi）
     renderMemory: env.SANDBOX_RENDER_MEMORY?.trim() || undefined,
+    // 容量实验：沙箱 request（不设 = k8s-spec 的默认常量；非法值同样退回默认）
+    cpuRequest: env.SANDBOX_CPU_REQUEST?.trim() || undefined,
+    memoryRequest: env.SANDBOX_MEMORY_REQUEST?.trim() || undefined,
   });
 }
 
