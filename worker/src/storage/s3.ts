@@ -120,7 +120,8 @@ export interface ObjectStore {
 // dist **要**进归档：网页 / 演示类任务的提示词要求 agent 直接在 dist/ 里写文件，
 // 排除 dist 等于下一轮「改一下」拿到的是空工作区，只能整站重写（线上实测）。
 // 只排除可重建的依赖、缓存，以及渲染出来的大视频（视频工程在 /workspace/video，重渲即可）。
-const SOURCE_EXCLUDES = ['node_modules', '.git', '.cache', '*.mp4', '*.webm', '*.mov'];
+// .fcloud/uploads：用户上传的附件（3.7.0），每轮任务从 uploads 桶重新放进沙箱，不进源码归档
+const SOURCE_EXCLUDES = ['node_modules', '.git', '.cache', '*.mp4', '*.webm', '*.mov', '.fcloud/uploads'];
 
 /** 时钟偏差错误（issue #24）：RustFS / MinIO 在客户端时钟偏差过大时回这个，带服务器时间，校正后即可通过。 */
 export function isClockSkewError(e: unknown): boolean {

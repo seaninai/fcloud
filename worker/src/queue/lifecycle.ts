@@ -24,6 +24,8 @@ import { createSandboxTracked } from '../alerts/tracked-create.js';
 import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.js';
 import { systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
+import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
+import type { TaskUpload } from '../db/mysql.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
@@ -169,6 +171,25 @@ async function loadPreviousHandoff(
     return typeof value === 'string' && value.trim() !== '' ? value : null;
   } catch {
     return null;
+  }
+}
+
+/** 3.7.0：查会话附件并放进沙箱。Db 没有这个方法 / 查库失败 → 当成没有附件。 */
+async function loadAndStageUploads(
+  deps: LifecycleDeps,
+  sandbox: Sandbox,
+  taskId: string,
+  logger: { warn(message: string): void },
+): Promise<StagedUpload[]> {
+  const fn = (deps.db as { listTaskUploads?: (id: string) => Promise<TaskUpload[]> }).listTaskUploads;
+  if (typeof fn !== 'function') return [];
+  try {
+    const uploads = await fn.call(deps.db, taskId);
+    if (!uploads.length) return [];
+    return await stageUploads({ uploads, store: deps.store, sandbox, warn: (m) => logger.warn(`任务 ${taskId} ${m}`) });
+  } catch (e) {
+    logger.warn(`任务 ${taskId} 读取附件失败（继续执行）：${(e as Error).message}`);
+    return [];
   }
 }
 
@@ -534,13 +555,17 @@ export function createLifecycle(deps: LifecycleDeps) {
       const handoff = await loadPreviousHandoff(deps.db, task.conversationId, taskId);
       if (handoff) await progress.log('已带上上一轮的交接摘要');
 
+      // 3.7.0：用户在这个会话里上传的文件 → /workspace/.fcloud/uploads/（失败只少放，不影响任务）
+      const staged = await loadAndStageUploads(deps, sandbox, taskId, logger);
+      if (staged.length) await progress.log(`已放入 ${staged.length} 个上传文件`);
+
       const history = historyToChatMessages(await deps.db.getHistory(taskId));
       result = await runAgent({
         taskId,
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
         tools: toolsForTask(task.type),
-        prompt: task.prompt,
+        prompt: `${task.prompt}${uploadsPromptSection(staged)}`,
         history,
         notes,
         handoff: handoff ?? undefined,

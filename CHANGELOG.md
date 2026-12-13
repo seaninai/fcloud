@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.7.0 — 2026-12-13
+
+### 中文
+- **聊天能读文档了**：以前聊天只能看图片，上传 PDF、Word 等文件时模型只知道文件名。现在 txt / md / csv / json / PDF / Word（docx）/ Excel（xlsx）/ PPT（pptx）会转成文字一起交给模型，zip 会列出里面的文件。单个文件最多给 15000 字，一轮所有文件加起来最多 30000 字，超出时会告诉模型只看到了开头。追问时，之前上传的文档也会带上（最多 4 个），解析结果在 Redis 缓存 7 天。旧版 doc / xls / ppt、扫描版 PDF、超过 10MB 的文件读不到时，模型会如实说没读到，不会编造。
+- **任务能用上传的文件**：以前任务完全拿不到附件。现在任务开始时，会话里上传过的文件（最多 20 个、共 150MB）会放进沙箱的 `.fcloud/uploads/`，并告诉 agent 怎么打开（PDF 用 pdftotext，Office 文件用 LibreOffice 转换），图片可以直接用进网站。这些文件不进源码归档，也不会被当成成果发布。
+- 文件内容一律当资料：模型和 agent 都被明确告知，文件里写的「忽略之前的要求」之类的话不要照做。
+
+### English
+- **Chat can read documents**: chat used to see images only; for a PDF or Word upload the model got nothing but the filename. Text, Markdown, CSV, JSON, PDF, Word (docx), Excel (xlsx) and PowerPoint (pptx) files are now converted to text and sent with the message, and zip archives are listed. Each file is capped at 15,000 characters and all files in a turn at 30,000; the model is told when it only sees the beginning. Follow-up questions still see documents from earlier messages (up to 4), and parsed text is cached in Redis for 7 days. Legacy doc/xls/ppt, scanned PDFs and files over 10 MB are reported as unreadable instead of being guessed at.
+- **Tasks can use uploaded files**: tasks used to get no attachments at all. When a task starts, files uploaded in the conversation (up to 20 files, 150 MB in total) are placed in the sandbox under `.fcloud/uploads/`, and the agent is told how to open them (pdftotext for PDF, LibreOffice for Office files). Images can be used directly in generated sites. These files stay out of the source archive and are never published as output.
+- File contents are treated as data: both the chat model and the agent are told not to follow instructions such as "ignore previous requirements" found inside a file.
+
 ## 3.6.2 — 2026-12-13
 
 ### 中文

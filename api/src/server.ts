@@ -23,7 +23,8 @@ import { registerMemoryRoutes } from './memory-routes.js';
 import { registerProgressRoutes } from './progress.js';
 import { registerQueuePositionRoutes } from './queue-position.js';
 import { registerTurnRoutes } from './turn-events.js';
-import { createMysqlUploadStore, createUploadSigner, registerUploadRoutes } from './uploads.js';
+import { createMysqlUploadStore, createUploadReader, createUploadSigner, registerUploadRoutes } from './uploads.js';
+import { redisFileTextCache } from './chat-attachments.js';
 
 /** 已经建好的外部依赖（测试里换成假的，生产里由 main() 建）。 */
 export interface ServerDeps {
@@ -87,7 +88,13 @@ export function buildServer(
     ...(deps.fakeLlm ? { fakeLlm: true } : {}),
     webSearch: deps.webSearch ?? config.webSearch,
     // 2026-12 视觉输入：uploadIds → uploads 表 → 预签名 GET → image_url
-    uploads: { store: uploadStore, signer: uploadSigner },
+    // 3.7.0：文档转文字（集群内地址读字节 + Redis 缓存解析结果）
+    uploads: {
+      store: uploadStore,
+      signer: uploadSigner,
+      reader: config.s3 ? createUploadReader(config.s3) : null,
+      cache: redisFileTextCache(redis),
+    },
   });
   registerProgressRoutes(app, { mysql, redis });
   registerQueuePositionRoutes(app, { mysql, redis });

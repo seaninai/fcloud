@@ -50,6 +50,15 @@ const mapTask = (r: RawTaskRow): TaskRow => ({
   tokensOut: Number(r.tokens_out),
 });
 
+/** 一个要放进沙箱的上传文件（uploads 表的一行）。 */
+export interface TaskUpload {
+  id: string;
+  name: string;
+  size: number;
+  contentType: string;
+  objectKey: string;
+}
+
 export interface Db {
   /** 读任务；不存在返回 null。 */
   getTask(taskId: string): Promise<TaskRow | null>;
@@ -102,6 +111,11 @@ export interface Db {
    * 只取本任务之前、status 是终态、handoff 非空的那一条；没有返回 null。
    */
   previousHandoff(opts: { conversationId: string; beforeTaskId: string }): Promise<string | null>;
+  /**
+   * 3.7.0：本任务所在会话里、任务创建之前（含）用户上传过的文件（新的在前）。
+   * 只返回任务所属用户自己的上传。可选方法：旧实现 / 假 db 没有就当没有附件。
+   */
+  listTaskUploads?(taskId: string): Promise<TaskUpload[]>;
   /** 读会话的最近历史消息，按 id 升序（拼上下文用）。 */
   getHistory(taskId: string): Promise<Array<{ role: 'user' | 'assistant' | 'tool' | 'system'; content: unknown }>>;
   /** 插入一条消息。 */
@@ -323,6 +337,38 @@ export function createDb(url: string): Db {
       );
       const row = rows[0] as { handoff?: string | null } | undefined;
       return row?.handoff ?? null;
+    },
+
+    async listTaskUploads(taskId) {
+      const [taskRows] = await pool.query<mysql.RowDataPacket[]>('SELECT conversation_id, user_id, created_at FROM tasks WHERE id = ?', [taskId]);
+      const task = taskRows[0] as { conversation_id?: string; user_id?: number; created_at?: Date } | undefined;
+      if (!task?.conversation_id) return [];
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT content FROM messages
+          WHERE conversation_id = ? AND created_at <= ?
+            AND JSON_UNQUOTE(JSON_EXTRACT(content, '$.type')) = 'uploads'
+          ORDER BY id DESC LIMIT 50`,
+        [task.conversation_id, task.created_at ?? new Date()],
+      );
+      const ids: string[] = [];
+      for (const row of rows) {
+        let content: unknown = (row as { content: unknown }).content;
+        if (typeof content === 'string') {
+          try { content = JSON.parse(content); } catch { continue; }
+        }
+        const list = (content as { uploadIds?: unknown } | null)?.uploadIds;
+        if (Array.isArray(list)) for (const id of list) if (typeof id === 'string' && !ids.includes(id)) ids.push(id);
+      }
+      if (!ids.length) return [];
+      const [uploads] = await pool.query<mysql.RowDataPacket[]>(
+        `SELECT id, name, size, content_type, object_key FROM uploads WHERE user_id = ? AND id IN (${ids.map(() => '?').join(', ')})`,
+        [task.user_id, ...ids],
+      );
+      const byId = new Map(uploads.map((u) => [String(u.id), u]));
+      return ids.flatMap((id) => {
+        const u = byId.get(id);
+        return u ? [{ id, name: String(u.name), size: Number(u.size), contentType: String(u.content_type), objectKey: String(u.object_key) }] : [];
+      });
     },
 
     async getHistory(taskId) {
