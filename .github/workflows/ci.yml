@@ -38,7 +38,7 @@ jobs:
           fi
           files=$(git diff --name-only "$BASE"...HEAD)
           printf '%s\n' "$files"
-          has() { printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
+          has() { grep -qE "$1" <<<"$files" && echo true || echo false; }
           all=$(has '^\.github/workflows/ci\.yml$')
           pick() { [ "$all" = true ] && echo true || has "$1"; }
           {
@@ -81,28 +81,28 @@ jobs:
             --cap 6 --concurrency 6 --tasks 10 --tokens-total 4 \
             --mix "site=5,slides=2,docx=1,video=2" --kill-after 20)
           printf '%s\n' "$local_out"
-          printf '%s\n' "$local_out" | grep -q '任务计划'
+          grep -q '任务计划' <<<"$local_out"
           # --tokens-total 必须真的进到 dry-run 的计划里（曾经写死 3）
-          printf '%s\n' "$local_out" | grep -q 'HEAVY_TOKENS_TOTAL=4'
+          grep -q 'HEAVY_TOKENS_TOTAL=4' <<<"$local_out"
           test ! -d .stress
 
           existing_out=$(bash scripts/stress/heavy-token.sh --mode existing --dry-run \
             --cap 10 --concurrency 10 --heavy on --tokens-total 6 --tasks 30 \
             --mix "site=15,slides=6,docx=3,video=6" --apply-config --yes)
           printf '%s\n' "$existing_out"
-          printf '%s\n' "$existing_out" | grep -q '线上计划'
+          grep -q '线上计划' <<<"$existing_out"
           # 带了 --apply-config 时必须逐项列出将要写入的配额值与 worker env，
           # 不能只说「会改」——否则等于没有 dry-run。
-          printf '%s\n' "$existing_out" | grep -q 'ResourceQuota sandbox-quota'
-          printf '%s\n' "$existing_out" | grep -q 'pods            10'
-          printf '%s\n' "$existing_out" | grep -q 'limits.cpu      15000m'
-          printf '%s\n' "$existing_out" | grep -q 'limits.memory   15360Mi'
-          printf '%s\n' "$existing_out" | grep -q 'HEAVY_TOKENS_TOTAL=6'
-          printf '%s\n' "$existing_out" | grep -q 'WORKER_PREFETCH=10'
+          grep -q 'ResourceQuota sandbox-quota' <<<"$existing_out"
+          grep -q 'pods            10' <<<"$existing_out"
+          grep -q 'limits.cpu      15000m' <<<"$existing_out"
+          grep -q 'limits.memory   15360Mi' <<<"$existing_out"
+          grep -q 'HEAVY_TOKENS_TOTAL=6' <<<"$existing_out"
+          grep -q 'WORKER_PREFETCH=10' <<<"$existing_out"
           # 没加 --apply-config 时应明确说是只读跑
           readonly_out=$(bash scripts/stress/heavy-token.sh --mode existing --dry-run \
             --cap 6 --concurrency 6 --heavy on --tasks 10)
-          printf '%s\n' "$readonly_out" | grep -q '未加 --apply-config'
+          grep -q '未加 --apply-config' <<<"$readonly_out"
 
           # --as-user：不登录、不需要账号池。dry-run 不能真的 kubectl exec ——
           # 把 kubectl 指到不存在的命令，证明这条路径没有任何集群调用。
@@ -111,11 +111,11 @@ jobs:
             --cap 6 --concurrency 6 --heavy on --tasks 10 \
             --mix "site=5,slides=2,docx=1,video=2" --apply-config --yes)
           printf '%s\n' "$as_user_out"
-          printf '%s\n' "$as_user_out" | grep -q '提交方式：--as-user stress@example.test'
-          printf '%s\n' "$as_user_out" | grep -q '不登录、不建会话、不需要密码 / Cookie'
-          printf '%s\n' "$as_user_out" | grep -q '账号计划：1 个（--as-user'
-          printf '%s\n' "$as_user_out" | grep -q '提交方式=--as-user stress@example.test'
-          printf '%s\n' "$as_user_out" | grep -q 'max_running ≥ 10'
+          grep -q '提交方式：--as-user stress@example.test' <<<"$as_user_out"
+          grep -q '不登录、不建会话、不需要密码 / Cookie' <<<"$as_user_out"
+          grep -q '账号计划：1 个（--as-user' <<<"$as_user_out"
+          grep -q '提交方式=--as-user stress@example.test' <<<"$as_user_out"
+          grep -q 'max_running ≥ 10' <<<"$as_user_out"
           test ! -d .stress
       - name: secret scan
         run: |

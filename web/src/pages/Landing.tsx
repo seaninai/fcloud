@@ -4,6 +4,7 @@ import '../landing/landing.css';
 import type { ParticleMode, ParticleSkyHandle } from '../landing/particles.js';
 import { LANDING_COPY } from '../landing/copy.js';
 import { I18nProvider, useI18n } from '../i18n.js';
+import { localizedCover, localizedDemoUrl } from '../workbench/template-demos-en.js';
 
 // 字体自托管（不走 Google Fonts：国内访问不稳定）。只装用到的字重。
 // 中文字体不打包（太大），用原型里的回退栈：Noto Serif SC → Songti SC → STSong → serif。
@@ -401,14 +402,14 @@ function LandingInner(): React.JSX.Element {
               <ul>
                 {[...row, ...row].map((id, i) => { const name = c.gallery.names[id] ?? id; return (
                   <li key={`${id}-${i}`} aria-hidden={i >= row.length ? true : undefined}>
-                    <a href={`/templates/${id}/`} target="_blank" rel="noreferrer" tabIndex={i >= row.length ? -1 : undefined}>
+                    <a href={localizedDemoUrl(`/templates/${id}/`, lang)} target="_blank" rel="noreferrer" tabIndex={i >= row.length ? -1 : undefined}>
                       <span className="chrome">
                         <i />
                         <i />
                         <i />
                         <span>{name}</span>
                       </span>
-                      <img src={`/templates/${id}.webp`} alt={c.gallery.alt(name)} loading="lazy" decoding="async" width={480} height={300} />
+                      <img src={localizedCover(`/templates/${id}.webp`, lang)} alt={c.gallery.alt(name)} loading="lazy" decoding="async" width={480} height={300} />
                     </a>
                   </li>
                 ); })}
