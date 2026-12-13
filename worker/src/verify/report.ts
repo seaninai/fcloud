@@ -212,7 +212,7 @@ export function summarize(checks: VerifyCheck[]): { ok: boolean; summary: string
     };
   }
   // 挑最严重的一条当总结：优先溢出 / 网络，其次 console
-  const priority = ['overflow', 'network', 'links', 'video', 'blank', 'font', 'pages', 'pdf', 'aspect', 'preview', 'console', 'open'];
+  const priority = ['overflow', 'network', 'links', 'video', 'blank', 'font', 'pages', 'pdf', 'aspect', 'preview', 'console', 'open', 'visual'];
   const worst =
     [...failed].sort((a, b) => {
       const ai = priority.findIndex((p) => a.name.endsWith(p));
@@ -240,6 +240,9 @@ export function buildFixPrompt(report: BrowserVerifyReport): string {
     lines.push('- 页数按用户要求允许 ±1；每页保留标题和要点，不要把整页塞满文字；中文字体由 helper 固定为 Noto Sans CJK SC。');
     lines.push('- 版式只调这一轮，改完直接收尾，不要反复数页数。');
   } else {
+    if (report.checks.some((c) => c.name === 'verify.visual' && !c.ok)) {
+      lines.push('- 视觉问题来自截图：`/tmp/.fcloud-shots/desktop.png`（桌面）和 `/tmp/.fcloud-shots/mobile.png`（手机），可以先用 `view_image` 看一眼再改。');
+    }
     lines.push('- 手机宽度（390px）下不许出现横向滚动条；用相对路径引用资源，不要以 `/` 开头。');
     lines.push('- 修完不用自己跑浏览器，直接收尾即可。');
   }

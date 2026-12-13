@@ -32,6 +32,8 @@ describe('工具清单', () => {
       'preview_frames',
       // issue #32：只读改动审查（git diff + 确定性文本规则）
       'review_diff',
+      // 3.10.0：看图
+      'view_image',
     ]);
     for (const name of names) expect(findTool(name)).toBeDefined();
   });

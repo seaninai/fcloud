@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.10.0 — 2026-12-13
+
+### 中文
+- **任务里的 agent 能看图了**：新工具 `view_image`，把沙箱里的图片（用户上传的参考图、截图等）缩到 1280 宽以内交给模型看。之前 agent 只能把图片当文件复制引用，不知道图里是什么。
+- **视频预览帧直接给模型看**：`preview_frames` 截的帧会附上画面，不再只报文件大小。
+- **FinalCheck 加了视觉检查**：网站任务验收时，把桌面和手机截图交给模型看一遍，只找严重问题（文字看不清、元素重叠被遮、手机排版错乱、页面基本是空的、破图、占位文字没替换、主题明显不对）。发现问题就进修复轮，修复时可以用 `view_image` 看截图。只剩视觉问题修不好时任务照常完成（检查项显示未通过），不因为模型的判断让任务失败。模型出错或输出看不懂时跳过视觉检查。
+- 图片只在本轮内存里，不写进数据库；新一组图片进来时，之前的图片换成一句占位，避免每轮重复付图片的 token。
+
+### English
+- **The task agent can now see images**: a new `view_image` tool reads images in the sandbox (uploaded reference images, screenshots and so on), scales them to at most 1280 px wide and shows them to the model. Previously the agent could only copy and reference image files without knowing what they showed.
+- **Video preview frames are shown to the model**: frames captured by `preview_frames` are now attached as images instead of being reported by file size only.
+- **FinalCheck adds a visual check**: for website tasks, the desktop and mobile screenshots go to the model, which looks only for serious problems (unreadable text, overlapping or hidden elements, a broken mobile layout, an essentially empty page, broken images, leftover placeholder text, or content that clearly doesn't match the request). Problems trigger a fix round, where the agent can open the screenshots with `view_image`. If only visual issues remain unfixed, the task still completes (the check is shown as failed); a model's judgement alone never fails a task. If the model errors or returns something unparseable, the visual check is skipped.
+- Images live only in memory for the current turn and are never written to the database. When a new set of images arrives, earlier ones are replaced with a short placeholder so their tokens aren't paid again on every turn.
+
 ## 3.9.1 — 2026-12-13
 
 ### 中文

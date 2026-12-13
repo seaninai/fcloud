@@ -64,6 +64,11 @@ export interface ToolResult {
   ok: boolean;
   /** 给人看的摘要（进度事件 tool.data.summary），不含大段输出。 */
   summary: string;
+  /**
+   * 3.10.0：要给模型看的图片（data URL）。agent 循环会在本轮所有 tool 消息之后
+   * 追加一条带图片的 user 消息（tool 消息本身只放文字，兼容性最好）。
+   */
+  images?: Array<{ label: string; url: string }>;
 }
 
 export interface AgentTool {
@@ -828,6 +833,126 @@ export const renderVideoTool: AgentTool = {
   },
 };
 
+// ---------- view_image（3.10.0：让 agent 真的看到图片） ----------
+//
+// 之前 agent 只能把图片当文件处理（复制、引用），看不到内容：用户上传的参考图、自己截的图、
+// 视频预览帧都只知道「文件大小」。网关支持 image_url（实测在工具调用流程中间也认），
+// 所以这里把图片读出来交给模型看。
+
+/** 原图大小上限（再大就不读了）。 */
+export const VIEW_IMAGE_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+/** ffmpeg 不可用时，原样发送的大小上限。 */
+export const VIEW_IMAGE_MAX_RAW_BYTES = 3 * 1024 * 1024;
+/** 发给模型前缩到这个宽度以内（约 1000 token 一张）。 */
+export const VIEW_IMAGE_MAX_WIDTH = 1280;
+const VIEW_IMAGE_TMP = '/tmp/.fcloud-view';
+/** 除了 /workspace，还允许看的目录：视频预览帧、验收截图。 */
+export const VIEW_IMAGE_EXTRA_DIRS = ['/tmp/preview', '/tmp/.fcloud-shots'];
+const RAW_IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+
+/** view_image 的路径：/workspace 下，或预览帧 / 验收截图目录下。 */
+export function resolveImagePath(input: unknown): string {
+  if (typeof input === 'string') {
+    const abs = posix.normalize(input.trim().replace(/\\/g, '/'));
+    if (VIEW_IMAGE_EXTRA_DIRS.some((dir) => abs.startsWith(`${dir}/`))) return abs;
+  }
+  return resolveWorkspacePath(input);
+}
+
+/**
+ * 读一张图片给模型：先用 ffmpeg 缩到 1280 宽以内转 JPEG（同时支持 webp / gif / bmp 等），
+ * ffmpeg 失败时 png / jpg / webp / gif 小于 3MB 原样发送。不抛错。
+ */
+export async function loadImageForModel(sandbox: Sandbox, abs: string): Promise<{ url: string; bytes: number } | { error: string }> {
+  const q = shellQuote(abs);
+  const probe = await sandbox.exec(`if [ -d ${q} ]; then echo DIR; elif [ ! -e ${q} ]; then echo MISSING; else wc -c < ${q}; fi`, { timeoutMs: 15_000 });
+  const out = probe.stdout.trim();
+  if (probe.exitCode !== 0) return { error: `读取失败：${probe.stderr.slice(0, 300)}` };
+  if (out === 'MISSING') return { error: `文件不存在：${abs}` };
+  if (out === 'DIR') return { error: `不是文件：${abs}` };
+  const size = Number(out);
+  if (Number.isFinite(size) && size > VIEW_IMAGE_MAX_SOURCE_BYTES) return { error: `图片太大（${fmtSize(size)}，上限 20MB）` };
+
+  const tmp = `${VIEW_IMAGE_TMP}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const conv = await sandbox.exec(
+    `mkdir -p ${VIEW_IMAGE_TMP} && ffmpeg -v error -nostdin -y -i ${q} -frames:v 1 -vf "scale='min(${VIEW_IMAGE_MAX_WIDTH},iw)':-2" -q:v 5 ${shellQuote(tmp)}`,
+    { timeoutMs: 60_000 },
+  );
+  if (conv.exitCode === 0) {
+    try {
+      const bytes = await sandbox.readFile(tmp);
+      if (bytes.byteLength > 0) return { url: `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}`, bytes: bytes.byteLength };
+    } catch {
+      // 落到下面的原样发送
+    } finally {
+      await sandbox.exec(`rm -f ${shellQuote(tmp)}`, { timeoutMs: 10_000 }).catch(() => undefined);
+    }
+  }
+  const ext = abs.split('.').pop()?.toLowerCase() ?? '';
+  const mime = RAW_IMAGE_MIME[ext];
+  if (!mime) return { error: `打不开这张图片（${conv.stderr.trim().split('\n').pop()?.slice(0, 160) || '格式不支持'}）` };
+  if (size > VIEW_IMAGE_MAX_RAW_BYTES) return { error: `图片转换失败，原图又超过 3MB，没法发送` };
+  try {
+    const bytes = await sandbox.readFile(abs);
+    return { url: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, bytes: bytes.byteLength };
+  } catch (e) {
+    return { error: `读取失败：${(e as Error).message.slice(0, 300)}` };
+  }
+}
+
+export const viewImageTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'view_image',
+      description: [
+        '看一张图片的内容（png / jpg / webp / gif 等）：图片会附在工具结果后面给你看。',
+        '用途：看用户上传的参考图或素材（/workspace/.fcloud/uploads/）、检查自己截的网页截图、视频预览帧（/tmp/preview/）。',
+        '一次最多 4 张；每张约 1000 token，只看需要的。',
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          paths: { type: 'array', items: { type: 'string' }, description: '图片路径（/workspace 下，或 /tmp/preview、/tmp/.fcloud-shots 下），1~4 个' },
+        },
+        required: ['paths'],
+      },
+    },
+  },
+  async run(input, ctx) {
+  const raw = Array.isArray(input.paths) ? input.paths : typeof input.path === 'string' ? [input.path] : [];
+  if (raw.length === 0) return fail('view_image 参数错误', 'paths 必须是 1~4 个图片路径');
+  if (raw.length > 4) return fail('view_image 参数错误', `一次最多 4 张（收到 ${raw.length} 张）`);
+  const images: NonNullable<ToolResult['images']> = [];
+  const results: Array<Record<string, unknown>> = [];
+  for (const p of raw) {
+    let abs: string;
+    try {
+      abs = resolveImagePath(p);
+    } catch (e) {
+      results.push({ path: String(p), error: (e as Error).message });
+      continue;
+    }
+    const img = await loadImageForModel(ctx.sandbox, abs);
+    if ('error' in img) {
+      results.push({ path: abs, error: img.error });
+      continue;
+    }
+    images.push({ label: abs, url: img.url });
+    results.push({ path: abs, attached: true });
+  }
+  if (images.length === 0) {
+    return { ok: false, summary: 'view_image：一张都没读到', content: JSON.stringify({ error: '一张都没读到', results }) };
+  }
+  return {
+    ok: true,
+    summary: `view_image：${images.length} 张`,
+    content: JSON.stringify({ ok: true, note: '图片附在这一轮工具结果之后的消息里', results }),
+    images,
+  };
+  },
+};
+
 // ---------- preview_frames（视频截帧减肥） ----------
 //
 // 线上画像（2026-12-12）：视频任务里最吃内存的不是 render_video（约 700Mi），而是 agent 自己
@@ -1007,7 +1132,13 @@ export const previewFramesTool: AgentTool = {
     if (!parsed) return fail('截帧结果读不到', `脚本正常退出但没有输出结果：${run.stdout.slice(-300)}`);
     const shots = parsed.frames.map((shot) => ({ ...shot, suspectedBlank: shot.bytes < PREVIEW_BLANK_BYTES }));
     const blank = shots.filter((shot) => shot.suspectedBlank).map((shot) => shot.frame);
-    return ok(
+    // 3.10.0：预览帧直接给模型看（之前只给文件大小，画面对不对全靠猜）
+    const images: NonNullable<ToolResult['images']> = [];
+    for (const shot of shots) {
+      const img = await loadImageForModel(ctx.sandbox, shot.file);
+      if ('url' in img) images.push({ label: `第 ${shot.frame} 帧`, url: img.url });
+    }
+    const result = ok(
       `preview_frames ${composition.composition}：${shots.length} 帧${blank.length ? `，疑似空白：${blank.join(', ')}` : '，画面都有内容'}`,
       {
         ok: true,
@@ -1016,8 +1147,10 @@ export const previewFramesTool: AgentTool = {
         fps: parsed.fps,
         size: `${parsed.width}x${parsed.height}`,
         frames: shots.map((shot) => ({ frame: shot.frame, file: shot.file, size: fmtSize(shot.bytes), suspectedBlank: shot.suspectedBlank })),
+        ...(images.length > 0 ? { note: '这些帧的画面附在这一轮工具结果之后的消息里：看一眼构图、文字、颜色对不对' } : {}),
       },
     );
+    return images.length > 0 ? { ...result, images } : result;
   },
 };
 
@@ -1103,6 +1236,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   renderVideoTool,
   previewFramesTool,
   reviewDiffTool,
+  viewImageTool,
 ];
 
 /**
@@ -1121,6 +1255,7 @@ const GENERAL_TOOLS: AgentTool[] = [
   webFetchTool,
   webSearchTool,
   reviewDiffTool,
+  viewImageTool,
 ];
 
 /**

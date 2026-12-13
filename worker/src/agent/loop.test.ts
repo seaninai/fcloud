@@ -223,7 +223,7 @@ describe('runAgent 任务记忆（#81）', () => {
     await runAgent({ taskId: 'n1', taskType: 'site', prompt: '把配色改成深色', sandbox, llm, notes: NOTES });
 
     const first = llm.requests[0]!.messages;
-    const notesMsg = first.find((m) => m.role === 'user' && m.content.includes('【上一轮的工程笔记】'));
+    const notesMsg = first.find((m) => m.role === 'user' && String(m.content).includes('【上一轮的工程笔记】'));
     expect(notesMsg).toBeDefined();
     expect(String(notesMsg?.content)).toContain('用 localStorage 而不是后端');
     expect(String(notesMsg?.content)).toContain('先读完它再动手');
@@ -241,7 +241,7 @@ describe('runAgent 任务记忆（#81）', () => {
       const llm = createFakeLLM([{ content: 'ok' }]);
       await runAgent({ taskId: 'n2', taskType: 'site', prompt: '做一个页面', sandbox, llm, notes });
       const msgs = llm.requests[0]!.messages;
-      expect(msgs.some((m) => m.content?.includes('上一轮的工程笔记'))).toBe(false);
+      expect(msgs.some((m) => String(m.content ?? '').includes('上一轮的工程笔记'))).toBe(false);
       // 只有 system + 本轮 user 两条
       expect(msgs).toHaveLength(2);
     }
@@ -304,5 +304,54 @@ describe('runAgent 任务记忆（#81）', () => {
     expect(result.handoff).not.toContain('【用户原话');
     // 压缩那一次请求确实带上了 upload 指令（9 段交接摘要）
     expect(llm.requests[1]?.messages.at(-1)?.content).toContain('交接摘要');
+  });
+});
+
+describe('工具图片（3.10.0）', () => {
+  it('attachToolImages：旧图换成占位，新图追加在最后；每轮最多 6 张', async () => {
+    const { attachToolImages } = await import('./loop.js');
+    const img = (n: number) => ({ label: `图${n}`, url: `data:image/jpeg;base64,${n}` });
+    const messages: import('../llm/types.js').ChatMessage[] = [{ role: 'system', content: 's' }, { role: 'user', content: '做网站' }];
+    attachToolImages(messages, [img(1)]);
+    expect(Array.isArray(messages[2]!.content)).toBe(true);
+    attachToolImages(messages, Array.from({ length: 8 }, (_, i) => img(i + 2)));
+    expect(typeof messages[2]!.content).toBe('string');
+    expect(String(messages[2]!.content)).toContain('已省略');
+    const last = messages.at(-1)!.content as Array<{ type: string; text?: string }>;
+    expect(last.filter((p) => p.type === 'image_url')).toHaveLength(6);
+    expect(last[0]!.text).toContain('另有 2 张');
+  });
+});
+
+describe('runAgent：工具返回图片（3.10.0）', () => {
+  it('图片消息排在本轮所有 tool 消息之后，下一次请求能看到', async () => {
+    const requests: Array<import('../llm/types.js').ChatMessage[]> = [];
+    let n = 0;
+    const llm: import('../llm/types.js').LLMClient = {
+      async complete(req) {
+        requests.push(structuredClone(req.messages));
+        n += 1;
+        if (n === 1) {
+          return {
+            content: '', finishReason: 'tool_calls', usage: { promptTokens: 1, completionTokens: 1 },
+            toolCalls: [
+              { id: 'a', type: 'function', function: { name: 'look', arguments: '{}' } },
+              { id: 'b', type: 'function', function: { name: 'look', arguments: '{}' } },
+            ],
+          };
+        }
+        return { content: '完成', toolCalls: [], finishReason: 'stop', usage: { promptTokens: 1, completionTokens: 1 } };
+      },
+    };
+    const look = {
+      schema: { type: 'function' as const, function: { name: 'look', description: 'x', parameters: { type: 'object', properties: {} } } },
+      async run() { return { ok: true, summary: 'look', content: '{"ok":true}', images: [{ label: 'p.png', url: 'data:image/png;base64,AA' }] }; },
+    };
+    await runAgent({ taskId: 'img', taskType: 'site', prompt: '看图', sandbox: createFakeSandbox(), llm, tools: [look] });
+    const second = requests[1]!;
+    const roles = second.map((m) => m.role);
+    expect(roles.slice(-4)).toEqual(['assistant', 'tool', 'tool', 'user']);
+    const parts = second.at(-1)!.content as Array<{ type: string }>;
+    expect(parts.filter((p) => p.type === 'image_url')).toHaveLength(2);
   });
 });

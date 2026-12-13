@@ -48,6 +48,9 @@ export const VERIFY_RULES: Array<[RegExp, string | ((...m: string[]) => string)]
   [/^手机宽度（(\d+)px）页面打开正常$/, (w) => `Page opens normally at mobile width (${w}px)`],
   [/^桌面宽度（(\d+)px）页面打开正常$/, (w) => `Page opens normally at desktop width (${w}px)`],
   [/^控制台没有报错$/, 'No console errors'],
+  // 3.10.0 视觉检查（问题描述由模型按用户需求的语言写，这里只翻前缀）
+  [/^视觉检查通过：截图里没有看到严重的显示问题$/, 'Visual check passed: no serious display problems in the screenshots'],
+  [/^视觉检查发现：([\s\S]+)$/, (issues) => `Visual check found: ${issues}`],
   [/^控制台有 (\d+) 条报错：([\s\S]*)$/, (n, raw) => `${n} ${one(n, 'console error', 'console errors')}: ${raw.trim()}`],
   [/^所有资源都加载成功$/, 'All resources loaded'],
   [/^(\d+) 个资源加载失败，例如 ([\s\S]*)$/, (n, what) => `${n} ${one(n, 'resource', 'resources')} failed to load, e.g. ${fragment(what)}`],

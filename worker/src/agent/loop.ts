@@ -6,7 +6,7 @@
 //   - 最终产物目录扫描（默认 /workspace/dist）
 import type { ProgressEvent, Sandbox, SandboxProfile, TaskType } from '@fcloud/shared';
 import { findTool, TOOL_SCHEMAS, type AgentTool, type ToolContext } from '../tools/index.js';
-import type { ChatMessage, LLMClient, TokenUsage, ToolCall } from '../llm/types.js';
+import type { ChatMessage, LLMClient, TokenUsage, ToolCall, UserContentPart } from '../llm/types.js';
 import { compactThreshold, compactZone, estimateMessagesTokens, microcompact } from './compact.js';
 import { extractHandoff, renderHandoffContext, renderNotesContext } from './notes.js';
 import { BUDGET_STOP_TEXT, FINAL_TURN_INSTRUCTION, systemPromptForTask } from './prompts.js';
@@ -237,7 +237,7 @@ async function runToolCall(
     /** 当前任务类型：exec 用它拦截 xlsx 的重复自检（转 PDF）。 */
     taskType?: TaskType;
   },
-): Promise<{ content: string; ok: boolean }> {
+): Promise<{ content: string; ok: boolean; images?: Array<{ label: string; url: string }> }> {
   const name = call.function.name;
   const tool = opts.tools.find((t) => t.schema.function.name === name) ?? findTool(name);
   if (!tool) {
@@ -267,12 +267,36 @@ async function runToolCall(
       durationMs: Date.now() - started,
       ...toolTarget(args.value),
     });
-    return { content: result.content, ok: result.ok };
+    return { content: result.content, ok: result.ok, ...(result.images?.length ? { images: result.images } : {}) };
   } catch (e) {
     const message = (e as Error).message ?? String(e);
     opts.emit('tool', { name, summary: message.slice(0, 300), ok: false, durationMs: Date.now() - started });
     return { ok: false, content: JSON.stringify({ error: `工具执行异常：${message.slice(0, 500)}` }) };
   }
+}
+
+/** 一轮最多附几张图片（超出的丢弃并在文字里说明）。 */
+export const MAX_IMAGES_PER_ROUND = 6;
+const OLD_IMAGE_PLACEHOLDER = '[之前看过的图片已省略；需要的话再用 view_image 看一次]';
+
+/** 去掉消息里的图片（只留文字）。 */
+export function withoutImages(m: ChatMessage): ChatMessage {
+  if (m.role !== 'user' || typeof m.content === 'string') return m;
+  const text = m.content.map((p) => (p.type === 'text' ? p.text : '')).filter(Boolean).join('\n');
+  return { role: 'user', content: text ? `${text}\n${OLD_IMAGE_PLACEHOLDER}` : OLD_IMAGE_PLACEHOLDER };
+}
+
+/** 把之前的图片换成占位，再追加本轮的图片消息。 */
+export function attachToolImages(messages: ChatMessage[], images: Array<{ label: string; url: string }>): void {
+  for (let i = 0; i < messages.length; i++) messages[i] = withoutImages(messages[i]!);
+  const kept = images.slice(0, MAX_IMAGES_PER_ROUND);
+  const dropped = images.length - kept.length;
+  const parts: UserContentPart[] = [{
+    type: 'text',
+    text: `[系统] 上面工具返回的图片，按顺序：${kept.map((img, i) => `${i + 1}. ${img.label}`).join('；')}${dropped > 0 ? `（另有 ${dropped} 张超出每轮 ${MAX_IMAGES_PER_ROUND} 张的上限，没有附上）` : ''}`,
+  }];
+  for (const img of kept) parts.push({ type: 'image_url', image_url: { url: img.url } });
+  messages.push({ role: 'user', content: parts });
 }
 
 /**
@@ -395,7 +419,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           zone,
           summarize: async (instruction) => {
             const res = await llm.complete({
-              messages: [...pinned, ...zone, { role: 'user', content: instruction }],
+              // 摘要请求不带图片（图片只对当下有用，还很贵）
+              messages: [...pinned, ...zone.map(withoutImages), { role: 'user', content: instruction }],
               signal: toolSignal,
               maxOutputTokens,
             });
@@ -489,6 +514,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     messages.push({ role: 'assistant', content: res.content === '' ? null : res.content, tool_calls: res.toolCalls });
     let allFailed = true;
     let handled = 0;
+    const roundImages: Array<{ label: string; url: string }> = [];
     for (const call of res.toolCalls) {
       if (aborted()) {
         stopReason = 'aborted';
@@ -502,7 +528,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, webSearch: options.webSearch, taskType: options.taskType });
       if (out.ok) allFailed = false;
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });
+      if (out.images) roundImages.push(...out.images);
       handled += 1;
+    }
+    // 3.10.0：工具返回的图片 —— 等这一轮所有 tool 消息都回填完，再追加一条带图片的 user 消息
+    // （tool_calls 后面必须紧跟对应的 tool 消息，中间不能插 user）。之前轮的图片换成一句占位，
+    // 只保留最新一组，避免每轮都重复付图片的 token。
+    if (roundImages.length > 0 && stopReason !== 'canceled' && stopReason !== 'aborted') {
+      attachToolImages(messages, roundImages);
     }
     if (stopReason === 'canceled' || stopReason === 'aborted') {
       // 审查意见 #5：assistant 的 tool_calls 每条都必须有对应的 tool 消息，
