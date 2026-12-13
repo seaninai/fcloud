@@ -201,3 +201,34 @@ describe('interactive 默认等待上限（3.5.1）', () => {
     expect(measured[0]!.waitMs).toBeGreaterThanOrEqual(60_000);
   });
 });
+
+describe('releaseHoldMs（3.9.0：对齐网关的释放延迟）', () => {
+  it('调用结束后名额再保留 holdMs，过期后才空出来', async () => {
+    const redis = fakeRedis();
+    let t = 1_000;
+    const gate = createLlmGate(redis, { total: 1, reservedInteractive: 0, releaseHoldMs: 2_500, now: () => t, sleep: async (ms) => { t += ms; } });
+    await gate.run('task', async () => 'ok');
+    expect(await gate.inflight()).toBe(1);
+    t += 2_000;
+    expect(await gate.inflight()).toBe(1);
+    t += 600;
+    expect(await gate.inflight()).toBe(0);
+  });
+
+  it('默认 0：立刻归还（旧行为）', async () => {
+    const redis = fakeRedis();
+    const gate = createLlmGate(redis, { total: 1, reservedInteractive: 0, now: () => 5 });
+    await gate.run('task', async () => 'ok');
+    expect(await gate.inflight()).toBe(0);
+  });
+
+  it('保留期内第二个调用要排队，过期后拿到', async () => {
+    const redis = fakeRedis();
+    let t = 0;
+    const gate = createLlmGate(redis, { total: 1, reservedInteractive: 0, releaseHoldMs: 2_500, pollMs: 100, now: () => t, sleep: async (ms) => { t += ms; }, random: () => 0.5 });
+    await gate.run('task', async () => 1);
+    const start = t;
+    await gate.run('task', async () => 2);
+    expect(t - start).toBeGreaterThanOrEqual(2_500);
+  });
+});

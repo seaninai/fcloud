@@ -17,7 +17,9 @@ import { BUILD_TYPES, type BuildType } from '@fcloud/shared';
  */
 export type ChatContentPart =
   | { type: 'text'; text: string }
-  | { type: 'image_url'; image_url: { url: string } };
+  | { type: 'image_url'; image_url: { url: string } }
+  /** 3.9.0：PDF 原文件（data URL，base64）。网关把每页当图片看。 */
+  | { type: 'file'; file: { filename: string; file_data: string } };
 
 /** 一条消息的内容：纯文字或文字 + 图片片段数组。 */
 export type ChatContent = string | ChatContentPart[];

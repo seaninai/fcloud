@@ -128,6 +128,7 @@ describe('resolveChatAttachments：上限与失败降级', () => {
       imageCount: 0,
       skippedCount: 1,
       documentCount: 0,
+      files: [],
     });
     // 没配 S3 时连查表都不做（避免无谓的 DB 往返）
     expect(list).not.toHaveBeenCalled();
@@ -147,6 +148,7 @@ describe('resolveChatAttachments：上限与失败降级', () => {
       imageCount: 0,
       skippedCount: 0,
       documentCount: 0,
+      files: [],
     });
     expect(list).not.toHaveBeenCalled();
   });
@@ -236,5 +238,55 @@ describe('resolveChatAttachments：文档转文字（3.7.0）', () => {
     expect(out.documentCount).toBe(2);
     expect(out.note).toContain('a.txt（太长，只给了开头一部分）');
     expect(out.note).toContain('c.txt。这些文件的内容聊天里读不到');
+  });
+});
+
+describe('resolveChatAttachments：PDF 原文件直接发给模型（3.9.0）', () => {
+  const MIN_PDF = (pages: number, text = true) => {
+    // 拼一个 n 页 PDF；text=false 时页面没有文字（模拟扫描件的空文字层）
+    const objs: string[] = ['<</Type/Catalog/Pages 2 0 R>>', ''];
+    const kids: number[] = [];
+    for (let i = 0; i < pages; i++) {
+      const body = text ? `BT /F1 12 Tf 20 100 Td (Page ${i + 1}) Tj ET` : '0 0 m';
+      objs.push(`<</Length ${body.length}>>stream\n${body}\nendstream`);
+      objs.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]/Contents ${objs.length} 0 R/Resources<</Font<</F1 FONT 0 R>>>>>>`);
+      kids.push(objs.length);
+    }
+    objs.push('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
+    const font = objs.length;
+    objs[1] = `<</Type/Pages/Kids[${kids.map((k) => `${k} 0 R`).join(' ')}]/Count ${pages}>>`;
+    return `%PDF-1.4\n${objs.map((o, i) => `${i + 1} 0 obj${o.replace('FONT', String(font))}endobj`).join('\n')}\ntrailer<</Root 1 0 R>>\n%%EOF`;
+  };
+  function deps(files: Record<string, string>, records: UploadRecord[]) {
+    const { deps: d } = fakeDeps(records);
+    d.reader = { read: vi.fn(async (key: string) => (key in files ? new TextEncoder().encode(files[key]) : null)) };
+    return d;
+  }
+  const pdf = (id: string, name = `${id}.pdf`) => record({ id, name, contentType: 'application/pdf', objectKey: `${id}/${name}` });
+
+  it('本条消息里的 PDF：文字照给，原文件也作为 data URL 附上', async () => {
+    const out = await resolveChatAttachments({ uploads: deps({ 'a/a.pdf': MIN_PDF(2) }, [pdf('a')]), userId: 7, uploadIds: ['a'] });
+    expect(out.files).toHaveLength(1);
+    expect(out.files[0]!.filename).toBe('a.pdf');
+    expect(out.files[0]!.fileData.startsWith('data:application/pdf;base64,')).toBe(true);
+    expect(out.note).toContain('PDF 原文件也随消息附上了');
+    expect(out.note).toContain('Page 2');
+  });
+
+  it('扫描件（没有文字层）：不算读不到，原文件照发并提示模型看原文件', async () => {
+    const out = await resolveChatAttachments({ uploads: deps({ 's/s.pdf': MIN_PDF(1, false) }, [pdf('s')]), userId: 7, uploadIds: ['s'] });
+    expect(out.files).toHaveLength(1);
+    expect(out.skippedCount).toBe(0);
+    expect(out.note).toContain('没有文字层');
+    expect(out.note).not.toContain('没读到内容');
+  });
+
+  it('超过页数上限只给文字；之前消息里的 PDF 不重发原文件', async () => {
+    const big = await resolveChatAttachments({ uploads: deps({ 'b/b.pdf': MIN_PDF(61) }, [pdf('b')]), userId: 7, uploadIds: ['b'] });
+    expect(big.files).toHaveLength(0);
+    expect(big.documentCount).toBe(1);
+    const earlier = await resolveChatAttachments({ uploads: deps({ 'e/e.pdf': MIN_PDF(1) }, [pdf('e')]), userId: 7, uploadIds: [], earlierUploadIds: ['e'] });
+    expect(earlier.files).toHaveLength(0);
+    expect(earlier.note).toContain('（之前上传的）');
   });
 });
