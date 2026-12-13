@@ -34,6 +34,9 @@ import { reserveRunning, releaseRunning } from './quotas.js';
 import { publishTask } from './task-publisher.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
 import type { FetchLike, LookupLike } from '@fcloud/web-tools';
+
+/** 3.5.1：对话排队等模型时显示的一行（模型套餐同时只允许 10 个请求）。 */
+export const CHAT_QUEUE_NOTICE = '模型繁忙，排队中…';
 import { clearTurnActive } from './turn-active.js';
 
 export interface TurnJob {
@@ -342,6 +345,7 @@ function toolEventTarget(name: ToolName, target: string | undefined): string | u
 export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: FastifyBaseLogger): Promise<ChatTurn> {
   // submit 已发出第 1 条 status 事件，这里从 2 接着编号（否则 seq 重复，前端会漏事件）
   const emitter = createTurnEmitter(job.turnId, opts.redis, 1);
+  let queueNoticeSent = false;
   const startedAt = Date.now();
 
   let reply = '';
@@ -490,6 +494,13 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         onThought: (data) => {
           if (!data.live) finalThought = { ms: data.ms, text: data.text };
           void emitter.thought(data);
+        },
+        // 3.5.1 模型调用排队：等了 2 秒以上才显示一行，平时不打扰（一回合只显示一次）
+        onQueueWait: () => {
+          if (queueNoticeSent) return;
+          queueNoticeSent = true;
+          void emitter.tool({ name: CHAT_QUEUE_NOTICE, summary: CHAT_QUEUE_NOTICE, ok: true, durationMs: 0 })
+            .catch(() => log.warn({ turnId: job.turnId }, 'Could not publish chat queue notice'));
         },
       },
     );

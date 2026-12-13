@@ -35,7 +35,7 @@ export interface LlmGateOptions {
   heartbeatMs?: number;
   /** 排队轮询间隔（会加 ±30% 抖动，避免多个等待者同一时刻撞上）。默认 200ms。 */
   pollMs?: number;
-  /** 等多久还拿不到就降级直接调用。默认 task 10 分钟、interactive 30 秒。 */
+  /** 等多久还拿不到就降级直接调用。默认 task 10 分钟、interactive 5 分钟（3.5.1 前是 30 秒，到点直接撞限额报错）。 */
   maxWaitMs?: Partial<Record<LlmGateLane, number>>;
   /** 排队超过这么久才通知调用方（前端显示「等待模型空闲…」）。默认 2s。 */
   notifyAfterMs?: number;
@@ -170,7 +170,7 @@ export function createLlmGate(redis: LlmGateRedis | null | undefined, options: L
   const retryMaxMs = options.retryMaxMs ?? 15_000;
   const maxWait: Record<LlmGateLane, number> = {
     task: options.maxWaitMs?.task ?? 10 * 60_000,
-    interactive: options.maxWaitMs?.interactive ?? 30_000,
+    interactive: options.maxWaitMs?.interactive ?? 5 * 60_000,
   };
   const now = options.now ?? Date.now;
   const random = options.random ?? Math.random;

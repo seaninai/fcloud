@@ -1,4 +1,8 @@
-# 沙箱资源上限（削峰第 3 步，3.3.0 起）：最多 10 个 Pod，limits 合计 6Gi 内存 / 6 核。
+# 沙箱资源上限：最多 14 个 Pod（3.5.1；3.3.0 起是 10 个），limits 合计 9Gi 内存 / 9 核。
+#
+# 为什么是 14：3.5.0 带模型调用排队压测 14 / 20 并发，全部成功；
+#   14 个时模型排队只占任务时长 6%、内存压力最高 1.2%；20 个时排队占 29%、内存压力到 17%。
+#   任务约 90% 的时间在等模型，瓶颈是模型套餐的 10 个并发，再多开沙箱只是排队。（笔记第 9 条）
 #
 # 为什么敢超卖（limits 合计 6Gi > 节点给沙箱留的约 2Gi）：
 #   - 逐秒内存画像：沙箱等模型回复时几乎不占内存，峰值只出现在截图 / 转 PDF / 构建 / 渲染这些重活里；
@@ -7,8 +11,9 @@
 #   详见 docs/OPTIMIZATION-NOTES.md 第 7、8 条。
 # 每个沙箱 request 64Mi（k8s-spec.ts 的 SANDBOX_MEMORY_REQUEST），limit 不变（512Mi / 渲染 1536Mi）：
 # 单个沙箱失控仍由它自己的 limit 兜底；节点真吃紧时 request 低的 Burstable Pod 先被驱逐。
-# 每个沙箱 CPU request 50m（SANDBOX_CPU_REQUEST）：节点 2 核里常驻服务已 request 约 1281m，
-# 100m 时第 8 个沙箱就排不上节点（3.3.1 修正）。
+# 每个沙箱 CPU request 25m（SANDBOX_CPU_REQUEST）：节点 2 核里常驻服务已 request 约 1281m，
+# 100m 时第 8 个沙箱就排不上节点（3.3.1 改 50m）；14 个 × 50m 会把节点记满到 1981m，
+# 再发版时 api 滚动更新的新 Pod（200m）排不上，所以 3.5.1 降到 25m（14 × 25m = 350m）。
 # 改这里时一起改 WORKER_PREFETCH（k8s/20-app-config.yaml）。
 # 配额满了 worker 创建沙箱会失败 → 任务回队列等待
 apiVersion: v1
@@ -18,11 +23,11 @@ metadata:
   namespace: fcloud-sandbox
 spec:
   hard:
-    pods: "10"
+    pods: "14"
     requests.cpu: "1500m"
     requests.memory: 1024Mi
-    limits.cpu: "6000m"
-    limits.memory: 6144Mi
+    limits.cpu: "9000m"
+    limits.memory: 9216Mi
 ---
 # 没写 resources 的容器自动套用这里的默认值；单个容器最多 1.5Gi（视频渲染）
 apiVersion: v1
@@ -37,7 +42,7 @@ spec:
         cpu: "500m"
         memory: 512Mi
       defaultRequest:   # 默认 request
-        cpu: "50m"
+        cpu: "25m"
         memory: 64Mi
       max:
         cpu: "1500m"

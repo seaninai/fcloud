@@ -33,6 +33,9 @@ export const CAPACITY_MAX_WAIT_MS = 30 * 60_000;
 /** 给用户看的那句话（issue #109 第 1 条）。 */
 export const CAPACITY_WAITING_TEXT = '前面的任务还在占用资源，排队中';
 
+/** 3.5.1：重活（构建 / 验收 / 渲染）令牌排队超过 2 秒时给用户的提示。 */
+export const HEAVY_WAITING_TEXT = '等待重活名额…（同时构建、验收、渲染的任务较多）';
+
 /** 排水默认压住的优先级泳道（issue #141）：只有视频渲染需要独占整个配额。 */
 export const DRENCH_PRIORITIZED_LANE = 'fcloud.render';
 

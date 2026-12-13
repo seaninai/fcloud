@@ -416,7 +416,7 @@ sed "s#ghcr.io/seaninai/fcloud-worker:IMAGE_TAG#${CURRENT_WORKER_IMAGE}#g" \
 #    但如果你为了看板改过，这里 apply 会把它改回来）
 kubectl apply -f k8s/20-app-config.yaml
 
-# 3) 沙箱配额回到仓库值（pods 10 / limits.cpu 6000m / limits.memory 6144Mi）
+# 3) 沙箱配额回到仓库值（pods 14 / limits.cpu 9000m / limits.memory 9216Mi（3.5.1 起））
 kubectl apply -f k8s/01-sandbox-quota.yaml
 
 # 4) 等 rollout，并确认配额真的回到仓库值

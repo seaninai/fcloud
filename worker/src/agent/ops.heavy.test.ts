@@ -7,8 +7,8 @@
 //   4. 申请 / 归还抛错 → 都不影响任务（fn 的异常与返回值原样透传）
 //   5. fn 抛错时也要归还令牌（否则份额泄漏）
 //   6. 令牌排队耗时 / 降级标记（迁移 008）：拿到 / 超时降级 / 开关关 三种
-import { describe, expect, it } from 'vitest';
-import { createOpsRecorder, type OpsHeavyGate } from './ops.js';
+import { describe, expect, it, vi } from 'vitest';
+import { createOpsRecorder, HEAVY_WAIT_NOTIFY_MS, type OpsHeavyGate } from './ops.js';
 import type { Db } from '../db/mysql.js';
 
 interface Written {
@@ -297,5 +297,42 @@ describe('开关打开：过闸门', () => {
     // 仍然记了一行 ok=false
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({ kind: 'verify_browser', ok: false });
+  });
+});
+
+describe('重活排队提示（3.5.1）', () => {
+  const slowGate = (delayMs: number): OpsHeavyGate => ({
+    isHeavy: () => true,
+    acquire: () => new Promise((r) => setTimeout(() => r(async () => {}), delayMs)),
+  });
+
+  it('排队超过 2 秒 → 提示一次', async () => {
+    vi.useFakeTimers();
+    try {
+      const { db } = harness();
+      const recorder = createOpsRecorder(db, { warn() {} }, slowGate(HEAVY_WAIT_NOTIFY_MS + 3000));
+      let notified = 0;
+      const p = recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox, onQueueWait: () => { notified += 1; } }, async () => 'ok');
+      await vi.advanceTimersByTimeAsync(HEAVY_WAIT_NOTIFY_MS + 3000);
+      expect(await p).toBe('ok');
+      expect(notified).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('立刻拿到令牌 → 不提示', async () => {
+    vi.useFakeTimers();
+    try {
+      const { db } = harness();
+      const recorder = createOpsRecorder(db, { warn() {} }, slowGate(10));
+      let notified = 0;
+      const p = recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox, onQueueWait: () => { notified += 1; } }, async () => 'ok');
+      await vi.advanceTimersByTimeAsync(HEAVY_WAIT_NOTIFY_MS * 3);
+      expect(await p).toBe('ok');
+      expect(notified).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

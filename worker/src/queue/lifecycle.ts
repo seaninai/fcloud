@@ -40,6 +40,7 @@ import { verifyFailureDetail } from '../verify/report.js';
 import { toolsForTask } from '../tools/index.js';
 import {
   CAPACITY_WAITING_TEXT,
+  HEAVY_WAITING_TEXT,
   CapacityGate,
   CapacityWaitAborted,
   CapacityWaitCanceled,
@@ -561,7 +562,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         // issue #115：exec 工具耗时 >5s 时补记一行 exec_heavy（recordOp 内部不抛）
         recordOp: (op) => ops.recordOp({ ...op, taskId }),
         // issue #114：render_video 用它记 render_video 这一段（前后各采一次 cgroup，写 task_ops）
-        withOp: (input, fn) => ops.withOp({ ...input, taskId, sandbox: sandbox! }, fn),
+        withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...input, taskId, sandbox: sandbox! }, fn),
         log: (m) => logger.info(m),
       });
 
@@ -667,7 +668,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           isCanceled: () => deps.redis.isCanceled(taskId),
           recordOp: (op) => ops.recordOp({ ...op, taskId }),
           // 修复轮同样可用 render_video（模型可能在这一轮重渲）
-          withOp: (input, fn) => ops.withOp({ ...input, taskId, sandbox: sandbox! }, fn),
+          withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...input, taskId, sandbox: sandbox! }, fn),
           log: (m) => logger.info(m),
         });
         if (result.stopReason === 'aborted' || signal?.aborted) return abortOutcome(task, result.summary);
@@ -940,6 +941,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         return await ops.withOp(
           {
             taskId: task.id,
+            onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
             kind: 'verify_video',
             sandbox,
             ok: (r) => (r as BrowserVerifyReport).ok,
@@ -958,6 +960,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         return await ops.withOp(
           {
             taskId: task.id,
+            onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
             kind: 'verify_document',
             sandbox,
             ok: (r) => (r as BrowserVerifyReport).ok,
@@ -981,6 +984,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         return await ops.withOp(
           {
             taskId: task.id,
+            onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
             kind: 'verify_document',
             sandbox,
             ok: (r) => (r as BrowserVerifyReport).ok,
@@ -998,6 +1002,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       return await ops.withOp(
         {
           taskId: task.id,
+          onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
           kind: 'verify_browser',
           sandbox,
           ok: (r) => (r as BrowserVerifyReport).ok,

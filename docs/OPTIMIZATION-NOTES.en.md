@@ -378,7 +378,31 @@ Real production task: same prompt, before and after.
 - **Observable**: each model call logs `llm_call lane=… wait_ms=… call_ms=…`. That shows how much of a task's time is spent calling the model, which in turn decides how many sandboxes are worth running.
 
 **Results**
-- Not measured yet: re-run the 14- and 20-task rounds with the model-call queue enabled.
+With the model-call queue on, I re-ran the same 14- and 20-task experiment:
+
+| | 14 tasks | 20 tasks |
+|---|---|---|
+| **Succeeded (without the queue)** | **14/14** (9/14) | **20/20** (11/20) |
+| Rejected by the model / fallbacks | 0 / 0 | 0 / 0 |
+| Queue wait per model call: median / p95 / max | 0 s / 26 s / 103 s | 1 s / 70 s / 208 s |
+| Queueing as a share of website-task time | 6% | 29% |
+| Median website-task duration (without the queue) | 535 s (491 s) | 635 s (635 s) |
+| Max memory pressure (PSI) | 1.2% | **17%** |
+| Lowest available node memory | 950 MB | 736 MB |
+| Peak disk used by all sandboxes | — | 232 MB |
+
+- **Zero failures**: requests over the limit used to be rejected and failed the task; now they queue and go out when a slot frees up.
+- **New data: where task time actually goes.** Summing the per-call `llm_call` logs:
+  - Website, slides and Word tasks spend about **90%** of their time waiting on the model (queueing plus the model thinking and replying); tool execution is only about 10%.
+  - Video tasks spend about 38% on the model; most of their time is rendering.
+- So **the bottleneck is the model plan's 10 concurrent requests**. With 20 sandboxes every task still finishes, but each spends about 30% of its time queueing, and memory pressure gets close to the watchdog's 20% threshold.
+
+**Final decision (v3.5.1)**
+- Sandbox cap 10 → **14**, with WORKER_PREFETCH raised to match. Queueing is negligible and memory has plenty of headroom.
+- Per-sandbox CPU request 50m → **25m**. At 14 × 50m the node's CPU would be booked at about 1981m of 2000m, and the next deploy's api rolling update (a new 200m pod) couldn't be scheduled. That's **the easy-to-forget item when scaling: headroom for rolling updates**.
+- Slots reserved for chat 1 → **2** (tasks get at most 8). Fourteen tasks fill every task slot, so with only one reserved, a second person chatting at the same time would have to queue.
+- Chat's maximum queue wait 30 s → 5 minutes. Previously, after 30 s chat bypassed the queue and called the model directly, which would most likely hit the limit and error out. Now it keeps queueing and the chat shows "Model busy, queueing…".
+- When a heavy job waits more than 2 s for a token, the task's progress now shows "waiting for a heavy-job slot…". Before, the wait only went to the logs, so users couldn't see it.
 
 **Lessons learned**
 - When you scale, the bottleneck **moves**: first the quota accounting, then the node's CPU requests, then an **external dependency** (the model plan). Adding servers can't lift an external limit; the only options are **queueing**, **rate limiting**, or **upgrading the plan**.

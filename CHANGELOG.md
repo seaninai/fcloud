@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.5.1 — 2026-12-13
+
+### 中文
+- **沙箱上限 10 → 14 个**（WORKER_PREFETCH 同步改成 14）。依据：3.5.0 带模型调用排队压测，14 / 20 个任务全部成功；14 个时排队只占任务时长 6%、内存压力最高 1.2%，20 个时排队占 29%、内存压力到 17%。任务约 90% 的时间在等模型，瓶颈是模型套餐的 10 个并发。
+- **每个沙箱的 CPU request 50m → 25m**：给发版时 api 滚动更新的新 Pod 留出节点 CPU 余量。
+- **给对话预留的模型名额 1 → 2**（任务最多同时 8 个），对话最多排队 30 秒 → 5 分钟；排队超过 2 秒时，对话里显示「模型繁忙，排队中…」。
+- **重活排队可见**：重活（构建 / 验收 / 渲染）令牌排队超过 2 秒时，任务进度里显示「等待重活名额…」。
+- 优化笔记（中英）第 9 条补上数据和最后的决定。
+
+### English
+- **Sandbox cap 10 → 14** (WORKER_PREFETCH raised to match). Basis: in the v3.5.0 load tests with the model-call queue, all 14 and all 20 tasks succeeded. At 14, queueing was 6% of task time and memory pressure peaked at 1.2%; at 20, queueing was 29% and memory pressure reached 17%. Tasks spend about 90% of their time waiting on the model, so the bottleneck is the plan's 10 concurrent requests.
+- **Per-sandbox CPU request 50m → 25m**, leaving node CPU headroom for the api's rolling update on each deploy.
+- **Model slots reserved for chat 1 → 2** (tasks use at most 8 at once). Chat's maximum queue wait goes from 30 s to 5 minutes, and after 2 s of queueing the chat shows "Model busy, queueing…".
+- **Heavy-job queueing is visible**: when a heavy job (build / verify / render) waits more than 2 s for a token, the task's progress shows "waiting for a heavy-job slot…".
+- Optimization log (zh/en): entry 9 now has the results and the final decision.
+
 ## 3.5.0 — 2026-12-13
 
 ### 中文

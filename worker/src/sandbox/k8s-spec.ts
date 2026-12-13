@@ -16,14 +16,16 @@ export const SANDBOX_UID = 10001;
 export const SANDBOX_MEMORY_REQUEST = '64Mi';
 
 /**
- * 沙箱 CPU request（3.3.1：100m → 50m）。
+ * 沙箱 CPU request（3.3.1：100m → 50m；3.5.1：50m → 25m）。
  *
  * 节点只有 2 核 = 2000m 可分配；常驻服务（fcloud + 监控 + k3s 组件）已经 request 了约 1281m，
  * 每个沙箱 100m 时最多只能再调度 7 个 —— 3.3.0 的 8 / 10 并发压测里并发正好卡在 7。
  * 50m × 10 = 500m → 合计约 1781m，10 个都排得下。沙箱等模型回复时几乎不占 CPU，
  * 重活由令牌限流；CPU 紧张时 request 低的沙箱分到的份额也低，常驻服务（api / mysql）优先。
+ * 3.5.1：沙箱上限提到 14 个，14 × 50m 会把节点记满到约 1981m，发版时 api 滚动更新的新 Pod
+ * （200m）排不上；25m × 14 = 350m → 合计约 1631m，留出滚动更新的余量。压测里 25m 跑 20 个也正常。
  */
-export const SANDBOX_CPU_REQUEST = '50m';
+export const SANDBOX_CPU_REQUEST = '25m';
 
 export const PROFILE_RESOURCES: Record<SandboxProfile, { cpu: string; memory: string; ephemeral: string }> = {
   build: { cpu: '500m', memory: '512Mi', ephemeral: '2Gi' },
