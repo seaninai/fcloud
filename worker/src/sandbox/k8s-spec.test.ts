@@ -35,7 +35,7 @@ describe('k8s 沙箱 Pod 规格', () => {
     const profiledPod = buildSandboxPod({ name: 'x', taskId: 'x', profile, image: 'i', maxLifetimeSeconds: 1 }) as any;
     expect(profiledPod.metadata.labels['fcloud.profile']).toBe(profile);
     expect(profiledPod.spec.containers[0].resources).toEqual({
-      requests: { cpu: '50m', memory: '64Mi', 'ephemeral-storage': '256Mi' },
+      requests: { cpu: '25m', memory: '64Mi', 'ephemeral-storage': '256Mi' },
       limits: { cpu, memory, 'ephemeral-storage': ephemeral },
     });
     expect(profiledPod.spec.volumes).toEqual([
@@ -94,14 +94,14 @@ describe('沙箱 request 可由配置覆盖（容量实验）', () => {
   const requests = (o: Parameters<typeof buildSandboxPod>[0]) =>
     (buildSandboxPod(o) as { spec: { containers: Array<{ resources: { requests: Record<string, string> } }> } }).spec.containers[0]!.resources.requests;
 
-  it('不设 → 默认 50m / 64Mi', () => {
-    expect(requests(base)).toMatchObject({ cpu: '50m', memory: '64Mi' });
+  it('不设 → 默认 25m / 64Mi', () => {
+    expect(requests(base)).toMatchObject({ cpu: '25m', memory: '64Mi' });
   });
   it('设了合法值 → 用配置', () => {
-    expect(requests({ ...base, cpuRequest: '25m', memoryRequest: '48Mi' })).toMatchObject({ cpu: '25m', memory: '48Mi' });
+    expect(requests({ ...base, cpuRequest: '40m', memoryRequest: '48Mi' })).toMatchObject({ cpu: '40m', memory: '48Mi' });
   });
   it('非法值 → 退回默认，不把坏值写进 Pod', () => {
-    expect(requests({ ...base, cpuRequest: '25 m; rm', memoryRequest: 'lots' })).toMatchObject({ cpu: '50m', memory: '64Mi' });
+    expect(requests({ ...base, cpuRequest: '25 m; rm', memoryRequest: 'lots' })).toMatchObject({ cpu: '25m', memory: '64Mi' });
   });
   it('validQuantity', () => {
     expect(validQuantity('25m', 'cpu')).toBe('25m');

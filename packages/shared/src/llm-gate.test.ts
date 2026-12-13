@@ -180,3 +180,24 @@ describe('createLlmGate', () => {
     expect(redis.size()).toBe(0);
   });
 });
+
+describe('interactive 默认等待上限（3.5.1）', () => {
+  it('对话排队超过 30 秒也不降级（默认 5 分钟）', async () => {
+    let t = 0;
+    const gate = createLlmGate(fakeRedis(), {
+      total: 1, reservedInteractive: 0, pollMs: 1000,
+      now: () => t, sleep: async (ms) => { t += ms; }, random: () => 0.5,
+    });
+    const h = deferred();
+    const first = gate.run('task', () => h.p);
+    const measured: Array<{ degraded: boolean; waitMs: number }> = [];
+    const chat = gate.run('interactive', async () => 'hi', { onMeasured: (m) => measured.push(m) });
+    // 让 chat 空转到 60 秒（假时钟），然后放行
+    while (t < 60_000) await new Promise((r) => setTimeout(r, 0));
+    h.resolve();
+    await first;
+    expect(await chat).toBe('hi');
+    expect(measured[0]!.degraded).toBe(false);
+    expect(measured[0]!.waitMs).toBeGreaterThanOrEqual(60_000);
+  });
+});

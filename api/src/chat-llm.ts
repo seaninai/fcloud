@@ -130,6 +130,8 @@ export interface ChatCompleteOptions {
    * reasoning、SSE 心跳）就重置。默认 180s；0 关闭。这是防「网关挂死」的主保护。
    */
   silenceTimeoutMs?: number;
+  /** 3.5.1：模型调用排队超过 2 秒时回调一次（对话里显示「模型繁忙，排队中…」）。 */
+  onQueueWait?: (waitedMs: number) => void;
 }
 
 export class ChatLlmError extends Error {
@@ -392,7 +394,10 @@ export function setChatLlmGate(gate: LlmGate): void {
  * 时退避重排 —— 这类错误在收到任何正文之前就返回，重发不会重复输出。
  */
 export async function runChatTurn(opts: ChatCompleteOptions): Promise<ChatTurnOutcome> {
-  return chatLlmGate.run('interactive', () => runChatTurnOnce(opts), opts.signal ? { signal: opts.signal } : {});
+  return chatLlmGate.run('interactive', () => runChatTurnOnce(opts), {
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.onQueueWait ? { onQueueWait: opts.onQueueWait } : {}),
+  });
 }
 
 async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutcome> {

@@ -94,7 +94,15 @@ export interface WithOpInput {
    * 例如 preview_frames 落库仍记 exec_heavy，但按 preview_video 的权重拿令牌。
    */
   gateKind?: string;
+  /**
+   * 3.5.1：重活令牌排队超过 HEAVY_WAIT_NOTIFY_MS 时回调一次（前端显示「等待重活名额…」）。
+   * 立刻拿到令牌就不调用，平时不打扰。
+   */
+  onQueueWait?: () => void;
 }
+
+/** 重活排队多久才提示用户（与模型调用排队同口径：2 秒）。 */
+export const HEAVY_WAIT_NOTIFY_MS = 2_000;
 
 /**
  * 重活令牌的接入点（issue：沙箱只在重活时占 CPU 份额）。
@@ -293,11 +301,22 @@ export function createOpsRecorder(
     const gateKind = input.gateKind ?? input.kind;
     if (heavyGate && heavyGate.isHeavy(gateKind)) {
       const waitStartedAt = Date.now();
+      const notify = input.onQueueWait
+        ? setTimeout(() => {
+            try {
+              input.onQueueWait?.();
+            } catch {
+              /* 提示失败不影响重活 */
+            }
+          }, HEAVY_WAIT_NOTIFY_MS)
+        : null;
       try {
         release = await heavyGate.acquire(gateKind);
       } catch {
         // acquire 契约上「从不抛」，这里只是最后一道保险：按降级处理，照旧执行
         release = null;
+      } finally {
+        if (notify) clearTimeout(notify);
       }
       tokenWaitMs = Math.max(0, Date.now() - waitStartedAt);
       tokenDegraded = release === null;

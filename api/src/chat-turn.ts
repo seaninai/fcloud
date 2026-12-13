@@ -319,6 +319,8 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
   onDelta: (delta: string) => void | Promise<void>;
   /** 思考链事件回调（issue #51）；不传就不发 thought。 */
   onThought?: (data: { ms: number; text: string; live?: boolean }) => void | Promise<void>;
+  /** 3.5.1：模型调用排队超过 2 秒（每次请求最多一次）。 */
+  onQueueWait?: (waitedMs: number) => void;
   signal?: AbortSignal;
 }): Promise<{
   text: string;
@@ -417,6 +419,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
       },
       // live 快照同理：同步调用即可，不需要等 publish
       onReasoning: (delta) => void onReasoning(delta),
+      ...(opts.onQueueWait ? { onQueueWait: opts.onQueueWait } : {}),
       signal: opts.signal,
     });
     usage = {
