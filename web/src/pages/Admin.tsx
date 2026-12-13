@@ -7,13 +7,13 @@ import { Container, SiteHeader } from '../components/SiteHeader.js';
 import { Field, FormAlert, buttonClass, inputClass } from '../components/ui.js';
 import { StatusPill, UsablePill } from '../components/StatusPill.js';
 import { ApiRequestError, api } from '../api.js';
+import { I18nProvider, useI18n, type MessageKey } from '../i18n.js';
 import { SystemTab } from './AdminSystem.js';
 import {
-  ADMIN_TASK_FILTERS,
-  OP_KIND_LABELS,
-  TASK_STATUS_LABELS,
+  TASK_STATUSES,
   USER_LIMIT_MAX,
   adminApi,
+  adminTaskFilters,
   diffUserLimitsInput,
   formatBytes,
   formatCount,
@@ -21,6 +21,8 @@ import {
   formatExpiry,
   formatUserLimits,
   isInviteUsable,
+  opKindLabel,
+  taskStatusLabel,
   toCreateInviteInput,
   toUserLimitsFormValues,
   validateInviteForm,
@@ -37,13 +39,14 @@ import {
 /** 页面分区：概览 / 邀请码 / 用户 / 任务 / 重活统计 / 系统。 */
 type Tab = 'overview' | 'invites' | 'users' | 'tasks' | 'ops' | 'system';
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'overview', label: '概览' },
-  { id: 'invites', label: '邀请码' },
-  { id: 'users', label: '用户' },
-  { id: 'tasks', label: '任务' },
-  { id: 'ops', label: '重活统计' },
-  { id: 'system', label: '系统' },
+/** 标签文字走 i18n（admin.tab.*）。 */
+const TABS: Array<{ id: Tab; key: MessageKey }> = [
+  { id: 'overview', key: 'admin.tab.overview' },
+  { id: 'invites', key: 'admin.tab.invites' },
+  { id: 'users', key: 'admin.tab.users' },
+  { id: 'tasks', key: 'admin.tab.tasks' },
+  { id: 'ops', key: 'admin.tab.ops' },
+  { id: 'system', key: 'admin.tab.system' },
 ];
 
 type Guard =
@@ -62,6 +65,16 @@ type Guard =
  * 注意后端 /api/admin/* 自己也会用 requireAdmin 再挡一次（403），前端这层只是为了体验。
  */
 export function AdminPage(): React.JSX.Element {
+  // /app 以外页面自己包一层 Provider（与 Login / Landing 一致）
+  return (
+    <I18nProvider>
+      <AdminConsole />
+    </I18nProvider>
+  );
+}
+
+function AdminConsole(): React.JSX.Element {
+  const { lang, setLang, t } = useI18n();
   const [guard, setGuard] = useState<Guard>({ kind: 'checking' });
   const [tab, setTab] = useState<Tab>('overview');
 
@@ -94,26 +107,38 @@ export function AdminPage(): React.JSX.Element {
     <div className="flex min-h-full flex-col">
       <SiteHeader
         right={
-          <Link
-            to="/app"
-            className="rounded-lg px-3 py-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
-          >
-            返回工作台
-          </Link>
+          <div className="flex items-center gap-1">
+            {/* 语言切换：与登录 / 首页同一个交互（按钮文案是目标语言的自称） */}
+            <button
+              type="button"
+              data-lang-switch="1"
+              onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+              aria-label={t('admin.langSwitchLabel')}
+              className="rounded-lg px-3 py-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              {t('admin.langSwitch')}
+            </button>
+            <Link
+              to="/app"
+              className="rounded-lg px-3 py-2 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              {t('admin.backToApp')}
+            </Link>
+          </div>
         }
       />
       <main className="flex-1">
         <Container className="py-10 sm:py-14">
           <p className="eyebrow-gold">Admin</p>
-          <h1 className="title-display mt-2.5 text-[clamp(1.6rem,4vw,2.25rem)] text-fg">管理后台</h1>
+          <h1 className="title-display mt-2.5 text-[clamp(1.6rem,4vw,2.25rem)] text-fg">{t('admin.title')}</h1>
 
           {guard.kind === 'checking' ? (
-            <p className="mt-6 text-sm text-fg-muted">正在检查权限…</p>
+            <p className="mt-6 text-sm text-fg-muted">{t('admin.checkingPermission')}</p>
           ) : guard.kind === 'forbidden' ? (
             <NoPermission />
           ) : (
             <>
-              <p className="mt-2 text-sm text-fg-muted">当前管理员：{guard.user.email}</p>
+              <p className="mt-2 text-sm text-fg-muted">{t('admin.currentAdmin', { email: guard.user.email })}</p>
 
               {/* 窄屏用横向滚动标签条，宽屏正常排开；不换行避免撑破 375px */}
               <div className="mt-8 flex gap-1 overflow-x-auto border-b border-line pb-px">
@@ -130,7 +155,7 @@ export function AdminPage(): React.JSX.Element {
                         : 'border-b-2 border-transparent text-fg-muted hover:text-fg')
                     }
                   >
-                    {item.label}
+                    {t(item.key)}
                   </button>
                 ))}
               </div>
@@ -152,14 +177,13 @@ export function AdminPage(): React.JSX.Element {
 }
 
 function NoPermission(): React.JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="mt-8 rounded-xl border border-line bg-surface p-6">
-      <h2 className="text-lg font-semibold text-fg">没有权限</h2>
-      <p className="mt-2 text-sm text-fg-muted">
-        这个页面只对管理员开放。如果你觉得自己应该能访问，请联系管理员确认账号角色。
-      </p>
+      <h2 className="text-lg font-semibold text-fg">{t('admin.noPermissionTitle')}</h2>
+      <p className="mt-2 text-sm text-fg-muted">{t('admin.noPermissionBody')}</p>
       <Link to="/app" className={buttonClass('secondary', 'mt-5')}>
-        返回工作台
+        {t('admin.backToApp')}
       </Link>
     </div>
   );
@@ -177,14 +201,15 @@ function Section({
   onRetry: () => void;
   children: React.ReactNode;
 }): React.JSX.Element {
-  if (loading) return <p className="text-sm text-fg-muted">正在加载…</p>;
+  const { t } = useI18n();
+  if (loading) return <p className="text-sm text-fg-muted">{t('admin.loading')}</p>;
   if (error) {
     return (
       <div className="rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
         <p className="break-anywhere">{error}</p>
         <button type="button" onClick={onRetry} className={buttonClass('secondary', 'mt-3')}>
           <RefreshCw className="h-4 w-4" aria-hidden />
-          重试
+          {t('admin.retry')}
         </button>
       </div>
     );
@@ -210,6 +235,7 @@ function useFetch<T>(fetcher: () => Promise<T>, deps: unknown[] = []): {
   error?: string;
   reload: () => void;
 } {
+  const { t } = useI18n();
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -225,8 +251,8 @@ function useFetch<T>(fetcher: () => Promise<T>, deps: unknown[] = []): {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        // 统一展示后端的中文 message（api.ts 已经做过映射）
-        setError(err instanceof ApiRequestError ? err.message : '加载失败，请稍后再试');
+        // 统一展示后端的中文 message（api.ts 已经做过映射；英文界面下它给英文）
+        setError(err instanceof ApiRequestError ? err.message : t('admin.loadFailed'));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -251,6 +277,7 @@ function StatCard({ label, value, hint }: { label: string; value: string; hint?:
 }
 
 function OverviewTab(): React.JSX.Element {
+  const { lang, t } = useI18n();
   const { data, loading, error, reload } = useFetch(() => adminApi.stats());
 
   return (
@@ -259,21 +286,28 @@ function OverviewTab(): React.JSX.Element {
         <div className="flex flex-col gap-6">
           {/* 2 列：375px 下每列约 160px，数字放得下；不用 4 列避免挤爆 */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <StatCard label="用户数" value={formatCount(data.userCount)} />
-            <StatCard label="今日任务" value={formatCount(data.todayTaskCount)} />
-            <StatCard label="今日 token" value={formatCount(data.todayTokens)} />
-            <StatCard label="存储占用" value={formatBytes(data.artifactBytes)} hint="产物文件合计" />
-            <StatCard label="失败任务" value={formatCount(data.tasksByStatus.failed ?? 0)} />
-            <StatCard label="进行中" value={formatCount((data.tasksByStatus.running ?? 0) + (data.tasksByStatus.verifying ?? 0))} />
+            <StatCard label={t('admin.stat.users')} value={formatCount(data.userCount, lang)} />
+            <StatCard label={t('admin.stat.todayTasks')} value={formatCount(data.todayTaskCount, lang)} />
+            <StatCard label={t('admin.stat.todayTokens')} value={formatCount(data.todayTokens, lang)} />
+            <StatCard
+              label={t('admin.stat.storage')}
+              value={formatBytes(data.artifactBytes)}
+              hint={t('admin.stat.storageHint')}
+            />
+            <StatCard label={t('admin.stat.failedTasks')} value={formatCount(data.tasksByStatus.failed ?? 0, lang)} />
+            <StatCard
+              label={t('admin.stat.inProgress')}
+              value={formatCount((data.tasksByStatus.running ?? 0) + (data.tasksByStatus.verifying ?? 0), lang)}
+            />
           </div>
 
           <div className="rounded-xl border border-line bg-surface p-5">
-            <h2 className="text-sm font-semibold text-fg">各状态任务数</h2>
+            <h2 className="text-sm font-semibold text-fg">{t('admin.byStatus')}</h2>
             <ul className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-3">
-              {(Object.keys(TASK_STATUS_LABELS) as Array<keyof typeof TASK_STATUS_LABELS>).map((status) => (
+              {TASK_STATUSES.map((status) => (
                 <li key={status} className="flex items-baseline justify-between gap-2 text-[13px]">
-                  <span className="text-fg-muted">{TASK_STATUS_LABELS[status]}</span>
-                  <span className="font-medium tabular-nums text-fg">{formatCount(data.tasksByStatus[status] ?? 0)}</span>
+                  <span className="text-fg-muted">{taskStatusLabel(status, lang)}</span>
+                  <span className="font-medium tabular-nums text-fg">{formatCount(data.tasksByStatus[status] ?? 0, lang)}</span>
                 </li>
               ))}
             </ul>
@@ -281,23 +315,23 @@ function OverviewTab(): React.JSX.Element {
 
           {/* issue #77：按用户当日用量。只显示邮箱与数字 —— 后台不需要、也不应该看到对话内容。 */}
           <div className="rounded-xl border border-line bg-surface p-5">
-            <h2 className="text-sm font-semibold text-fg">按用户用量（今日任务）</h2>
-            <p className="mt-1 text-[11.5px] text-fg-muted">只按任务结算的 token 统计，不含对话回合。</p>
+            <h2 className="text-sm font-semibold text-fg">{t('admin.usageTitle')}</h2>
+            <p className="mt-1 text-[11.5px] text-fg-muted">{t('admin.usageHint')}</p>
             {data.topUserUsageByTask.length === 0 ? (
-              <p className="mt-3 text-[13px] text-fg-muted">今天还没有产生用量的用户。</p>
+              <p className="mt-3 text-[13px] text-fg-muted">{t('admin.usageEmpty')}</p>
             ) : (
               <table className="mt-3 w-full text-[13px]">
                 <thead>
                   <tr className="text-left text-fg-muted">
-                    <th className="py-1 font-normal">邮箱</th>
-                    <th className="py-1 text-right font-normal">token</th>
+                    <th className="py-1 font-normal">{t('admin.usageEmail')}</th>
+                    <th className="py-1 text-right font-normal">{t('admin.usageTokens')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.topUserUsageByTask.map((row) => (
                     <tr key={row.email} className="border-t border-line/60">
                       <td className="max-w-0 truncate py-1.5 text-fg" title={row.email}>{row.email}</td>
-                      <td className="py-1.5 text-right font-medium tabular-nums text-fg">{formatCount(row.tokens)}</td>
+                      <td className="py-1.5 text-right font-medium tabular-nums text-fg">{formatCount(row.tokens, lang)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -318,18 +352,17 @@ function OverviewTab(): React.JSX.Element {
  * 所以它自己管理 loading / 错误，取不到就显示一句「暂时取不到」。
  */
 function OpsStatsCard(): React.JSX.Element {
+  const { t } = useI18n();
   const { data, loading, error } = useFetch(() => adminApi.opsStats());
 
   return (
     <div className="rounded-xl border border-line bg-surface p-5 md:col-span-2">
-      <h2 className="text-sm font-semibold text-fg">近 7 天重活占用</h2>
-      <p className="mt-1 text-[11.5px] text-fg-muted">
-        按每一次重活分别统计（验收 / 渲染 / 耗时超过 5 秒的命令）。读不到的样本不计入平均与 P90，但计入次数。
-      </p>
+      <h2 className="text-sm font-semibold text-fg">{t('admin.ops.recentTitle')}</h2>
+      <p className="mt-1 text-[11.5px] text-fg-muted">{t('admin.ops.recentHint')}</p>
       {loading ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">加载中…</p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.loadingShort')}</p>
       ) : error ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">暂时取不到重活统计（{error}）</p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.ops.unavailable', { error })}</p>
       ) : data ? (
         <OpsKindsTable kinds={data.kinds} />
       ) : null}
@@ -345,29 +378,30 @@ function OpsStatsCard(): React.JSX.Element {
  * 显示「—」而不是 0 —— 「没排队」和「不适用」是两件事（后者说明令牌没启用）。
  */
 function OpsKindsTable({ kinds }: { kinds: OpKindStats[] }): React.JSX.Element {
+  const { lang, t } = useI18n();
   return (
     <div className="mt-3 overflow-x-auto">
       <table className="w-full min-w-[44rem] text-[13px]">
         <thead>
           <tr className="text-left text-fg-muted">
-            <th className="py-1 font-normal">重活</th>
-            <th className="py-1 text-right font-normal">次数</th>
-            <th className="py-1 text-right font-normal">CPU 平均</th>
-            <th className="py-1 text-right font-normal">CPU P90</th>
-            <th className="py-1 text-right font-normal">峰值平均</th>
-            <th className="py-1 text-right font-normal">峰值 P90</th>
-            <th className="py-1 text-right font-normal">用时平均</th>
-            <th className="py-1 text-right font-normal">用时 P90</th>
-            <th className="py-1 text-right font-normal" title="拿重活令牌排队等待的时间">排队平均</th>
-            <th className="py-1 text-right font-normal" title="拿重活令牌排队等待的时间">排队 P90</th>
-            <th className="py-1 text-right font-normal" title="等超时、没拿到令牌就照常执行的次数">降级</th>
+            <th className="py-1 font-normal">{t('admin.ops.colKind')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colCount')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colCpuAvg')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colCpuP90')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colMemAvg')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colMemP90')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colWallAvg')}</th>
+            <th className="py-1 text-right font-normal">{t('admin.ops.colWallP90')}</th>
+            <th className="py-1 text-right font-normal" title={t('admin.ops.tokenWaitTitle')}>{t('admin.ops.colTokenWaitAvg')}</th>
+            <th className="py-1 text-right font-normal" title={t('admin.ops.tokenWaitTitle')}>{t('admin.ops.colTokenWaitP90')}</th>
+            <th className="py-1 text-right font-normal" title={t('admin.ops.degradedTitle')}>{t('admin.ops.colDegraded')}</th>
           </tr>
         </thead>
         <tbody>
           {kinds.map((row) => (
             <tr key={row.kind} className="border-t border-line/60">
-              <td className="py-1.5 text-fg">{OP_KIND_LABELS[row.kind] ?? row.kind}</td>
-              <td className="py-1.5 text-right tabular-nums text-fg">{formatCount(row.count)}</td>
+              <td className="py-1.5 text-fg">{opKindLabel(row.kind, lang)}</td>
+              <td className="py-1.5 text-right tabular-nums text-fg">{formatCount(row.count, lang)}</td>
               <td className="py-1.5 text-right tabular-nums text-fg-muted">{formatCpuMs(row.cpuMs.avg)}</td>
               <td className="py-1.5 text-right tabular-nums text-fg-muted">{formatCpuMs(row.cpuMs.p90)}</td>
               <td className="py-1.5 text-right tabular-nums text-fg-muted">{formatBytes(row.memPeakBytes.avg)}</td>
@@ -378,10 +412,10 @@ function OpsKindsTable({ kinds }: { kinds: OpKindStats[] }): React.JSX.Element {
               <td className="py-1.5 text-right tabular-nums text-fg-muted">{formatCpuMs(row.tokenWaitMs.p90)}</td>
               <td
                 className="py-1.5 text-right tabular-nums text-fg-muted"
-                title={row.tokenDegraded > 0 ? '有降级：这些重活没拿到令牌就执行了' : undefined}
+                title={row.tokenDegraded > 0 ? t('admin.ops.degradedCellTitle') : undefined}
               >
                 <span className={row.tokenDegraded > 0 ? 'font-medium text-fg' : undefined}>
-                  {formatCount(row.tokenDegraded)}
+                  {formatCount(row.tokenDegraded, lang)}
                 </span>
               </td>
             </tr>
@@ -402,13 +436,15 @@ function OpsKindsTable({ kinds }: { kinds: OpKindStats[] }): React.JSX.Element {
  * 两个请求各自管理 loading / 错误：令牌面板挂了不该让统计表也看不见，反过来也一样。
  */
 function OpsTab(): React.JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-line bg-surface p-5">
-        <h2 className="text-sm font-semibold text-fg">按 kind 的实测占用（近 7 天）</h2>
+        <h2 className="text-sm font-semibold text-fg">{t('admin.ops.title')}</h2>
         <p className="mt-1 text-[11.5px] text-fg-muted">
-          每一次重活单独记一行（验收 / 渲染 / 耗时超过 5 秒的命令）。读不到的样本（cgroup 读不到）
-          <strong className="font-medium text-fg">不计入</strong>平均与 P90，但计入次数 —— 所以「次数 &gt; 样本数」是正常的。
+          {t('admin.ops.descBefore')}
+          <strong className="font-medium text-fg">{t('admin.ops.descStrong')}</strong>
+          {t('admin.ops.descAfter')}
         </p>
         <OpsStatsSection />
       </div>
@@ -420,10 +456,11 @@ function OpsTab(): React.JSX.Element {
 
 /** 统计表的加载 / 错误包装（OpsTab 用，把 useFetch 的三种状态各渲染一次）。 */
 function OpsStatsSection(): React.JSX.Element {
+  const { t } = useI18n();
   const { data, loading, error } = useFetch(() => adminApi.opsStats());
-  if (loading) return <p className="mt-3 text-[13px] text-fg-subtle">加载中…</p>;
-  if (error) return <p className="mt-3 text-[13px] text-fg-subtle">暂时取不到重活统计（{error}）</p>;
-  if (!data) return <p className="mt-3 text-[13px] text-fg-subtle">还没有数据。</p>;
+  if (loading) return <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.loadingShort')}</p>;
+  if (error) return <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.ops.unavailable', { error })}</p>;
+  if (!data) return <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.ops.empty')}</p>;
   return <OpsKindsTable kinds={data.kinds} />;
 }
 
@@ -436,36 +473,32 @@ function OpsStatsSection(): React.JSX.Element {
  *   - 读不到：`error` 有值 —— 说明 Redis 出问题了，显示原因而不是假装 0。
  */
 function HeavyTokenCard(): React.JSX.Element {
+  const { lang, t } = useI18n();
   const { data, loading, error } = useFetch(() => adminApi.heavyTokens());
 
   return (
     <div className="rounded-xl border border-line bg-surface p-5">
-      <h2 className="text-sm font-semibold text-fg">当前令牌</h2>
-      <p className="mt-1 text-[11.5px] text-fg-muted">
-        沙箱只在重活（截图验收 / 转 PDF / 视频渲染）时占 CPU 份额，等模型回复时不占。
-        这里显示此刻占了多少份额、有几个重活在排队。
-      </p>
+      <h2 className="text-sm font-semibold text-fg">{t('admin.token.title')}</h2>
+      <p className="mt-1 text-[11.5px] text-fg-muted">{t('admin.token.desc')}</p>
       {loading ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">加载中…</p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.loadingShort')}</p>
       ) : error ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">暂时取不到令牌状态（{error}）</p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.token.unavailable', { error })}</p>
       ) : !data ? null : !data.enabled ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">
-          未启用（HEAVY_TOKEN_ENABLED 没打开）。现在 worker 不做重活限流，所有重活直接执行。
-        </p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.token.disabled')}</p>
       ) : data.error ? (
-        <p className="mt-3 text-[13px] text-fg-subtle">读不到令牌状态：{data.error}</p>
+        <p className="mt-3 text-[13px] text-fg-subtle">{t('admin.token.readFailed', { error: data.error })}</p>
       ) : (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <TokenStat
-            label="已用份额"
-            value={`${formatCount(data.used ?? 0)} / ${formatCount(data.total ?? 0)}`}
-            hint="进行中的重活按权重扣份（截图 1 / PDF 1 / 视频 3）"
+            label={t('admin.token.used')}
+            value={`${formatCount(data.used ?? 0, lang)} / ${formatCount(data.total ?? 0, lang)}`}
+            hint={t('admin.token.usedHint')}
           />
           <TokenStat
-            label="排队中"
-            value={formatCount(data.queued ?? 0)}
-            hint="拿不到份额、在原地等的重活数"
+            label={t('admin.token.queued')}
+            value={formatCount(data.queued ?? 0, lang)}
+            hint={t('admin.token.queuedHint')}
           />
         </div>
       )}
@@ -487,6 +520,7 @@ function TokenStat({ label, value, hint }: { label: string; value: string; hint:
 // ---------- 邀请码 ----------
 
 function InvitesTab(): React.JSX.Element {
+  const { lang, t } = useI18n();
   const { data, loading, error, reload } = useFetch(() => adminApi.invites());
   const [maxUses, setMaxUses] = useState('');
   const [expiresInDays, setExpiresInDays] = useState('');
@@ -499,7 +533,7 @@ function InvitesTab(): React.JSX.Element {
     e.preventDefault();
     setFormError(undefined);
     setCreated(undefined);
-    const errors = validateInviteForm({ maxUses, expiresInDays });
+    const errors = validateInviteForm({ maxUses, expiresInDays }, lang);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
 
@@ -511,7 +545,7 @@ function InvitesTab(): React.JSX.Element {
       setExpiresInDays('');
       reload();
     } catch (err) {
-      setFormError(err instanceof ApiRequestError ? err.message : '生成失败，请稍后再试');
+      setFormError(err instanceof ApiRequestError ? err.message : t('admin.invites.createFailed'));
     } finally {
       setCreating(false);
     }
@@ -520,11 +554,11 @@ function InvitesTab(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <form onSubmit={onSubmit} className="rounded-xl border border-line bg-surface p-5" noValidate>
-        <h2 className="text-sm font-semibold text-fg">生成邀请码</h2>
-        <p className="mt-1 text-[13px] text-fg-muted">两项都留空 = 只能使用 1 次、永不过期。</p>
+        <h2 className="text-sm font-semibold text-fg">{t('admin.invites.title')}</h2>
+        <p className="mt-1 text-[13px] text-fg-muted">{t('admin.invites.hint')}</p>
 
         <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-start">
-          <Field id="maxUses" label="可用次数（可选）" error={fieldErrors.maxUses}>
+          <Field id="maxUses" label={t('admin.invites.maxUses')} error={fieldErrors.maxUses}>
             <input
               id="maxUses"
               type="text"
@@ -537,13 +571,13 @@ function InvitesTab(): React.JSX.Element {
               aria-describedby={fieldErrors.maxUses ? 'maxUses-error' : undefined}
             />
           </Field>
-          <Field id="expiresInDays" label="有效天数（可选）" error={fieldErrors.expiresInDays}>
+          <Field id="expiresInDays" label={t('admin.invites.expiresInDays')} error={fieldErrors.expiresInDays}>
             <input
               id="expiresInDays"
               type="text"
               inputMode="numeric"
               className={inputClass}
-              placeholder="不过期"
+              placeholder={t('admin.invites.neverExpires')}
               value={expiresInDays}
               onChange={(e) => setExpiresInDays(e.target.value)}
               aria-invalid={fieldErrors.expiresInDays ? true : undefined}
@@ -556,7 +590,7 @@ function InvitesTab(): React.JSX.Element {
           <FormAlert message={formError} />
           <button type="submit" className={buttonClass('primary', 'sm:self-start')} disabled={creating}>
             <Plus className="h-4 w-4" aria-hidden />
-            {creating ? '生成中…' : '生成邀请码'}
+            {creating ? t('admin.invites.creating') : t('admin.invites.create')}
           </button>
         </div>
 
@@ -565,7 +599,7 @@ function InvitesTab(): React.JSX.Element {
 
       <Section loading={loading} error={error} onRetry={reload}>
         {data && data.invites.length === 0 ? (
-          <EmptyState title="还没有邀请码" hint="用上面的表单生成第一个。" />
+          <EmptyState title={t('admin.invites.empty')} hint={t('admin.invites.emptyHint')} />
         ) : (
           data && <InviteList invites={data.invites} />
         )}
@@ -575,6 +609,7 @@ function InvitesTab(): React.JSX.Element {
 }
 
 function CreatedInvite({ invite }: { invite: Invite }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   async function copy(): Promise<void> {
@@ -590,24 +625,25 @@ function CreatedInvite({ invite }: { invite: Invite }): React.JSX.Element {
 
   return (
     <div className="mt-4 rounded-lg border border-line bg-surface-2 p-4">
-      <p className="text-[13px] text-fg-muted">新邀请码（只显示这一次，请立即复制保存）</p>
+      <p className="text-[13px] text-fg-muted">{t('admin.invites.newCode')}</p>
       <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
         <code className="select-all break-all rounded-md bg-surface px-3 py-2 font-mono text-sm text-fg">
           {invite.code}
         </code>
         <button type="button" onClick={() => void copy()} className={buttonClass('secondary', 'sm:shrink-0')}>
           {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
-          {copied ? '已复制' : '复制'}
+          {copied ? t('admin.copied') : t('admin.copy')}
         </button>
       </div>
       <p className="mt-2 text-[12px] text-fg-subtle">
-        可用 {invite.maxUses} 次 · {formatExpiry(invite.expiresAt)}
+        {t('admin.invites.usesLine', { n: invite.maxUses, expiry: formatExpiry(invite.expiresAt, Date.now(), lang) })}
       </p>
     </div>
   );
 }
 
 function InviteList({ invites }: { invites: Invite[] }): React.JSX.Element {
+  const { lang, t } = useI18n();
   return (
     <>
       {/* 窄屏卡片，宽屏表格（issue：375px 不许横向滚动） */}
@@ -616,13 +652,13 @@ function InviteList({ invites }: { invites: Invite[] }): React.JSX.Element {
           <li key={invite.id} className="rounded-xl border border-line bg-surface p-4">
             <code className="break-all font-mono text-sm text-fg">{invite.code}</code>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
-              <dt className="text-fg-muted">已用 / 上限</dt>
+              <dt className="text-fg-muted">{t('admin.invites.colUses')}</dt>
               <dd className="text-right font-medium tabular-nums text-fg">
                 {invite.usedCount} / {invite.maxUses}
               </dd>
-              <dt className="text-fg-muted">过期</dt>
-              <dd className="text-right text-fg">{formatExpiry(invite.expiresAt)}</dd>
-              <dt className="text-fg-muted">状态</dt>
+              <dt className="text-fg-muted">{t('admin.invites.expiryShort')}</dt>
+              <dd className="text-right text-fg">{formatExpiry(invite.expiresAt, Date.now(), lang)}</dd>
+              <dt className="text-fg-muted">{t('admin.invites.colStatus')}</dt>
               <dd className="text-right">
                 <UsableBadge usable={isInviteUsable(invite)} />
               </dd>
@@ -635,10 +671,10 @@ function InviteList({ invites }: { invites: Invite[] }): React.JSX.Element {
         <table className="w-full border-collapse text-sm">
           <thead className="bg-surface-2 text-left text-[13px] text-fg-muted">
             <tr>
-              <th scope="col" className="px-4 py-2.5 font-medium">码</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">已用 / 上限</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">过期时间</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">状态</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.invites.colCode')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.invites.colUses')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.invites.colExpiry')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.invites.colStatus')}</th>
             </tr>
           </thead>
           <tbody>
@@ -648,7 +684,7 @@ function InviteList({ invites }: { invites: Invite[] }): React.JSX.Element {
                 <td className="px-4 py-2.5 tabular-nums text-fg">
                   {invite.usedCount} / {invite.maxUses}
                 </td>
-                <td className="px-4 py-2.5 text-fg">{formatExpiry(invite.expiresAt)}</td>
+                <td className="px-4 py-2.5 text-fg">{formatExpiry(invite.expiresAt, Date.now(), lang)}</td>
                 <td className="px-4 py-2.5">
                   <UsableBadge usable={isInviteUsable(invite)} />
                 </td>
@@ -669,6 +705,7 @@ function UsableBadge({ usable }: { usable: boolean }): React.JSX.Element {
 // ---------- 用户 ----------
 
 function UsersTab(): React.JSX.Element {
+  const { t } = useI18n();
   const { data, loading, error, reload } = useFetch(() => adminApi.users());
   // 保存成功的提示放在这一层：列表刷新会卸载编辑器，「已保存」写在编辑器里会被立刻清掉。
   const [notice, setNotice] = useState<string>();
@@ -682,13 +719,13 @@ function UsersTab(): React.JSX.Element {
       ) : null}
       <Section loading={loading} error={error} onRetry={reload}>
         {data && data.users.length === 0 ? (
-          <EmptyState title="还没有用户" hint="用邀请码注册后就会出现在这里。" />
+          <EmptyState title={t('admin.users.empty')} hint={t('admin.users.emptyHint')} />
         ) : (
           data && (
             <UserList
               users={data.users}
               onSaved={(email) => {
-                setNotice(`已保存 ${email} 的限制`);
+                setNotice(t('admin.users.savedLimits', { email }));
                 reload();
               }}
             />
@@ -704,25 +741,27 @@ function UsersTab(): React.JSX.Element {
  * 限制为空 = 用全站默认；「编辑」展开一行表单，「恢复默认」把三项清成 NULL。
  */
 function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: string) => void }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [editingId, setEditingId] = useState<number | null>(null);
   const editingUser = users.find((user) => user.id === editingId) ?? null;
   const editing = (id: number): boolean => editingId === id;
+  const dateLocale = lang === 'en' ? 'en-US' : 'zh-CN';
 
   return (
     <>
-      <p className="mb-3 text-[13px] text-fg-subtle">
-        限制为空 = 用全站默认。「编辑」可以按用户调并发上限、每分钟提交次数、每日 token 额度（压测单账号时用）。
-      </p>
+      <p className="mb-3 text-[13px] text-fg-subtle">{t('admin.users.limitsHint')}</p>
 
       <ul className="flex flex-col gap-3 sm:hidden">
         {users.map((user) => (
           <li key={user.id} className="rounded-xl border border-line bg-surface p-4">
             <p className="break-anywhere text-sm font-medium text-fg">{user.email}</p>
             <p className="mt-1 text-[13px] text-fg-muted">
-              {user.role === 'admin' ? '管理员' : '普通用户'} ·{' '}
-              {new Date(user.createdAt).toLocaleDateString('zh-CN')} 注册
+              {user.role === 'admin' ? t('admin.users.admin') : t('admin.users.member')} ·{' '}
+              {t('admin.users.registeredOn', { date: new Date(user.createdAt).toLocaleDateString(dateLocale) })}
             </p>
-            <p className="mt-1.5 text-[13px] text-fg-muted">限制：{formatUserLimits(user.limits)}</p>
+            <p className="mt-1.5 text-[13px] text-fg-muted">
+              {t('admin.users.limitsLine', { value: formatUserLimits(user.limits, lang) })}
+            </p>
             <button
               type="button"
               onClick={() => setEditingId(editing(user.id) ? null : user.id)}
@@ -730,7 +769,7 @@ function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: str
               aria-expanded={editing(user.id)}
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden />
-              {editing(user.id) ? '收起' : '编辑限制'}
+              {editing(user.id) ? t('admin.collapse') : t('admin.users.editLimits')}
             </button>
           </li>
         ))}
@@ -741,12 +780,12 @@ function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: str
           <thead className="bg-surface-2 text-left text-[13px] text-fg-muted">
             <tr>
               <th scope="col" className="px-4 py-2.5 font-medium">ID</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">邮箱</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">角色</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">限制</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">注册时间</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.users.colEmail')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.users.colRole')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.users.colLimits')}</th>
+              <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.users.colCreated')}</th>
               <th scope="col" className="px-4 py-2.5 font-medium">
-                <span className="sr-only">操作</span>
+                <span className="sr-only">{t('admin.users.colActions')}</span>
               </th>
             </tr>
           </thead>
@@ -755,10 +794,10 @@ function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: str
               <tr key={user.id} className="border-t border-line">
                 <td className="px-4 py-2.5 tabular-nums text-fg-muted">{user.id}</td>
                 <td className="px-4 py-2.5 text-fg">{user.email}</td>
-                <td className="px-4 py-2.5 text-fg">{user.role === 'admin' ? '管理员' : '普通用户'}</td>
-                <td className="px-4 py-2.5 text-fg-muted">{formatUserLimits(user.limits)}</td>
+                <td className="px-4 py-2.5 text-fg">{user.role === 'admin' ? t('admin.users.admin') : t('admin.users.member')}</td>
+                <td className="px-4 py-2.5 text-fg-muted">{formatUserLimits(user.limits, lang)}</td>
                 <td className="px-4 py-2.5 text-fg-muted">
-                  {new Date(user.createdAt).toLocaleString('zh-CN')}
+                  {new Date(user.createdAt).toLocaleString(dateLocale)}
                 </td>
                 <td className="px-4 py-2.5 text-right">
                   <button
@@ -767,7 +806,7 @@ function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: str
                     className={buttonClass('ghost', 'px-3 py-1.5 text-[13px]')}
                     aria-expanded={editing(user.id)}
                   >
-                    {editing(user.id) ? '收起' : '编辑'}
+                    {editing(user.id) ? t('admin.collapse') : t('admin.users.edit')}
                   </button>
                 </td>
               </tr>
@@ -780,7 +819,8 @@ function UserList({ users, onSaved }: { users: AdminUser[]; onSaved: (email: str
       {editingUser ? (
         <div className="mt-4 rounded-xl border border-line bg-surface p-4">
           <p className="mb-3 text-[13px] text-fg-muted">
-            正在编辑：<span className="break-anywhere font-medium text-fg">{editingUser.email}</span>
+            {t('admin.users.editing')}
+            <span className="break-anywhere font-medium text-fg">{editingUser.email}</span>
           </p>
           <UserLimitsEditor
             // key：换一个用户编辑时必须重新初始化输入框（否则会带着上一个用户的值）
@@ -809,6 +849,7 @@ function UserLimitsEditor({
   onSaved: () => void;
   onClose: () => void;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [values, setValues] = useState<UserLimitsFormValues>(() => toUserLimitsFormValues(user.limits));
   const [errors, setErrors] = useState<UserLimitsFormErrors>({});
   const [formError, setFormError] = useState<string>();
@@ -826,7 +867,7 @@ function UserLimitsEditor({
       // 成功提示由 UsersTab 显示（列表刷新会卸载本组件，写在这里会被立刻清掉）
       onSaved();
     } catch (err) {
-      setFormError(err instanceof ApiRequestError ? err.message : '保存失败，请稍后再试');
+      setFormError(err instanceof ApiRequestError ? err.message : t('admin.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -834,12 +875,12 @@ function UserLimitsEditor({
 
   function onSubmit(e: FormEvent): void {
     e.preventDefault();
-    const next = validateUserLimitsForm(values);
+    const next = validateUserLimitsForm(values, lang);
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     const payload = diffUserLimitsInput(values, initial);
     if (Object.keys(payload).length === 0) {
-      setHint('没有改动');
+      setHint(t('admin.limits.unchanged'));
       return;
     }
     void save(payload);
@@ -861,7 +902,7 @@ function UserLimitsEditor({
           inputMode="numeric"
           className={inputClass}
           value={values[key]}
-          placeholder="默认"
+          placeholder={t('admin.limits.placeholder')}
           onChange={(e) => setValues((prev) => ({ ...prev, [key]: e.target.value }))}
           aria-invalid={errors[key] ? true : undefined}
           aria-describedby={errors[key] ? `${id}-error` : `${id}-hint`}
@@ -873,9 +914,21 @@ function UserLimitsEditor({
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-3">
-        {renderField('maxRunning', '并发上限', `同时进行中的任务数；留空 = 默认（${LIMITS.maxRunningPerUser}）`)}
-        {renderField('submitsPerMinute', '每分钟提交', `留空 = 默认（${LIMITS.submitsPerMinute}）`)}
-        {renderField('dailyTokenBudget', '每日 token 额度', '留空 = 按部署配置的默认；单位 token')}
+        {renderField(
+          'maxRunning',
+          t('admin.limits.maxRunning'),
+          t('admin.limits.maxRunningHint', { n: LIMITS.maxRunningPerUser }),
+        )}
+        {renderField(
+          'submitsPerMinute',
+          t('admin.limits.submitsPerMinute'),
+          t('admin.limits.submitsPerMinuteHint', { n: LIMITS.submitsPerMinute }),
+        )}
+        {renderField(
+          'dailyTokenBudget',
+          t('admin.limits.dailyTokenBudget'),
+          t('admin.limits.dailyTokenBudgetHint'),
+        )}
       </div>
       <FormAlert message={formError} />
       {hint ? (
@@ -886,7 +939,7 @@ function UserLimitsEditor({
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={buttonClass('primary', 'px-3.5 py-2 text-[13px]')} disabled={saving}>
           <Save className="h-3.5 w-3.5" aria-hidden />
-          {saving ? '保存中…' : '保存'}
+          {saving ? t('admin.saving') : t('admin.save')}
         </button>
         <button
           type="button"
@@ -895,7 +948,7 @@ function UserLimitsEditor({
           disabled={saving}
         >
           <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-          恢复默认
+          {t('admin.limits.restore')}
         </button>
         <button
           type="button"
@@ -903,11 +956,11 @@ function UserLimitsEditor({
           className={buttonClass('ghost', 'px-3.5 py-2 text-[13px]')}
           disabled={saving}
         >
-          关闭
+          {t('admin.close')}
         </button>
       </div>
       <p className="text-[12px] text-fg-subtle">
-        合法值：1 ~ {USER_LIMIT_MAX.toLocaleString('zh-CN')} 的整数；留空 = 恢复该项的默认。
+        {t('admin.limits.validRange', { max: formatCount(USER_LIMIT_MAX, lang) })}
       </p>
     </form>
   );
@@ -931,6 +984,7 @@ const TASKS_PAGE_SIZE = 20;
  * 重活面板」这些跨表格与卡片的关注点需要一处管理。
  */
 function TasksTab(): React.JSX.Element {
+  const { lang, t } = useI18n();
   const [status, setStatus] = useState<string>('');
   /** 已加载的任务（跨页累加）。 */
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -958,11 +1012,11 @@ function TasksTab(): React.JSX.Element {
       setAppendToken(0);
     } catch (cause) {
       if (signal.cancelled) return;
-      setError(cause instanceof ApiRequestError ? cause.message : '加载失败，请稍后再试');
+      setError(cause instanceof ApiRequestError ? cause.message : t('admin.loadFailed'));
     } finally {
       if (!signal.cancelled) setLoading(false);
     }
-  }, [status]);
+  }, [status, t]);
 
   useEffect(() => {
     const signal = { cancelled: false };
@@ -987,11 +1041,11 @@ function TasksTab(): React.JSX.Element {
       setCursor(res.nextCursor ?? null);
       setAppendToken((n) => n + 1);
     } catch (cause) {
-      setError(cause instanceof ApiRequestError ? cause.message : '加载更多失败，请稍后再试');
+      setError(cause instanceof ApiRequestError ? cause.message : t('admin.loadMoreFailed'));
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, loadingMore, status]);
+  }, [cursor, loadingMore, status, t]);
 
   const toggleOps = useCallback((taskId: string): void => {
     // 同一时间只展开一个：点同一个就收起，点别的就换过去
@@ -999,12 +1053,13 @@ function TasksTab(): React.JSX.Element {
   }, []);
 
   const hasMore = cursor !== null;
+  const dateLocale = lang === 'en' ? 'en-US' : 'zh-CN';
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="taskStatus" className="text-[13px] text-fg-muted">
-          按状态筛选
+          {t('admin.tasks.filterLabel')}
         </label>
         <select
           id="taskStatus"
@@ -1012,7 +1067,7 @@ function TasksTab(): React.JSX.Element {
           onChange={(e) => setStatus(e.target.value)}
           className="rounded-lg border border-line bg-surface px-3 py-2 text-sm text-fg outline-none focus:border-fg/40 focus:ring-2 focus:ring-fg/10"
         >
-          {ADMIN_TASK_FILTERS.map((item) => (
+          {adminTaskFilters(lang).map((item) => (
             <option key={item.value} value={item.value}>
               {item.label}
             </option>
@@ -1025,12 +1080,13 @@ function TasksTab(): React.JSX.Element {
           disabled={loading || loadingMore}
         >
           <RefreshCw className="h-4 w-4" aria-hidden />
-          刷新
+          {t('admin.refresh')}
         </button>
         {/* issue #38：已显示 N 条 / 还有更多 */}
         {tasks.length > 0 ? (
           <span className="text-[13px] text-fg-subtle tabular-nums" role="status">
-            已显示 {tasks.length} 条{hasMore ? ' · 还有更多' : ' · 已到底'}
+            {t('admin.tasks.showingCount', { n: formatCount(tasks.length, lang) })}
+            {hasMore ? t('admin.tasks.moreAvailable') : t('admin.tasks.allLoaded')}
           </span>
         ) : null}
       </div>
@@ -1043,15 +1099,15 @@ function TasksTab(): React.JSX.Element {
           <p className="break-anywhere">{error}</p>
           <button type="button" onClick={() => void loadFirstPage({ cancelled: false })} className={buttonClass('secondary', 'mt-3')}>
             <RefreshCw className="h-4 w-4" aria-hidden />
-            重试
+            {t('admin.retry')}
           </button>
         </div>
       ) : null}
 
       {!loading && !error && tasks.length === 0 ? (
         <EmptyState
-          title={status ? '这个状态下没有任务' : '还没有任务'}
-          hint={status ? '换个状态试试。' : '用户在工作台提交任务后会出现在这里。'}
+          title={status ? t('admin.tasks.emptyFiltered') : t('admin.tasks.empty')}
+          hint={status ? t('admin.tasks.emptyFilteredHint') : t('admin.tasks.emptyHint')}
         />
       ) : null}
 
@@ -1062,6 +1118,7 @@ function TasksTab(): React.JSX.Element {
             expandedId={expandedId}
             onToggleOps={toggleOps}
             appendToken={appendToken}
+            dateLocale={dateLocale}
           />
 
           {/* 加载更多：只在有下一页时出现；加载中禁用 + 文案变化，不做整页骨架 */}
@@ -1074,11 +1131,13 @@ function TasksTab(): React.JSX.Element {
                 className={buttonClass('secondary', 'admin-load-more px-4 py-2 text-[13px]')}
                 aria-busy={loadingMore}
               >
-                {loadingMore ? '加载中…' : '加载更多'}
+                {loadingMore ? t('admin.loadingShort') : t('admin.tasks.loadMore')}
               </button>
             </div>
           ) : (
-            <p className="pt-1 text-center text-[12px] text-fg-subtle">已经到底了（共 {tasks.length} 条）</p>
+            <p className="pt-1 text-center text-[12px] text-fg-subtle">
+              {t('admin.tasks.reachedEnd', { n: formatCount(tasks.length, lang) })}
+            </p>
           )}
         </>
       ) : null}
@@ -1134,15 +1193,16 @@ function TaskOpsPanel({ task, ops, loading, error }: {
   loading: boolean;
   error?: string;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   return (
     <div
       id={`ops-panel-${task.id}`}
       role="region"
-      aria-label={`任务 ${task.id} 的重活记录`}
+      aria-label={t('admin.tasks.opsPanelLabel', { id: task.id })}
       className="max-h-[18rem] overflow-auto border-t border-line bg-surface-2/60 px-4 py-3"
     >
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="text-[13px] font-medium text-fg">重活记录</h3>
+        <h3 className="text-[13px] font-medium text-fg">{t('admin.tasks.opsPanelTitle')}</h3>
         <code className="break-all font-mono text-[11px] text-fg-subtle">{task.id}</code>
       </div>
       {loading ? (
@@ -1153,15 +1213,19 @@ function TaskOpsPanel({ task, ops, loading, error }: {
         </div>
       ) : null}
       {error ? <p className="text-[12px] text-danger">{error}</p> : null}
-      {ops && ops.length === 0 ? <p className="text-[12px] text-fg-subtle">这个任务没有记录到重活。</p> : null}
+      {ops && ops.length === 0 ? <p className="text-[12px] text-fg-subtle">{t('admin.tasks.opsEmpty')}</p> : null}
       {ops && ops.length > 0 ? (
         <ul className="flex flex-col gap-1">
           {ops.map((op) => (
             <li key={op.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] text-fg-muted">
-              <span className={op.ok ? 'text-fg' : 'text-danger'}>{OP_KIND_LABELS[op.kind] ?? op.kind}</span>
+              <span className={op.ok ? 'text-fg' : 'text-danger'}>{opKindLabel(op.kind, lang)}</span>
               <span className="tabular-nums whitespace-nowrap">CPU {formatCpuMs(op.cpuMs)}</span>
-              <span className="tabular-nums whitespace-nowrap">峰值 {formatBytes(op.memPeakBytes)}</span>
-              <span className="tabular-nums whitespace-nowrap">用时 {formatCpuMs(op.wallMs)}</span>
+              <span className="tabular-nums whitespace-nowrap">
+                {t('admin.tasks.opMem', { value: formatBytes(op.memPeakBytes) })}
+              </span>
+              <span className="tabular-nums whitespace-nowrap">
+                {t('admin.tasks.opWall', { value: formatCpuMs(op.wallMs) })}
+              </span>
               {op.detail ? <span className="break-anywhere text-fg-subtle">{op.detail}</span> : null}
             </li>
           ))}
@@ -1207,12 +1271,16 @@ function TaskList({
   expandedId,
   onToggleOps,
   appendToken,
+  dateLocale,
 }: {
   tasks: Task[];
   expandedId: string | null;
   onToggleOps: (taskId: string) => void;
   appendToken: number;
+  /** 日期格式的 locale（英文界面用 en-US）。 */
+  dateLocale: string;
 }): React.JSX.Element {
+  const { lang, t } = useI18n();
   /**
    * 每行的 ops 缓存：`undefined` = 还没请求，`null` = 请求中，数组 = 已有结果。
    * 放在 TaskList 一层，切展开目标时不用重新请求已经拿过的任务。
@@ -1250,12 +1318,12 @@ function TaskList({
         .catch((cause: unknown) => {
           setOpsCache((now) => ({
             ...now,
-            [taskId]: { ops: null, loading: false, error: cause instanceof ApiRequestError ? cause.message : '无法加载重活记录' },
+            [taskId]: { ops: null, loading: false, error: cause instanceof ApiRequestError ? cause.message : t('admin.tasks.opsLoadFailed') },
           }));
         });
       return { ...prev, [taskId]: { ops: null, loading: true } };
     });
-  }, []);
+  }, [t]);
 
   const handleToggle = (taskId: string): void => {
     const willOpen = expandedId !== taskId;
@@ -1285,11 +1353,15 @@ function TaskList({
                 </div>
                 <p className="mt-2 break-anywhere text-sm text-fg">{task.prompt}</p>
                 <p className="mt-1.5 text-[12px] text-fg-subtle">
-                  {task.type} · {new Date(task.createdAt).toLocaleString('zh-CN')} · token {task.tokensIn + task.tokensOut}
+                  {task.type} · {new Date(task.createdAt).toLocaleString(dateLocale)} · token {task.tokensIn + task.tokensOut}
                 </p>
                 <p className="mt-1 text-[12px] text-fg-subtle">
-                  沙箱 {formatCpuMs(task.sandboxCpuMs)} agent · {formatCpuMs(task.sandboxVerifyCpuMs)} 验收 · 峰值{' '}
-                  {formatBytes(task.sandboxMemPeakBytes)} · 用时 {formatCpuMs(task.sandboxWallMs)}
+                  {t('admin.tasks.sandboxLine', {
+                    agent: formatCpuMs(task.sandboxCpuMs),
+                    verify: formatCpuMs(task.sandboxVerifyCpuMs),
+                    mem: formatBytes(task.sandboxMemPeakBytes),
+                    wall: formatCpuMs(task.sandboxWallMs),
+                  })}
                 </p>
                 <button
                   type="button"
@@ -1298,7 +1370,11 @@ function TaskList({
                   aria-controls={open ? `ops-panel-${task.id}` : undefined}
                   onClick={() => handleToggle(task.id)}
                 >
-                  {open ? '收起重活' : entry?.ops === null || entry?.ops === undefined ? '展开重活' : `${entry.ops.length} 条重活`}
+                  {open
+                    ? t('admin.tasks.collapseOps')
+                    : entry?.ops === null || entry?.ops === undefined
+                      ? t('admin.tasks.expandOps')
+                      : t('admin.tasks.opsCountLong', { n: formatCount(entry.ops.length, lang) })}
                 </button>
               </div>
               {/* issue #38：面板在全宽容器里展开（grid-rows 过渡，不动 height） */}
@@ -1327,16 +1403,16 @@ function TaskList({
         <table className="admin-tasks-table w-full table-fixed border-collapse text-sm">
           <thead className="bg-surface-2 text-left text-[13px] text-fg-muted">
             <tr>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.task}`}>任务</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.status}`}>状态</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.type}`}>类型</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium tabular-nums ${TASK_COL_WIDTHS.tokens}`}>tokens</th>
-              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuAgent}`} title="agent 阶段 CPU（写代码、等模型）">CPU agent</th>
-              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuVerify}`} title="验收阶段 CPU（截图 / 转 PDF / 渲染）">CPU 验收</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.mem}`} title="cgroup memory.peak">内存峰值</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.wall}`} title="任务 wall time">用时</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.created}`}>创建时间</th>
-              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.ops}`} title="每一次重活的实测占用（issue #115）">重活</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.task}`}>{t('admin.tasks.colTask')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.status}`}>{t('admin.tasks.colStatus')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.type}`}>{t('admin.tasks.colType')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium tabular-nums ${TASK_COL_WIDTHS.tokens}`}>{t('admin.tasks.colTokens')}</th>
+              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuAgent}`} title={t('admin.tasks.cpuAgentTitle')}>CPU agent</th>
+              <th scope="col" className={`whitespace-nowrap px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.cpuVerify}`} title={t('admin.tasks.cpuVerifyTitle')}>{t('admin.tasks.colCpuVerify')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.mem}`} title="cgroup memory.peak">{t('admin.tasks.colMem')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.wall}`} title={t('admin.tasks.wallTitle')}>{t('admin.tasks.colWall')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.created}`}>{t('admin.tasks.colCreated')}</th>
+              <th scope="col" className={`px-3 py-2.5 font-medium ${TASK_COL_WIDTHS.ops}`} title={t('admin.tasks.colOpsTitle')}>{t('admin.tasks.colOps')}</th>
             </tr>
           </thead>
           <tbody>
@@ -1359,7 +1435,7 @@ function TaskList({
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxVerifyCpuMs)}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatBytes(task.sandboxMemPeakBytes)}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-fg-muted">{formatCpuMs(task.sandboxWallMs)}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{new Date(task.createdAt).toLocaleString('zh-CN')}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-fg-muted">{new Date(task.createdAt).toLocaleString(dateLocale)}</td>
                     {/* 「重活」列只放按钮：记录不在这里铺开（issue #38） */}
                     <td className="px-3 py-2.5">
                       <button
@@ -1370,7 +1446,11 @@ function TaskList({
                         onClick={() => handleToggle(task.id)}
                       >
                         <span className="whitespace-nowrap">
-                          {open ? '收起' : entry?.ops === null || entry?.ops === undefined ? '展开' : `${entry.ops.length} 条`}
+                          {open
+                            ? t('admin.collapse')
+                            : entry?.ops === null || entry?.ops === undefined
+                              ? t('admin.expand')
+                              : t('admin.tasks.opsCount', { n: formatCount(entry.ops.length, lang) })}
                         </span>
                       </button>
                     </td>
