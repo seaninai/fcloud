@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.8.0 — 2026-12-13
+
+### 中文
+- **英文界面全面完成**：
+  - 首页作品墙和工作台模板里的 20 个示例网站都有了英文版（`index.en.html`）。英文界面点开就是英文网站，封面图也换成了英文页面的截图（`<id>.en.webp`）。中文界面不变。
+  - FinalCheck 验收清单的每一项（展开后的明细）、验收失败原因都显示英文。
+  - 管理后台（用户、任务、系统页）全部英文化，加了中英切换。
+- 新增 `scripts/template-shots-en.mjs`：给英文示例站截封面，截图时检查页面没有残留中文、没有报错。
+- CI：把 `printf … | grep -q` 换成 here-string，修掉 `pipefail` 下 grep 提前退出导致的偶发 Broken pipe 失败。
+
+### English
+- **English UI is now complete**:
+  - All 20 demo sites in the landing gallery and the workbench templates have English versions (`index.en.html`). In the English UI they open in English, with covers taken from the English pages (`<id>.en.webp`). The Chinese UI is unchanged.
+  - Every FinalCheck item (the expanded details) and every verification failure reason is shown in English.
+  - The admin console (users, tasks, system) is fully translated and has a language switch.
+- Added `scripts/template-shots-en.mjs`, which captures covers for the English demo sites and checks that each page has no leftover Chinese text and no errors.
+- CI: replaced `printf … | grep -q` with here-strings, fixing intermittent Broken pipe failures under `pipefail` when grep exits early.
+
 ## 3.7.1 — 2026-12-13
 
 ### 中文

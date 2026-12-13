@@ -13,6 +13,7 @@ import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, recentTemplates, rememberTemplate, searchTemplates, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { localizeServerText } from './server-text.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
+import { localizedCover, localizedDemoUrl } from './template-demos-en.js';
 import { applyTemplateFields, templateFields, type TemplateField } from './template-fields.js';
 import type { ProgressConnection } from './progress.js';
 import { planTimelineWindow } from './timeline-window.js';
@@ -1220,11 +1221,12 @@ export function KindIcon({ kind, size = 15 }: { kind: TemplateKind; size?: numbe
 
 /** 有真实封面就显示；没有封面或加载失败时，用配色和版式示意。 */
 function Thumb({ template }: { template: Template }): React.JSX.Element {
+  const { lang } = useI18n();
   const [broken, setBroken] = useState(false);
   if (template.image && !broken) {
     return (
       <div className={`wb-tthumb shot${template.aspect === 'portrait' ? ' portrait' : ''}`} style={{ background: template.palette[0] }} aria-hidden>
-        <img src={template.image} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
+        <img src={localizedCover(template.image, lang)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
       </div>
     );
   }
@@ -1331,7 +1333,7 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
                 <small>{templateDesc(template, lang)}</small>
               </button>
               {template.demoUrl ? (
-                <a className="wb-tdemo" href={template.demoUrl} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
+                <a className="wb-tdemo" href={localizedDemoUrl(template.demoUrl, lang)} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
                   {t('templates.demo')} <span aria-hidden>↗</span>
                 </a>
               ) : TEMPLATE_VIDEO_DEMOS.has(template.id) ? (
@@ -1339,7 +1341,7 @@ export function TemplatePicker({ kind, onKind, onChoose, onClose }: {
                   {t('templates.demo')} <span aria-hidden>▶</span>
                 </button>
               ) : TEMPLATE_DEMOS.has(template.id) && (
-                <a className="wb-tdemo" href={`/templates/${template.id}/`} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
+                <a className="wb-tdemo" href={localizedDemoUrl(`/templates/${template.id}/`, lang)} target="_blank" rel="noopener noreferrer" aria-label={t('templates.demoNew', { name: templateName(template, lang) })}>
                   {t('templates.demo')} <span aria-hidden>↗</span>
                 </a>
               )}
