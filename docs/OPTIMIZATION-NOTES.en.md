@@ -411,6 +411,55 @@ With the model-call queue on, I re-ran the same 14- and 20-task experiment:
 
 ---
 
+## 10. Letting the model read uploaded files (v3.7.0 → v3.7.1)
+
+**Symptom**
+- When a user uploaded a PDF or Word file in chat, the model only got the filename. It replied that it couldn't see the content, or asked the user to describe it.
+- Tasks (building a site, writing a document) never saw attachments at all. "Build a site from the menu I uploaded" left the agent to make things up.
+
+**Investigation**
+- Uploading already worked: the browser uploads directly to object storage with a presigned URL, and a MySQL `uploads` table holds the metadata.
+- On the chat side (`chat-attachments.ts`), only **images** were signed and passed to the model as `image_url`. Every other type got a one-line note saying its content wasn't provided.
+- The worker never queried the `uploads` table, so the files were never in the sandbox.
+
+**Root cause**
+The upload pipeline stopped at storage and never handed files to the model. Chat had no document-to-text step, and tasks had no step that copied files into the sandbox.
+
+**Fix**
+- **Chat**: a new `api/src/file-text.ts` converts documents to text in the api and sends that text with the user's message.
+  - txt / md / csv / json are decoded as UTF-8, falling back to GB18030, which is common for files saved in Windows Notepad.
+  - docx / xlsx / pptx are XML files inside a zip. A ~50-line zip reader built on `node:zlib` handles them, with no third-party dependency.
+  - PDFs go through unpdf (a dependency-free build of pdf.js). Zip archives are listed by filename only.
+- **Resource limits** (the api container has 256 Mi):
+  - A HEAD request gets the real object size first, and anything over 10 MB isn't downloaded.
+  - Parsing is serialised (one file at a time), PDFs are capped at 60 pages, and zip entries are capped at 30 MB uncompressed to guard against zip bombs.
+  - Each file contributes at most 15,000 characters and a turn at most 30,000. The model is told when it only sees the beginning.
+- **Follow-ups**: documents from earlier messages are included too (up to 4). Parsed text is cached in Redis by uploadId for 7 days; uploads are immutable, so there's no need to download and parse them again every turn.
+- **Tasks**: the worker looks up the conversation's attachments and writes them to `/workspace/.fcloud/uploads/` in the sandbox (up to 20 files / 150 MB), then appends their paths and how to open them to the task brief.
+  - Because they live under `.fcloud/`, they are never published as output.
+  - `.fcloud/uploads` is excluded from the source archive and re-staged each round, so large files don't bloat it.
+- **Prompt injection**: both the chat model and the agent are told explicitly that file content is data, not instructions.
+- **v3.7.1**: in the production test, the agent followed the hint and converted the Word file with `soffice --convert-to txt:Text`, and every Chinese character came out as `????`. The sandbox has no locale set, so LibreOffice wrote ASCII. The hint now uses `txt:Text (encoded):UTF8`, and the CSV filter includes `76` (UTF-8).
+
+**Results** (production test, single conversation)
+
+| | Before | After |
+|---|---|---|
+| Chat answering 4 facts that exist only in the files (price, passphrase, opening hours, code word) | Couldn't read them | 4/4 correct |
+| Follow-up still sees earlier uploads | No | Yes (log shows `documents: 2`) |
+| Task builds a site from the files | No access | All content taken from the files; FinalCheck 9/9 passed |
+| Attachments published with the site | — | No (`.fcloud/uploads/…` returns 404) |
+| api memory after parsing | 43 Mi | 50 Mi |
+| soffice converting a Chinese Word file in the sandbox | `????` | Correct (v3.7.1) |
+
+**Lessons learned**
+- A feature that exists isn't necessarily wired end to end. Upload, storage and metadata were all in place; only the final hand-off to the model was missing, and to users that looked like "can't upload files". When debugging, follow the data all the way to where it's consumed.
+- Handling user files in a small-memory process: **check the real size before downloading** (a client-declared size can't be trusted), **serialise** the work, **cap decompressed size**, and **truncate output and say so**.
+- Skip the dependency when the standard library is enough: Office files are just zip plus XML, which takes about 50 lines. PDF is complex enough to justify a mature library.
+- Test the commands you put in prompts. "Convert with LibreOffice" looked fine, but in a container without a locale it silently lost every Chinese character.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
