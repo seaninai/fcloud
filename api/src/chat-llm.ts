@@ -5,6 +5,7 @@
 //     拼历史 → 流式拿文本 → 收集 tool_calls（只有 build 一个）→ 结束。
 //   - 必须在 api 进程里跑、**不碰沙箱**，所以零依赖（Node 22 全局 fetch + 手写 SSE 解析）。
 //   - 单条回复有 max tokens 上限（配置项），避免一条消息烧掉预算。
+import { createNoopLlmGate, type LlmGate } from '@fcloud/shared';
 import { BUILD_TYPES, type BuildType } from '@fcloud/shared';
 
 /**
@@ -377,7 +378,24 @@ interface StreamDelta {
  * 跑一次对话回合：流式拿文本、收集 build 调用。
  * 出错抛 ChatLlmError（调用方转成中文短句，原始内容进日志）。
  */
+/**
+ * 模型调用排队（3.5.0）：api 进程里的闸门，启动时由 index.ts 设置；不设 = 不排队（测试 / 本地）。
+ * 对话和起标题走 interactive 泳道：能用为对话预留的名额，任务再多也基本不用等。
+ */
+let chatLlmGate: LlmGate = createNoopLlmGate();
+export function setChatLlmGate(gate: LlmGate): void {
+  chatLlmGate = gate;
+}
+
+/**
+ * 一次对话回合的模型调用。经过模型调用排队；套餐并发超限（400 tier_limit_exceeded / 429）
+ * 时退避重排 —— 这类错误在收到任何正文之前就返回，重发不会重复输出。
+ */
 export async function runChatTurn(opts: ChatCompleteOptions): Promise<ChatTurnOutcome> {
+  return chatLlmGate.run('interactive', () => runChatTurnOnce(opts), opts.signal ? { signal: opts.signal } : {});
+}
+
+async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutcome> {
   const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   // FinalCheck 的口径：不按整回合总时长杀，只杀「连续 N 秒零字节」。思考模型可能
   // 推理很久，但只要还在吐 chunk（正文/reasoning/心跳）就继续等。

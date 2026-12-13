@@ -336,6 +336,57 @@ Real production task: same prompt, before and after.
 
 ---
 
+## 9. Pushing to 14 / 20 concurrent: the bottleneck moves from the server to the model API (v3.4.0 → v3.5.0)
+
+**What I did**
+- v3.4.0: sandbox CPU/memory requests can be overridden with environment variables, so capacity experiments no longer need a release.
+- Experiment: **temporarily** allowed 20 sandboxes with a 25m CPU request each, then ran a round of 14 and a round of 20 tasks. Tasks were submitted one every 5 s; a watchdog would stop submissions if available memory fell below 250 MB or PSI rose above 20%; the repo configuration was restored automatically at the end.
+- This time I also recorded **disk usage** (each sandbox's ephemeral storage and the node's free disk) and **model API errors**.
+
+**Symptom**
+
+| | 14 tasks | 20 tasks |
+|---|---|---|
+| Succeeded | 9 | 11 |
+| **Failed: rejected by the model API** | **5** | **9** |
+| OOM kills / fallbacks | 0 / 0 | 0 / 0 |
+| Lowest available node memory | 836 MB | 1024 MB |
+| Max memory pressure (PSI) | 0.77% | 0.48% |
+| Disk used by all sandboxes | 96 MB | 95 MB |
+
+- Every failed task died on its **first model call** (zero tokens used), with `HTTP 400 tier_limit_exceeded: Plan concurrency limit exceeded (10)`.
+- **The model plan allows at most 10 requests in flight.** When more than 10 tasks called the model at once, the extra calls were rejected; the worker retried twice and then failed the whole task.
+- The server itself still had headroom: no OOM kills, memory pressure below 1%, and under 100 MB of disk (I had worried each sandbox might write 2–4 GB; in practice it was nowhere near that).
+
+**Pitfall: I counted only 429s and missed the 400s**
+- I assumed rate limiting would come back as HTTP 429, the usual convention, so my script only counted 429s and found zero. This gateway actually returns **400 with `tier_limit_exceeded`**.
+- On top of that, on a 400 the client immediately re-sent the request without `stream_options` (a compatibility fallback for gateways that reject that field), so every rejection **hit the limit again right away**.
+- **Lesson learned**: detect rate limiting from the error code **and** the response body, not the status code alone. When counting errors, list every non-2xx response verbatim first, then classify.
+
+**Latent production risk**
+- Since v3.3.1 the sandbox cap has been 10, exactly the plan's limit. Chat messages call the same API, so with 10 tasks running, one more chat message could get a task or that message rejected.
+
+**Fix (v3.5.0: a model-call queue)**
+- **A global slot pool** backed by a Redis ZSET (member = request ID, score = lease expiry). The api (chat) and the worker (tasks) share one pool of 10 slots, matching the plan's limit.
+- **A slot is held only for the seconds a model call takes**: taken just before the call and returned as soon as it completes. Running tools holds no slot, so a dozen or more tasks can take turns on the 10 slots.
+- **Two lanes**: chat (interactive) may use all 10 slots; tasks may use at most 9. **One slot is reserved for chat**, so a user's message never waits behind tasks, however many there are.
+- **It never deadlocks**:
+  - Leases and heartbeats: if a process crashes, its slot expires and is reclaimed.
+  - On a Redis error, or after waiting too long (10 minutes for tasks, 30 s for chat), the call falls back to going straight through.
+- **If the plan still rejects a call** (for example because another program shares the same plan): give the slot back, back off for 2 s, 4 s, … up to 15 s, and queue again, instead of failing the whole task. The client also no longer immediately re-sends without `stream_options`.
+- **Visible to users**: if a call waits more than 2 s, the task's progress shows "waiting for the model…"; otherwise nothing changes.
+- **Observable**: each model call logs `llm_call lane=… wait_ms=… call_ms=…`. That shows how much of a task's time is spent calling the model, which in turn decides how many sandboxes are worth running.
+
+**Results**
+- Not measured yet: re-run the 14- and 20-task rounds with the model-call queue enabled.
+
+**Lessons learned**
+- When you scale, the bottleneck **moves**: first the quota accounting, then the node's CPU requests, then an **external dependency** (the model plan). Adding servers can't lift an external limit; the only options are **queueing**, **rate limiting**, or **upgrading the plan**.
+- For an external resource with a concurrency cap, **client-side throttling** is more reliable than getting rejected and retrying.
+- When several processes share one resource (here the api and the worker), the limiter needs **shared state** (here Redis); separate per-process counters aren't enough.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -346,3 +397,6 @@ Real production task: same prompt, before and after.
 | Run anyway when no token is available | Graceful degradation |
 | Low request, high limit | Resource overcommit (Kubernetes Burstable QoS) |
 | Turn on the switch first, keep the quota, then load-test and scale | Progressive rollout |
+| Queue on our side when an external API caps concurrency | Client-side throttling / distributed semaphore |
+| Reserve a slot for chat that tasks can't use | Priority isolation / bulkhead pattern |
+| After a rejection, wait and retry with waits that double each time | Exponential backoff with jitter |

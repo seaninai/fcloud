@@ -1,3 +1,5 @@
+import { createLlmGate } from '@fcloud/shared';
+import { setChatLlmGate } from './chat-llm.js';
 import { ConfigurationError, loadLocalEnvironment, parseApiConfig } from './config.js';
 import { createMysqlPool } from './mysql.js';
 import { assertProviderAllowed, isFakeChatEnabled } from './fake-chat.js';
@@ -20,6 +22,12 @@ async function main(): Promise<void> {
     : config.webSearch;
   const mysql = createMysqlPool(config.mysqlUrl);
   const redis = getRedis(config.redisUrl);
+  // 3.5.0 模型调用排队：和 worker 共用 Redis 上的名额池；LLM_CONCURRENCY_TOTAL=0 时不生效。
+  setChatLlmGate(createLlmGate(config.llmConcurrency.total > 0 ? redis : null, {
+    total: config.llmConcurrency.total,
+    reservedInteractive: config.llmConcurrency.reservedInteractive,
+    log: (line) => console.log(`[api] ${line}`),
+  }));
   // 路由装配在 server.ts 的 buildServer() 里（issue #97：注册逻辑必须能被接线测试覆盖）。
   // dailyTokenBudgetPerUser 由 config 传给 buildServer —— 之前在这里漏传过一次（#97）。
   const app = buildServer(

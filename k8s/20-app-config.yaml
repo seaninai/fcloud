@@ -40,6 +40,11 @@ data:
   # 改大并发时要同时看节点 CPU allocatable（2 核里常驻服务已 request 约 1281m）和 01-sandbox-quota.yaml。
   # SANDBOX_CPU_REQUEST: "50m"
   # SANDBOX_MEMORY_REQUEST: "64Mi"
+  # 模型调用排队（3.5.0）：模型套餐同时最多 10 个在途请求（超出返回 400 tier_limit_exceeded）。
+  # api（对话）和 worker（任务）共用 Redis 上的名额池；预留 1 个只给对话，任务最多同时 9 个。
+  # 同一套餐若还被别的程序占用，超限的请求会退避重排，不会让任务失败。0 = 关闭。
+  LLM_CONCURRENCY_TOTAL: "10"
+  LLM_CONCURRENCY_RESERVED_INTERACTIVE: "1"
   # 容量不足时的退避与上限（issue #109，不写则用 worker 默认值）：
   #   WORKER_CAPACITY_RETRY_BASE_MS=5000 / WORKER_CAPACITY_RETRY_MAX_MS=30000
   #   WORKER_CAPACITY_MAX_WAIT_MS=1800000（30 分钟，超过才放回 retry 队列）

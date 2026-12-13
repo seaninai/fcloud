@@ -18,6 +18,8 @@ import {
   reconnectWithBackoff,
 } from './queue/reconnect.js';
 import { createOpenAICompatClient } from './llm/openai.js';
+import { gateLlmClient } from './llm/gated.js';
+import { createLlmGate } from '@fcloud/shared';
 import { createFakeLLM } from './llm/fake.js';
 import { createSandboxDriverFromEnv } from './sandbox/index.js';
 import { shouldConsumeAfterReconnect, startInMode, startMissingLlmConfigReporter } from './startup.js';
@@ -68,7 +70,7 @@ const store = createOrExit('对象存储客户端', () => createObjectStore(cfg.
 const queue = createOrExit('RabbitMQ 连接', () => createQueue(cfg.amqp.url, { prefetchTasks: cfg.queue.prefetch }));
 // 模型按 provider 选择（issue #41）：openai（默认）/ fake（仅 NODE_ENV=test）。
 // fake 的准入判定在 llm/provider.ts，这里只做分支，不重复判断环境。
-const llm = cfg.llm.provider.kind === 'fake'
+const rawLlm = cfg.llm.provider.kind === 'fake'
   ? createFakeLLM({ turnDelayMs: cfg.llm.provider.fakeDelayMs })
   : createOpenAICompatClient({
       baseUrl: cfg.llm.baseUrl,
@@ -76,6 +78,13 @@ const llm = cfg.llm.provider.kind === 'fake'
       model: cfg.llm.model,
       maxOutputTokens: cfg.llm.maxOutputTokens,
     });
+// 3.5.0 模型调用排队：和 api（对话）共用 Redis 上的同一个名额池；LLM_CONCURRENCY_TOTAL=0 时不生效。
+const llmGate = createLlmGate(cfg.llm.concurrencyTotal > 0 ? redis.raw : null, {
+  total: cfg.llm.concurrencyTotal,
+  reservedInteractive: cfg.llm.concurrencyReservedInteractive,
+  log: (line) => log.info(line),
+});
+const llm = gateLlmClient(rawLlm, llmGate);
 // 驱动按 SANDBOX_DRIVER 选择（docker / k8s）。判断逻辑在 sandbox/index.ts，
 // 这里只依赖 WorkerSandboxDriver 接口，不依赖具体实现类。
 const driver = createOrExit('沙箱驱动配置', () => createSandboxDriverFromEnv(process.env, cfg.sandbox));

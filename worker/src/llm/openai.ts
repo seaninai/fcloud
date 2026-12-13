@@ -3,6 +3,7 @@
 //   consumeStream(:845) 的 SSE 解析、mergeStreamingToolCall(:1150) 的并行调用归属规则、
 //   STREAM_USAGE(:1985) 的「网关不认 stream_options 时降级」。
 // 去掉桌面端的 write_file 落盘 / onToken / 看门狗，只留下 worker 需要的部分。
+import { isLlmConcurrencyLimit } from '@fcloud/shared';
 import {
   LLMEmptyResponseError,
   LLMHttpError,
@@ -176,7 +177,12 @@ export function createOpenAICompatClient(options: OpenAICompatClientOptions): LL
     async complete(req: LLMRequest): Promise<LLMResult> {
       let res = await post(req, streamUsage);
       // 网关不认 stream_options：去掉该字段重试一次（FinalCheck STREAM_USAGE 的降级路径）。
+      // 但套餐并发超限（400 tier_limit_exceeded）不是这个原因：直接按错误抛出，由模型调用排队退避重排。
       if (!res.ok && (res.status === 400 || res.status === 422) && streamUsage) {
+        const text = await res.clone().text().catch(() => '');
+        if (isLlmConcurrencyLimit(res.status, text)) {
+          throw new LLMHttpError(res.status, `LLM 请求失败 HTTP ${res.status}: ${text.slice(0, 500)}`);
+        }
         res = await post(req, false);
       }
       if (!res.ok) await fail(res);
