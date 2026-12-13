@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.9.1 — 2026-12-13
+
+### 中文
+- 模型排队总名额改回 10。实测（8 个并发满载 40 秒，经过真实排队）：10 个 + 结束后保留 2.5 秒 → 成功 97、被网关拒 0；9 个 → 成功 89、被拒 0；旧设置（10 个、立刻归还）→ 被拒 304。降名额没必要，保留 2.5 秒才是关键。
+- 优化笔记第 11 条（中英）：PDF 直接给模型看、排队对齐网关的释放延迟。
+
+### English
+- The model-call queue total is back to 10. Measured with 8 workers under sustained load for 40 s through the real queue: 10 slots with a 2.5 s hold gave 97 successes and 0 gateway rejections; 9 slots gave 89 and 0; the old setting (10 slots, released immediately) had 304 rejections. The hold is what matters, not the lower total.
+- Optimisation notes entry 11 (Chinese and English): sending PDFs to the model directly, and matching the queue to the gateway's release delay.
+
 ## 3.9.0 — 2026-12-13
 
 ### 中文

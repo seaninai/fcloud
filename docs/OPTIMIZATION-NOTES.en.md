@@ -460,6 +460,58 @@ The upload pipeline stopped at storage and never handed files to the model. Chat
 
 ---
 
+## 11. Sending PDFs to the model directly, and matching the queue to the gateway's real behaviour (v3.9.0 → v3.9.1)
+
+**Symptom**
+- Since v3.7.0 the chat model could read uploaded files, but only as extracted text. Charts and layout in a PDF were invisible, and scanned PDFs, which have no text layer, were simply unreadable.
+- The v3.5.0 queue kept in-flight model requests at or below the plan's limit of 10, yet under sustained load the gateway still rejected a large share of them with `tier_limit_exceeded`.
+
+**Investigation** (all requests sent straight to the gateway from inside the api container)
+- Capabilities: images work as base64 and as URLs. A `{type:'file', file:{file_data:'data:application/pdf;base64,…'}}` part also works, including scanned PDFs: the gateway renders each page as an image, at roughly 1,000 tokens per page. A docx file part and a PDF passed by URL (three variants) all returned 400. A 50-page PDF (49k tokens) was accepted; 150 pages was rejected.
+- Accuracy: reading text from page images is lossy. "KIWI" in the test PDF came back as "KWI".
+- Concurrency: a burst of 12 had 2 rejected and a burst of 16 had 6 rejected, so the limit really is 10. Under **sustained** load, though, 6, 7 and 8 workers all plateaued at about 100 successes per 40 seconds, with everything else rejected. Forty requests sent one at a time all succeeded.
+
+**Root cause**
+- PDFs: we only ever sent the text. The gateway supported PDF file parts; we just never used them.
+- Concurrency: the gateway keeps a slot occupied for about 2 seconds **after** a request finishes. Our gate returned its slot the moment a call ended, so the next request went out immediately and hit a slot the gateway hadn't freed yet. The gate saw at most 10 in flight; the gateway saw more.
+
+**Fix**
+- **Send both representations of a PDF.** For PDFs in the current message (up to 60 pages and 15 MB), the original file goes to the model as a file part alongside the extracted text. The text guarantees exact wording, and the file covers charts, layout and scanned pages. The prompt states that the extracted text is authoritative for exact wording. A scan with an empty text layer is no longer reported as unreadable: the file is sent and the model is told to read it.
+  - PDFs from earlier messages are still sent as cached text only, so each turn doesn't carry tens of thousands of extra tokens.
+  - If the gateway rejects the request (a 400 that isn't a concurrency limit), the file parts are dropped and the turn is retried once with text only, so the turn still succeeds.
+  - The base64 payload is never logged or stored; logs only record `pdfFiles: N`.
+- **Delayed slot release** (`releaseHoldMs` in `llm-gate.ts`): when a call ends, the lease is no longer removed with `ZREM`. Its expiry is moved to now + 2.5 s (`ZADD XX`), and the next acquire's `ZREMRANGEBYSCORE` clears it. It's one Lua script, shared by the api and the worker.
+  - v3.9.0 also lowered the total to 9 as a precaution; v3.9.1 restored 10 after measurement.
+
+**Results**
+
+PDF (production test: an image-only "scanned" PDF with a bar chart and figures, uploaded through the browser):
+
+| | Before | After |
+|---|---|---|
+| Scanned PDF | Unreadable | Correctly identified the highest value (apples, 42 t, red bar), the lowest (cherries, 8 t) and the rest |
+| Logs | — | `pdfFiles: 1`, no fallback triggered |
+
+Queue (8 workers, sustained for 40 s, streaming calls through the real gate; "rejected" counts gateway `tier_limit_exceeded` responses):
+
+| Setting | Succeeded | Rejected |
+|---|---|---|
+| Old: 10 slots, released immediately | 101 | 304 |
+| 10 slots, 2.0 s hold | 101 | 17 |
+| 9 slots, 2.0 s hold | 94 | 7 |
+| 9 slots, 2.5 s hold (v3.9.0) | 89 | 0 |
+| **10 slots, 2.5 s hold (v3.9.1)** | **97** | **0** |
+
+Throughput is essentially unchanged, since the gateway only admits about 100 requests per 40 s anyway, but rejections fell from 304 to 0. Tasks no longer back off repeatedly, the logs are quiet, and queueing turns into a predictable 1–2 s wait.
+
+**Lessons learned**
+- Probe capabilities before designing around assumed limits. I assumed files had to be converted to text; a few minutes of probing showed the gateway accepts PDFs directly, which made an OCR pipeline unnecessary.
+- Two representations can complement each other. Extracted text is exact and page images carry the visual information. Use both, and tell the model which one to trust for what.
+- An external "concurrency limit" may not count the way you expect. A client-side limiter has to match the server's actual accounting (here, a release delay after completion), or the limiter itself produces the overruns.
+- Sweep parameters rather than tweaking one. Lowering the slot count alone (9) wasn't the fix, and a 2.0 s hold wasn't enough; comparing the combinations found 10 slots with a 2.5 s hold.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -473,3 +525,5 @@ The upload pipeline stopped at storage and never handed files to the model. Chat
 | Queue on our side when an external API caps concurrency | Client-side throttling / distributed semaphore |
 | Reserve a slot for chat that tasks can't use | Priority isolation / bulkhead pattern |
 | After a rejection, wait and retry with waits that double each time | Exponential backoff with jitter |
+| Hold a slot briefly after each call | Matching the server's accounting (a lease with a grace period) |
+| Send extracted text and the original file | Redundant multimodal input (text plus image grounding) |
