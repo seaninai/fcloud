@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sprout is a light habit app that helps you practise the small daily things at your own pace.">
+  <title>Sprout | Light habit tracking</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./demo.en.js" defer></script>
+</head>
+<body>
+  <svg class="icon-source" aria-hidden="true">
+    <symbol id="icon-mark" viewBox="0 0 24 24"><path d="M12 2c0 5.52 4.48 10 10 10-5.52 0-10 4.48-10 10 0-5.52-4.48-10-10-10 5.52 0 10-4.48 10-10Z" fill="currentColor"/><circle cx="19.5" cy="4.5" r="2" fill="currentColor"/></symbol>
+    <symbol id="icon-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 18h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-tablet" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 16.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+    <symbol id="icon-drop" viewBox="0 0 24 24"><path d="M12 3 6.7 9.5a7 7 0 1 0 10.6 0L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 15a3 3 0 0 0 3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-shoe" viewBox="0 0 24 24"><path d="M3 19v-6l4-3 4 4 2-1 2 3 4 1a3 3 0 0 1 2 3H4l-1-1ZM6 7l2-3m3 5 3-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-book" viewBox="0 0 24 24"><path d="M12 6v14m0 0c-3-3-6-3-9-2V5c3-1 6-1 9 2 3-3 6-3 9-2v13c-3-1-6-1-9 2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.8A8.7 8.7 0 0 1 8.2 4 8.7 8.7 0 1 0 20 15.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9h-6v-6H9v6H3v-9Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-trend" viewBox="0 0 24 24"><path d="M4 20V4m0 16h16M8 16v-3m5 3V9m5 7V6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5 20v-1a7 7 0 0 1 14 0v1H5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <header class="site-header" id="top">
+    <div class="nav glass">
+      <a class="brand" href="#top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>Sprout</a>
+      <nav class="nav-links" aria-label="Page navigation"><a href="#features">Why</a><a href="#steps">Steps</a><a href="#reviews">Reviews</a></nav>
+      <a class="nav-action" href="#download">Get it <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="layout hero" aria-labelledby="main-title">
+      <div class="hero-copy">
+        <p class="hero-label"><span></span> Light habit tracking</p>
+        <h1 id="main-title">Shape each day<br><em>to your rhythm.</em></h1>
+        <p class="hero-description">Start with a glass of water or ten minutes of reading. Sprout keeps the small things you want to hold on to, makes checking in easy, and lets the change show up slowly.</p>
+        <div class="download-actions">
+          <button type="button" class="store store-primary" data-download="phone"><svg aria-hidden="true"><use href="#icon-phone"/></svg><span><small>Phone</small>Get the guide</span></button>
+          <button type="button" class="store glass" data-download="tablet"><svg aria-hidden="true"><use href="#icon-tablet"/></svg><span><small>Tablet</small>Get the guide</span></button>
+        </div>
+        <a class="hero-jump" href="#features">See how it works <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+      </div>
+
+      <div class="showcase" id="showcase">
+        <div class="scene" aria-hidden="true">
+          <div class="orb"></div><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
+          <svg class="star star-one"><use href="#icon-mark"/></svg><svg class="star star-two"><use href="#icon-mark"/></svg>
+        </div>
+        <div class="floating floating-today glass" aria-hidden="true">
+          <span class="floating-icon"><svg><use href="#icon-sun"/></svg></span><span><b>Today</b><small>Slow is fine</small></span>
+        </div>
+        <div class="floating floating-trend glass" aria-hidden="true">
+          <div class="float-heading"><b>This week</b><span>7 days</span></div>
+          <div class="chart-bars chart-mini"><i style="--value:42%"></i><i style="--value:64%"></i><i style="--value:51%"></i><i style="--value:82%"></i><i style="--value:65%"></i><i style="--value:94%"></i><i style="--value:77%"></i></div>
+        </div>
+        <div class="phone-mover">
+          <div class="phone" aria-label="Sprout phone screen demo">
+            <div class="phone-screen">
+              <div class="phone-status"><b>9:41</b><span class="sensor"></span><span class="phone-indicators"><svg viewBox="0 0 42 13" aria-hidden="true"><path d="M2 11V8m4 3V6m4 5V4m4 7V2m5 4a8 8 0 0 1 10 0m-8 2a5 5 0 0 1 6 0m-4 2h2m5-7h9v7h-9zm10 2v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+              <div class="phone-view" id="phone-day">
+                <p class="phone-date">24 September · Thursday</p>
+                <h2>Morning, Mia <svg aria-hidden="true"><use href="#icon-sun"/></svg></h2>
+                <div class="progress-surface">
+                  <div><p>Today's progress</p><b id="progress-value" aria-live="polite">3 / 5</b><small id="progress-copy">Keep your own pace.</small></div>
+                  <div class="progress-ring" id="progress-ring" style="--progress:60%" aria-hidden="true"><svg><use href="#icon-mark"/></svg></div>
+                </div>
+                <h3 class="phone-list-title">Today's habits</h3>
+                <div class="habit-list">
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon blue"><svg aria-hidden="true"><use href="#icon-drop"/></svg></span><span>Drink a glass of water</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon mint"><svg aria-hidden="true"><use href="#icon-shoe"/></svg></span><span>Fifteen-minute walk</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="true"><span class="habit-icon peach"><svg aria-hidden="true"><use href="#icon-sun"/></svg></span><span>Five-minute stretch</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="false"><span class="habit-icon peach"><svg aria-hidden="true"><use href="#icon-book"/></svg></span><span>Read one chapter</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                  <button type="button" class="habit" aria-pressed="false"><span class="habit-icon lilac"><svg aria-hidden="true"><use href="#icon-moon"/></svg></span><span>No phone in bed</span><span class="habit-check"><svg aria-hidden="true"><use href="#icon-check"/></svg></span></button>
+                </div>
+              </div>
+              <div class="phone-view phone-side" id="phone-trend" hidden>
+                <p class="phone-date">21–27 September</p><h2>This week</h2>
+                <div class="phone-mini-card"><b>Daily check-ins</b><div class="chart-bars"><i style="--value:42%"></i><i style="--value:64%"></i><i style="--value:51%"></i><i style="--value:82%"></i><i style="--value:65%"></i><i style="--value:94%"></i><i style="--value:77%"></i></div><div class="chart-days"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div></div>
+                <p>Look back over the week and see which small things have become routine.</p>
+              </div>
+              <div class="phone-view phone-side" id="phone-me" hidden>
+                <p class="phone-date">My Sprout</p><h2>Hi, Mia</h2>
+                <div class="phone-mini-card"><span class="profile-avatar">M</span><b>Habit list</b><p>Five small things on today's list.</p></div>
+                <p>Try finishing one of them in Today.</p>
+              </div>
+              <div class="phone-tabs" role="group" aria-label="Demo screen navigation">
+                <button type="button" aria-pressed="true" aria-controls="phone-day"><svg aria-hidden="true"><use href="#icon-home"/></svg>Today</button>
+                <button type="button" aria-pressed="false" aria-controls="phone-trend"><svg aria-hidden="true"><use href="#icon-trend"/></svg>Trends</button>
+                <button type="button" aria-pressed="false" aria-controls="phone-me"><svg aria-hidden="true"><use href="#icon-user"/></svg>Me</button>
+              </div>
+              <div class="phone-home-indicator" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="layout section features" id="features" aria-labelledby="feature-title">
+      <header class="section-head"><h2 id="feature-title">Showing up can feel light.</h2><p>From setting up to looking back, a few simple taps are all it takes.</p></header>
+      <div class="feature-grid">
+        <article class="feature-card glass">
+          <div class="feature-preview preview-list" aria-hidden="true">
+            <div class="preview-row"><span class="habit-icon lilac"><svg><use href="#icon-drop"/></svg></span><b>Drink a glass of water</b><span class="checked"><svg><use href="#icon-check"/></svg></span></div>
+            <div class="preview-row"><span class="habit-icon peach"><svg><use href="#icon-book"/></svg></span><b>Afternoon reading</b><span class="unchecked"></span></div>
+          </div>
+          <h3>One tap to check in</h3><p>List your habits and tap once when you finish one. Open it any time and you'll know what comes next.</p>
+        </article>
+        <article class="feature-card glass">
+          <div class="feature-preview preview-reminder" aria-hidden="true">
+            <div class="remind-icon"><svg><use href="#icon-moon"/></svg></div>
+            <div><b>No phone in bed</b><small>Every day at 22:30</small></div>
+            <span class="switch"></span>
+          </div>
+          <h3>Reminders on your own schedule</h3><p>Water in the morning, a walk at lunch, reading before bed. You choose the times, and you can pause reminders whenever you like.</p>
+        </article>
+        <article class="feature-card glass">
+          <div class="feature-preview preview-chart" aria-hidden="true">
+            <b>Your week so far</b><div class="chart-bars"><i style="--value:34%"></i><i style="--value:70%"></i><i style="--value:55%"></i><i style="--value:82%"></i><i style="--value:64%"></i><i style="--value:94%"></i><i style="--value:81%"></i></div>
+          </div>
+          <h3>See your own progress</h3><p>Review your rhythm in the weekly view and find the times and habits that come easily.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="layout section steps" id="steps" aria-labelledby="steps-title">
+      <header class="section-head"><h2 id="steps-title">Start with one small habit.</h2></header>
+      <ol class="step-grid">
+        <li><span class="step-number">1</span><h3>Pick one thing you want to do</h3><p>A five-minute walk after lunch, say. Give it a name you'll recognise at a glance.</p></li>
+        <li><span class="step-number">2</span><h3>Find a moment that fits</h3><p>Choose a time that suits your day. Turn on a reminder whenever you want one.</p></li>
+        <li><span class="step-number">3</span><h3>Tap when you're done</h3><p>Log today's progress. Missed a few days? Pick up again today.</p></li>
+      </ol>
+    </section>
+
+    <section class="layout section reviews" id="reviews" aria-labelledby="reviews-title">
+      <header class="section-head review-head">
+        <div><h2 id="reviews-title">How it fits into their day</h2><p>Illustrative scenarios from fictional users.</p></div>
+        <div class="review-actions"><button type="button" class="glass review-prev" aria-label="Previous review" aria-controls="review-track"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button><button type="button" class="glass review-next" aria-label="Next review" aria-controls="review-track"><svg aria-hidden="true"><use href="#icon-arrow"/></svg></button></div>
+      </header>
+      <div class="review-track" id="review-track" tabindex="0" aria-label="Horizontally scrollable list of reviews">
+        <article class="review glass"><div class="review-stars" aria-label="5 out of 5 stars">★★★★★</div><blockquote>“With the after-lunch walk reminder, I actually get outside for a loop before my meetings now.”</blockquote><div class="review-person"><span>M</span><b>Maya Chen</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 out of 5 stars">★★★★★</div><blockquote>“I started with just reading before bed. After a few days, ten minutes turned out to be exactly right.”</blockquote><div class="review-person"><span>E</span><b>Ellie Park</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 out of 5 stars">★★★★★</div><blockquote>“Once I saw which days I kept forgetting to drink water, I moved the reminder from afternoons to mornings.”</blockquote><div class="review-person"><span>S</span><b>Sana Ortiz</b></div></article>
+        <article class="review glass"><div class="review-stars" aria-label="5 out of 5 stars">★★★★★</div><blockquote>“A work trip broke my streak for three days. I opened the list when I got back and simply carried on with the same small things.”</blockquote><div class="review-person"><span>A</span><b>Ada Whitfield</b></div></article>
+      </div>
+    </section>
+
+    <section class="layout section download" id="download" aria-labelledby="download-title">
+      <div class="download-panel glass">
+        <span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>
+        <h2 id="download-title">Keep a little time for yourself.</h2>
+        <p>What's the first small thing you want to do today?</p>
+        <div class="download-actions">
+          <button type="button" class="store store-primary" data-download="phone"><svg aria-hidden="true"><use href="#icon-phone"/></svg><span><small>Phone</small>Get the guide</span></button>
+          <button type="button" class="store glass" data-download="tablet"><svg aria-hidden="true"><use href="#icon-tablet"/></svg><span><small>Tablet</small>Get the guide</span></button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="layout footer"><a class="brand" href="#top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span>Sprout</a><p>Fictional app · Static demo</p><a class="back-to-top" href="#top">Back to top ↑</a></footer>
+
+  <dialog class="download-dialog glass" aria-labelledby="download-platform">
+    <div class="dialog-top"><span class="brand-icon"><svg aria-hidden="true"><use href="#icon-mark"/></svg></span><form method="dialog"><button class="close" type="submit" aria-label="Close" autofocus>×</button></form></div>
+    <h2 id="download-platform"></h2>
+    <p>Sprout is a static demo. Save the guide for this platform, or simply try the phone screen on this page.</p>
+    <a class="store store-primary" id="download-guide" download><span>Save the guide</span><svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+  </dialog>
+</body>
+</html>

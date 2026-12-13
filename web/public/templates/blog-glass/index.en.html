@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Lin Zhao's personal notes on product design, independent tools and watching the streets.">
+  <title>Lin Zhao · Marginalia</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./articles.en.js" defer></script>
+  <script src="./script.en.js" defer></script>
+</head>
+<body>
+  <header class="masthead wide">
+    <a class="brand" href="#/" aria-label="Marginalia home">
+      <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <path d="M7 3.5h11.5L25 10v17.5H7a2 2 0 0 1-2-2v-20a2 2 0 0 1 2-2Z"/>
+        <path d="M18 3.5V10h7M10 15h10m-10 5h8"/>
+      </svg>
+      Marginalia
+    </a>
+    <nav aria-label="Site navigation">
+      <a href="#/" data-home-link>Home</a>
+      <a href="#essays" data-essays-link>Essays</a>
+      <a href="#subscribe">Subscribe</a>
+    </nav>
+  </header>
+  <main>
+    <div id="home">
+      <section class="intro wide" aria-labelledby="main-title">
+        <div class="intro-copy">
+          <h1 id="main-title">Hello, I'm <span class="marked">Lin Zhao</span></h1>
+          <p>I'm an independent product designer. This is where I keep notes from building small tools, reading, and walking around the city.</p>
+          <div class="profile-actions">
+            <a href="#notebook">Reading log <span aria-hidden="true">↗</span></a>
+            <a href="#subscribe">Subscribe to letters <span aria-hidden="true">↗</span></a>
+            <button type="button" id="share-profile">Share this page <span aria-hidden="true">↗</span></button>
+          </div>
+          <p id="share-status" class="profile-status" role="status"></p>
+        </div>
+        <div class="portrait" aria-label="Lin Zhao's portrait and signature">
+          <div class="paper paper-back" aria-hidden="true"></div>
+          <div class="paper paper-middle" aria-hidden="true"></div>
+          <figure class="paper paper-front">
+            <div class="portrait-frame">
+              <span class="portrait-letter" role="img" aria-label="Portrait, first letter of the surname Lin">L</span>
+              <svg class="leaf" viewBox="0 0 77 103" aria-hidden="true">
+                <path d="M14 99c10-20 21-48 38-89M33 53c15 2 27-9 37-30-20 4-31 13-37 30ZM40 37C40 22 33 12 20 4c0 18 7 28 20 33ZM27 70c2-13-5-26-21-36 0 17 7 30 21 36ZM22 81c21 0 32-9 45-23-21 1-33 10-45 23Z"/>
+              </svg>
+            </div>
+            <figcaption>Lin Zhao<span>Designer · Writer</span></figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="projects wide" id="projects" aria-labelledby="projects-title">
+        <h2 id="projects-title">What I'm working on</h2>
+        <div class="project-grid">
+          <a class="project panel" href="#/article/quiet-tool">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="3"/><path d="M4 12h24m-18 6h7m-7 4h12"/></svg>
+            <h3>Building an offline notepad</h3>
+            <p>Open it and write. Jot down whatever comes to mind.</p>
+            <span class="project-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="project panel" href="#/article/market-walk">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 8l7-3 8 3 7-3v20l-7 3-8-3-7 3ZM12 5v20m8-17v20"/><circle cx="16" cy="16" r="2"/></svg>
+            <h3>Drawing market signs</h3>
+            <p>One old street a week, one character noted along the way.</p>
+            <span class="project-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="project panel" id="notebook" href="#/article/revisit-notes">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 8c-3-3-7-4-12-3v20c5-1 9 0 12 3 3-3 7-4 12-3V5c-5-1-9 0-12 3Zm0 0v20M8 11l4 1m-4 4 4 1m8-5 4-1m-4 6 4-1"/></svg>
+            <h3>Re-reading last year's books</h3>
+            <p>Keeping only the page worth opening a second time.</p>
+            <span class="project-arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </section>
+
+      <section id="essays" class="essays reading" aria-labelledby="essays-title">
+        <h2 id="essays-title">Essays</h2>
+        <div id="article-list"></div>
+      </section>
+    </div>
+
+    <article id="article" class="article-shell wide" hidden aria-labelledby="article-title"></article>
+
+    <section class="subscribe panel reading" id="subscribe" aria-labelledby="subscribe-title">
+      <div>
+        <h2 id="subscribe-title">Subscribe to letters</h2>
+        <p>Want new essays nearby? Leave your email.</p>
+      </div>
+      <form id="subscribe-form">
+        <label for="email">Email address</label>
+        <div class="subscribe-controls">
+          <input type="email" name="email" id="email" autocomplete="email" required placeholder="Enter your email">
+          <button type="submit">Join</button>
+        </div>
+        <p id="subscribe-status" role="status">This demo keeps your subscription in this browser only.</p>
+      </form>
+    </section>
+  </main>
+  <footer class="footer wide">
+    <p>Marginalia <span>Lin Zhao</span></p>
+    <a href="#/">Back to home <span aria-hidden="true">↑</span></a>
+  </footer>
+</body>
+</html>

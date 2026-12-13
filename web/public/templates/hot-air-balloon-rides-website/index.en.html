@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dawnwind Balloons — Up Before the Sun</title>
+<style>
+:root{--peach:#ffc9b3;--lilac:#c9a8e0;--cream:#fff9f3;--plum:#46365b;--apricot:#ee8a63;--gold:#f2c94c}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth;scrollbar-width:none}html::-webkit-scrollbar{display:none}
+body{background:var(--cream);color:var(--plum);font:300 16px/1.8 "Jost","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:hidden}
+.serif,h1,h2,h3{font-family:"Songti SC","Noto Serif SC",Georgia,serif;font-weight:400}
+.wrap{max-width:1160px;margin:0 auto;padding:0 40px}
+.eyebrow{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.26em;text-transform:uppercase;color:var(--apricot);margin-bottom:16px}
+header{position:absolute;inset:0 0 auto;height:80px;z-index:10;display:flex;align-items:center;transition:background .3s,box-shadow .3s}
+header.scrolled{position:fixed;background:rgba(255,249,243,.86);backdrop-filter:blur(12px);box-shadow:0 1px 0 rgba(70,54,91,.12)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;width:100%}
+.brand{font-family:"Songti SC",Georgia,serif;font-size:23px;letter-spacing:.08em}
+nav{display:flex;gap:30px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--plum);opacity:.75}
+nav a{color:inherit;text-decoration:none}nav a:hover{opacity:1}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 24px;border-radius:999px;background:var(--apricot);color:#fff;text-decoration:none;font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.18em;text-transform:uppercase;border:0;cursor:pointer;box-shadow:0 8px 24px rgba(238,138,99,.28)}
+.pill:hover{filter:brightness(1.05);transform:translateY(-1px)}
+
+.hero{position:relative;height:100vh;min-height:700px;overflow:hidden}
+.dawn{position:fixed;inset:0;background:linear-gradient(180deg,var(--peach) 0%,#f7c9c7 34%,var(--lilac) 100%);background-size:180% 180%;animation:drift 32s ease-in-out infinite alternate;z-index:-1}
+@keyframes drift{from{background-position:0% 0%}to{background-position:100% 60%}}
+.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 30%,rgba(255,249,243,.55) 100%)}
+.hills{position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(180deg,transparent,rgba(70,54,91,.28));clip-path:polygon(0 70%,12% 52%,28% 64%,46% 42%,66% 58%,82% 38%,100% 62%,100% 100%,0 100%)}
+.hills.two{height:20%;background:linear-gradient(180deg,transparent,rgba(255,249,243,.9));clip-path:polygon(0 78%,18% 66%,36% 78%,55% 60%,74% 72%,90% 56%,100% 70%,100% 100%,0 100%)}
+.balloon{position:absolute;animation:bob 8s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-10px) rotate(2deg)}}
+.b-env{position:relative;width:100%;height:72%;border-radius:50% 50% 46% 46%/56% 56% 44% 44%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.5),transparent 40%),linear-gradient(90deg,#f1a77d,#e98063 55%,#f7c09f);box-shadow:inset -18px -10px 30px rgba(120,50,30,.15)}
+.b-env:before{content:"";position:absolute;inset:0 25%;border-radius:50%;background:linear-gradient(90deg,rgba(255,255,255,.35),transparent 70%);transform:rotate(12deg)}
+.basket{position:absolute;left:37%;bottom:0;width:26%;height:15%;background:linear-gradient(180deg,#9a6240,#5f3722);border-radius:3px;box-shadow:inset 0 2px 0 rgba(255,255,255,.2)}
+.ropes{position:absolute;left:16%;right:16%;top:70%;height:18%}
+.ropes:before,.ropes:after{content:"";position:absolute;top:0;width:1px;height:100%;background:rgba(80,50,40,.5);transform-origin:top}
+.ropes:before{left:12%;transform:rotate(-12deg)}.ropes:after{right:12%;transform:rotate(12deg)}
+.b1{width:320px;height:420px;right:12%;top:12%;z-index:2;animation-delay:-2s}
+.b2{width:170px;height:230px;right:38%;top:30%;opacity:.9;animation-delay:-4s}
+.b3{width:120px;height:165px;left:7%;top:15%;opacity:.8;animation-delay:-1s}
+.b4{width:80px;height:110px;right:8%;top:48%;opacity:.7;animation-delay:-5s}
+.hero-copy{position:absolute;left:max(40px,calc((100vw - 1160px)/2));bottom:12%;max-width:640px;z-index:5}
+.hero-copy .eyebrow{color:#7c4a44}
+h1{font-size:clamp(54px,7.4vw,96px);line-height:1.02;letter-spacing:-.02em;color:var(--plum);margin-bottom:18px}
+h1 span{display:block}
+h1 em{font-style:italic;color:#7f5a86}
+.hero-copy p{max-width:470px;font-size:16px;color:#5e4b6e;margin-bottom:28px}
+.hero-actions{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.ghost{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--plum);text-decoration:none;border-bottom:1px solid rgba(70,54,91,.4);padding-bottom:4px}
+.wind-card{position:absolute;right:8%;bottom:12%;background:rgba(255,249,243,.72);backdrop-filter:blur(8px);border-radius:18px;padding:18px 22px;font-size:12px;box-shadow:0 20px 50px rgba(70,54,91,.12);z-index:4;min-width:210px}
+.wind-card b{display:block;font-family:"Songti SC",Georgia,serif;font-size:20px;font-weight:500;margin-bottom:2px}
+.wind-card small{color:#7a6a88}
+
+section{padding:112px 0}
+.label{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.26em;text-transform:uppercase;color:var(--apricot);margin-bottom:14px}
+h2{font-size:clamp(36px,4.6vw,62px);line-height:1.08;letter-spacing:-.02em;margin-bottom:16px}
+.sub{font-size:16px;color:#6a5877;max-width:560px;margin-bottom:44px}
+.timeline{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:26px}
+.timeline:before{content:"";position:absolute;left:0;right:0;top:34px;height:1px;background:rgba(70,54,91,.25);transform-origin:left;transform:scaleX(0);transition:transform 1.2s}
+.timeline.on:before{transform:none}
+.step{position:relative;padding-top:62px}
+.step .dot{position:absolute;left:0;top:28px;width:13px;height:13px;border:1px solid var(--apricot);background:var(--cream);border-radius:50%;z-index:1}
+.step .time{font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.16em;color:#b07a2e;text-transform:uppercase;margin-bottom:8px}
+.step h3{font-size:22px;margin-bottom:6px}
+.step p{font-size:14px;color:#6a5877}
+.step .pic{height:120px;border-radius:24px;margin-bottom:18px;background:linear-gradient(180deg,#ffd9c8,#e9b9c9);position:relative;overflow:hidden}
+.step .pic:after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:44px;height:54px;border-radius:50% 50% 45% 45%;background:linear-gradient(90deg,#e98063,#f7c09f);box-shadow:0 18px 0 -12px #8a5a3a}
+.step:nth-child(2) .pic:after{width:56px;height:64px;background:linear-gradient(90deg,#b07ad1,#d9b9e8)}
+.step:nth-child(3) .pic:after{width:36px;height:46px;background:linear-gradient(90deg,#f2c94c,#f7dd8d)}
+.step:nth-child(4) .pic:after{width:24px;height:30px;background:linear-gradient(90deg,#9ad0b0,#cce8d8)}
+
+.packages{background:rgba(255,255,255,.45)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;align-items:start}
+.card{background:var(--cream);border-radius:24px;padding:30px;border:1px solid rgba(70,54,91,.1);box-shadow:0 20px 50px rgba(70,54,91,.07)}
+.card.mid{transform:translateY(-14px);border:1.5px solid var(--lilac)}
+.ribbon{display:inline-block;font-family:"Jost",sans-serif;font-size:10px;letter-spacing:.16em;text-transform:uppercase;background:var(--gold);color:var(--plum);padding:5px 10px;border-radius:999px;margin-bottom:12px}
+.card h3{font-size:24px;margin-bottom:6px}
+.price{font-family:"Songti SC",Georgia,serif;font-size:38px;margin-bottom:14px}
+.price small{font-family:"Jost",sans-serif;font-size:12px;color:#7a6a88;margin-left:4px}
+.card p{font-size:14px;color:#6a5877;margin-bottom:20px}
+.card .pill{width:100%;background:transparent;color:var(--plum);border:1px solid rgba(70,54,91,.35);box-shadow:none}
+.card .pill:hover{background:var(--apricot);color:#fff;border-color:var(--apricot)}
+
+.voucher{display:grid;grid-template-columns:.8fr 1.2fr;background:var(--cream);border-radius:26px;overflow:hidden;transform:rotate(-1deg);box-shadow:0 30px 70px rgba(70,54,91,.12);margin-top:10px}
+.voucher .pic{min-height:320px;background:linear-gradient(160deg,#ffd7c4,#c9a8e0);position:relative;overflow:hidden}
+.voucher .pic:before{content:"";position:absolute;left:50%;top:46%;width:120px;height:150px;transform:translate(-50%,-50%);border-radius:50% 50% 46% 46%;background:linear-gradient(90deg,#e98063,#f7c09f)}
+.voucher .pic:after{content:"";position:absolute;left:50%;top:76%;width:54px;height:22px;transform:translateX(-50%);background:#7a4a30;border-radius:2px}
+.voucher .ribbon2{position:absolute;left:-10%;right:-10%;top:62%;transform:rotate(-3deg);background:var(--gold);color:var(--plum);text-align:center;padding:9px 0;font-family:"Jost",sans-serif;font-size:12px;letter-spacing:.22em;text-transform:uppercase}
+.voucher .copy{padding:44px}
+.voucher h3{font-size:34px;margin-bottom:12px}
+.voucher p{color:#6a5877;margin-bottom:18px;max-width:400px}
+.voucher small{display:block;color:#8a7a96;font-size:12px;margin-top:14px}
+.voucher .pill{background:var(--apricot)}
+
+.weather{background:linear-gradient(180deg,rgba(201,168,224,.12),rgba(255,201,179,.12))}
+.weather .cards4{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.wcard{background:rgba(255,249,243,.75);border-radius:20px;padding:24px;border:1px solid rgba(70,54,91,.08)}
+.wcard svg{width:46px;height:46px;margin-bottom:16px}
+.wcard h3{font-size:19px;margin-bottom:6px}
+.wcard p{font-size:13px;color:#6a5877}
+.footnote{font-size:12px;color:#8a7a96;margin-top:20px}
+
+.book{background:rgba(255,255,255,.45)}
+.book-grid{display:grid;grid-template-columns:1fr 1fr;gap:60px;align-items:start}
+.form{background:var(--cream);border-radius:24px;padding:32px;box-shadow:0 24px 60px rgba(70,54,91,.1)}
+.selected{display:flex;align-items:center;gap:10px;background:rgba(238,138,99,.12);color:#8a4a36;padding:9px 12px;border-radius:999px;font-size:12px;margin-bottom:18px}
+.form label{display:block;font-family:"Jost",sans-serif;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#7a6a88;margin:14px 0 6px}
+.form input{width:100%;border:1px solid rgba(70,54,91,.18);background:#fff;border-radius:12px;padding:11px 14px;font:inherit;color:var(--plum);outline:none}
+.form input:focus{border-color:var(--apricot);box-shadow:0 0 0 3px rgba(238,138,99,.15)}
+.months{display:flex;flex-wrap:wrap;gap:7px;margin-top:6px}
+.month{border:1px solid rgba(70,54,91,.18);background:#fff;color:var(--plum);border-radius:999px;padding:7px 13px;font:inherit;font-size:12px;cursor:pointer}
+.month.on{background:var(--lilac);border-color:var(--lilac);color:#fff}
+.stepper{display:flex;align-items:center;gap:14px}
+.stepper button{width:32px;height:32px;border-radius:50%;border:1px solid rgba(70,54,91,.25);background:#fff;font-size:16px;cursor:pointer}
+.stepper b{font-family:"Songti SC",Georgia,serif;font-size:22px;font-weight:500}
+.radios{display:flex;gap:10px;margin-top:6px}
+.radios label{display:flex;align-items:center;gap:7px;margin:0;font-family:"Jost",sans-serif;font-size:12px;letter-spacing:0;text-transform:none;color:var(--plum);border:1px solid rgba(70,54,91,.18);background:#fff;border-radius:999px;padding:8px 13px;cursor:pointer}
+.form .pill{margin-top:22px;width:100%}
+.confirm{margin-top:16px;font-size:13px;color:#4d7a5c;background:rgba(154,208,176,.18);padding:12px 14px;border-radius:12px;display:none}
+.confirm.on{display:block}
+.faq{max-width:760px;margin:0 auto}
+details{border-top:1px solid rgba(70,54,91,.18);padding:18px 0}
+details summary{cursor:pointer;list-style:none;font-family:"Songti SC",Georgia,serif;font-size:20px;display:flex;justify-content:space-between}
+details summary:after{content:"+";font-family:"Jost",sans-serif;font-size:22px}
+details[open] summary:after{content:"×"}
+details p{font-size:14px;color:#6a5877;padding-top:8px;max-width:600px}
+footer{background:linear-gradient(180deg,rgba(255,249,243,.7),var(--lilac));padding:60px 0 34px;text-align:center}
+footer .brand{font-size:26px;margin-bottom:4px}
+footer p{font-size:12px;color:#5a4868}
+footer nav{justify-content:center;margin-top:18px;font-size:10px}
+@media(max-width:960px){
+  .wrap{padding:0 20px}
+  nav{display:none}
+  .hero{min-height:640px}
+  .b1{width:210px;height:280px;right:2%;top:10%}
+  .b2{width:110px;height:150px;right:30%;top:26%}
+  .b3,.b4{display:none}
+  .hero-copy{left:20px;right:20px;bottom:9%}
+  h1{font-size:52px}
+  .wind-card{display:none}
+  section{padding:76px 0}
+  .timeline{grid-template-columns:1fr;gap:30px}
+  .timeline:before{top:0;bottom:0;left:6px;right:auto;width:1px;height:auto;transform:scaleY(0);transform-origin:top}
+  .timeline.on:before{transform:scaleY(1)}
+  .step{padding:0 0 0 30px}
+  .step .dot{top:6px}
+  .step .pic{height:100px}
+  .cards,.weather .cards4{grid-template-columns:1fr}
+  .card.mid{transform:none}
+  .voucher{grid-template-columns:1fr;transform:none}
+  .voucher .pic{min-height:220px}
+  .book-grid{grid-template-columns:1fr;gap:30px}
+}
+@media(prefers-reduced-motion:reduce){.dawn,.balloon{animation:none}.timeline:before{transition:none}}
+</style>
+</head>
+<body>
+<header id="hd"><div class="wrap">
+  <div class="brand">Dawnwind Balloons</div>
+  <nav><a href="#flight">Flights</a><a href="#packages">Packages</a><a href="#weather">Weather</a><a href="#book">Booking</a><a href="#gift">Gift card</a></nav>
+  <a class="pill" href="#book">Book a flight</a>
+</div></header>
+
+<section class="hero">
+  <div class="dawn"></div><div class="hills two"></div><div class="hills"></div>
+  <div class="balloon b1"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b2"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b3"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="balloon b4"><div class="b-env"></div><div class="ropes"></div><div class="basket"></div></div>
+  <div class="hero-copy">
+    <div class="eyebrow">Dawn flights over the valley · Fri–Sun</div>
+    <h1><span>Before dawn,</span><span><em>we rise slowly.</em></span></h1>
+    <p>An hour of quiet, one roar from the burner, and something hot to drink once you land. If the weather says no, we don't fly — we move you to another morning.</p>
+    <div class="hero-actions"><a class="pill" href="#book">Claim a morning</a><a class="ghost" href="#flight">See how the flight works ↓</a></div>
+  </div>
+  <div class="wind-card"><b>Tomorrow's wind · SW 6 km/h</b><small>Sample conditions — confirmed by phone the night before</small></div>
+</section>
+
+<section id="flight"><div class="wrap">
+  <div class="label">01 / THE FLIGHT</div>
+  <h2>One flying morning,<br>step by step.</h2>
+  <p class="sub">From dew still on the grass to a toast in the basket. Four steps, each a little slower than you expect.</p>
+  <div class="timeline" id="timeline">
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">05:30</div><h3>Meet on the meadow</h3><p>Dew, coffee in a thermos, and a basket lying on its side.</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">05:50</div><h3>Spread out and inflate</h3><p>The envelope wakes up slowly. The burner growls first.</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">06:20</div><h3>Lift-off</h3><p>No thrust, no push — the ground simply gets smaller.</p></div>
+    <div class="step"><div class="dot"></div><div class="pic"></div><div class="time">07:10</div><h3>Land and toast</h3><p>Pack the envelope, drink something warm, and let the wind take the morning.</p></div>
+  </div>
+</div></section>
+
+<section id="packages" class="packages"><div class="wrap">
+  <div class="label">02 / PACKAGES</div>
+  <h2>Ways to go up.</h2>
+  <p class="sub">Three ways, one valley. Sample prices, insurance and ground transfer included.</p>
+  <div class="cards">
+    <div class="card"><h3>Shared Dawn</h3><div class="price">$189<small>/ person</small></div><p>Share a basket, eight people at most. A one-hour flight, crew photos, and a hot drink on landing.</p><a class="pill" href="#book" data-pick="Shared Dawn">Choose this</a></div>
+    <div class="card mid"><span class="ribbon">Most booked</span><h3>Private Basket for Two</h3><div class="price">$840<small>/ basket</small></div><p>Your own balloon and pilot — a longer flight whenever the wind allows.</p><a class="pill" href="#book" data-pick="Private Basket for Two">Choose this</a></div>
+    <div class="card"><h3>Valley Explorer</h3><div class="price">$240<small>/ person</small></div><p>A longer route over the second ridge, with a car waiting where you land.</p><a class="pill" href="#book" data-pick="Valley Explorer">Choose this</a></div>
+  </div>
+</div></section>
+
+<section id="gift" style="padding-top:0"><div class="wrap">
+  <div class="voucher">
+    <div class="pic"><div class="ribbon2">Give a sunrise</div></div>
+    <div class="copy"><div class="label">03 / GIFT VOUCHER</div><h3>A gift that's hard to hand over.</h3><p>A $189 voucher, good for any Shared Dawn flight. Printable, transferable, valid all year.</p><a class="pill" href="#book" data-pick="Gift voucher">Choose voucher</a><small>Sample product · no real payment</small></div>
+  </div>
+</div></section>
+
+<section id="weather" class="weather"><div class="wrap">
+  <div class="label">04 / GOOD MORNINGS</div>
+  <h2>Which mornings<br>we fly.</h2>
+  <p class="sub">The crew checks four things the night before. Your morning gets confirmed by phone, not promised.</p>
+  <div class="cards4">
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M6 30h20a5 5 0 1 0-5-5"/><path d="M6 36h30a5 5 0 1 1-5 5"/></svg><h3>Light ground wind</h3><p>Under 10 km/h — the flags only lift a little.</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><circle cx="24" cy="24" r="8"/><path d="M24 4v5M24 39v5M4 24h5M39 24h5M10 10l4 4M34 34l4 4M38 10l-4 4M14 34l-4 4"/></svg><h3>Dry air</h3><p>No rain curtain around the meadow, and the cloud base above 300 metres.</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M5 34c6-10 14-16 22-16 8 0 14 4 16 9"/><path d="M8 38c7-7 14-10 21-10 6 0 11 3 13 6"/><circle cx="34" cy="13" r="5"/></svg><h3>A clear horizon</h3><p>If the pilot can see the ridge five kilometres out, the flight is on.</p></div>
+    <div class="wcard"><svg viewBox="0 0 48 48" fill="none" stroke="#46365b" stroke-width="1.5"><path d="M8 30h32M12 24h24M16 18h16"/><circle cx="24" cy="36" r="3"/></svg><h3>No low cloud</h3><p>Cloud sitting in the valley is a no — once the basket is up, you need to see a long way.</p></div>
+  </div>
+  <div class="footnote">Sample conditions: not a forecast, and not a promise to fly.</div>
+</div></section>
+
+<section id="book" class="book"><div class="wrap book-grid">
+  <div>
+    <div class="label">05 / REQUEST</div>
+    <h2>Request<br>a flying morning.</h2>
+    <p class="sub">Tell us when and how many. We come back within 24 hours with a morning that can fly; requests stay in your browser only.</p>
+    <p style="font-size:13px;color:#8a7a96">Meeting point: 2 Valley Road · Dawnwind Meadow<br>Flight time: about 60 minutes · about 3 hours total</p>
+  </div>
+  <div class="form">
+    <div class="selected" id="selected">Selected: Shared Dawn <span style="margin-left:auto;cursor:pointer" id="clear">×</span></div>
+    <label for="name">Name</label><input id="name" placeholder="What should we call you">
+    <label for="email">Email</label><input id="email" type="email" placeholder="you@example.com">
+    <label>Passengers</label><div class="stepper"><button id="minus">−</button><b id="party">2</b><button id="plus">+</button><span style="font-size:12px;color:#7a6a88">people (8 max)</span></div>
+    <label>Months you'd fly (up to 3)</label><div class="months" id="months"></div>
+    <label>Slot</label><div class="radios"><label><input type="radio" name="m" checked> Dawn</label><label><input type="radio" name="m"> Sunrise</label></div>
+    <button class="pill" id="submit">Submit request (demo)</button>
+    <div class="confirm" id="confirm"></div>
+  </div>
+</div></section>
+
+<section style="padding-top:0"><div class="wrap faq">
+  <div class="label">06 / QUESTIONS</div>
+  <h2 style="font-size:42px;margin-bottom:26px">What you want to know first.</h2>
+  <details open><summary>What do I wear?</summary><p>Layers you can peel off. Cold at dawn, warm once you land; the grass is wet, so boots beat trainers.</p></details>
+  <details><summary>Can kids fly?</summary><p>Six and up with an adult, and tall enough to see over the basket rim.</p></details>
+  <details><summary>What if the weather says no?</summary><p>We move you, no fee, and offer two or three other mornings to pick from.</p></details>
+  <details><summary>Can I cancel?</summary><p>Free up to 72 hours before lift-off; 50% after that.</p></details>
+</div></section>
+<footer><div class="wrap"><div class="brand">Dawnwind Balloons</div><p>2 Valley Road · Dawnwind Meadow · Demo site</p><nav><a href="#flight">Flights</a><a href="#packages">Packages</a><a href="#weather">Weather</a><a href="#book">Booking</a></nav></div></footer>
+
+<script>
+const hd=document.getElementById('hd');
+addEventListener('scroll',()=>hd.classList.toggle('scrolled',scrollY>24),{passive:true});
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('on');io.unobserve(e.target)}}),{threshold:.25});
+io.observe(document.getElementById('timeline'));
+let picked='Shared Dawn';
+document.querySelectorAll('[data-pick]').forEach(a=>a.addEventListener('click',()=>{picked=a.dataset.pick;document.getElementById('selected').innerHTML='Selected: '+picked+' <span style="margin-left:auto;cursor:pointer" id="clear">×</span>';bindClear()}));
+function bindClear(){const c=document.getElementById('clear');if(c)c.onclick=()=>{document.getElementById('selected').textContent='No package selected (leave us a note instead)'}}
+bindClear();
+let party=2;
+document.getElementById('plus').onclick=()=>{party=Math.min(8,party+1);document.getElementById('party').textContent=party};
+document.getElementById('minus').onclick=()=>{party=Math.max(1,party-1);document.getElementById('party').textContent=party};
+const months=document.getElementById('months');
+[4,5,6,7,8,9,10].forEach(m=>{const b=document.createElement('button');b.className='month';b.textContent=['Apr','May','Jun','Jul','Aug','Sep','Oct'][m-4];b.onclick=()=>{const on=months.querySelectorAll('.on');if(!b.classList.contains('on')&&on.length>=3)return;b.classList.toggle('on')};months.appendChild(b)});
+document.getElementById('submit').onclick=()=>{
+  const name=document.getElementById('name').value.trim()||'friend';
+  const mail=document.getElementById('email').value.trim();
+  const ms=[...months.querySelectorAll('.on')].map(b=>b.textContent).join(', ')||'any month';
+  const c=document.getElementById('confirm');
+  c.textContent='Thank you, '+name+'. Logged: '+picked+' · '+party+' people · '+ms+' · preferred '+(document.querySelector('input[name=m]:checked').parentElement.textContent.trim())+'. Demo site — the request stays on this device.';
+  c.classList.add('on');
+  try{localStorage.setItem('balloon-booking',JSON.stringify({name,mail,picked,party,months:ms}))}catch(e){}
+};
+</script>
+</body>
+</html>

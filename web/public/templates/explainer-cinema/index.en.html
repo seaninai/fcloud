@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="From frequency and amplitude to phase, four adjustable sound-wave experiments show how one wave can cancel another.">
+  <title>Sound Wave Lab · Can sound cancel noise?</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.en.css">
+  <script src="./main.en.js" defer></script>
+</head>
+<body>
+  <header id="top" class="site-header">
+    <div class="shell masthead">
+      <a class="brand" href="#top">
+        <svg viewBox="0 0 29 22" aria-hidden="true"><path d="M1 11h5l4-9 5 18 5-12 3 3h5"/></svg>
+        Sound Wave Lab
+      </a>
+      <nav aria-label="Main navigation"><a href="#experiments">Experiments</a><a href="#quiz">Quiz</a></nav>
+    </div>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-art" aria-hidden="true"><canvas id="wavefield"></canvas></div>
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="shell hero-stage">
+        <div class="hero-copy">
+          <div class="title-mask"><h1 id="hero-title">Can sound<br>cancel noise?</h1></div>
+          <p>Add a second sound wave to noise and it can sometimes sound quieter. Four experiments show how that works.</p>
+          <a class="button primary" href="#experiments">Start experimenting <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="hero-index"><span>An artistic impression of sound pressure over time</span><span class="coordinates">Amplitude / Phase / Interference</span></div>
+      </div>
+    </section>
+
+    <section class="chapters shell" id="experiments" aria-label="Four sound-wave experiments">
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">01 / 04</span>
+          <h2>Frequency sets the pitch</h2>
+          <p>A sound wave is a ripple in air pressure. Draw it along a time axis and count how many full waves fit across a stretch: that tells you how fast it vibrates. Higher frequencies usually sound sharper.</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>Count the peaks</h3><span>Wave diagram</span></div>
+          <div class="plot" data-plot="frequency" role="img" aria-label="Adjusting the frequency changes how many peaks the pressure curve shows in the same time span"></div>
+          <div class="experiment-controls">
+            <label for="frequency">Vibration frequency <output for="frequency" id="frequency-value"></output></label>
+            <input id="frequency" type="range" min="1" max="6" step="1" value="3">
+          </div>
+          <p class="experiment-note">The frequency is slowed down on purpose so the peaks are easy to count.</p>
+        </div>
+        <p class="takeaway"><strong>In one line</strong> Raise the frequency and the peaks pack closer together along the time axis.</p>
+      </article>
+      
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">02 / 04</span>
+          <h2>Amplitude changes the size</h2>
+          <p>Think of a sound wave as a line swinging up and down. It can swing higher while the number of swings stays the same. With the same frequency and listening conditions, a larger pressure amplitude usually sounds louder.</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>Stretch the wave taller</h3><span>Wave diagram</span></div>
+          <div class="plot" data-plot="amplitude" role="img" aria-label="Adjusting the amplitude makes the pressure curve taller or shorter while the number of peaks stays the same"></div>
+          <div class="experiment-controls">
+            <label for="amplitude">Relative amplitude <output for="amplitude" id="amplitude-value"></output></label>
+            <input id="amplitude" type="range" min="10" max="100" step="5" value="65">
+          </div>
+          <p class="experiment-note">The dashed line is a low-amplitude reference; the frequency never changes.</p>
+        </div>
+        <p class="takeaway"><strong>In one line</strong> Peaks can grow taller while the frequency stays put.</p>
+      </article>
+
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">03 / 04</span>
+          <h2>Only the right phase cancels</h2>
+          <p>When two waves meet at the same point, their instantaneous pressures add up. Two waves of equal frequency and amplitude stacked peak to peak grow taller still. Shift the second wave by half a cycle and its peaks line up with the troughs, so the sum becomes zero.</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>Line the peaks up with the troughs</h3><span>Two waves added</span></div>
+          <div class="plot" data-plot="phase" role="img" aria-label="Move the phase of the second wave and watch the pressure curve of the two combined"></div>
+          <div class="legend"><span>Original wave</span><span>Shifted wave</span><span class="sum-key">Combined result</span></div>
+          <div class="experiment-controls">
+            <label for="phase">Phase difference of the second wave <output for="phase" id="phase-value"></output></label>
+            <input id="phase" type="range" min="0" max="360" step="15" value="90">
+            <button type="button" class="button secondary" id="opposite-phase">Snap to 180°</button>
+          </div>
+          <p class="experiment-note" id="phase-note" aria-live="polite"></p>
+        </div>
+        <p class="takeaway"><strong>In one line</strong> Two waves of equal frequency and amplitude, offset by half a cycle, cancel completely at the point you observe.</p>
+      </article>
+
+      <article class="chapter">
+        <div class="chapter-copy">
+          <span class="chapter-number">04 / 04</span>
+          <h2>Noise cancelling has to keep up</h2>
+          <p>Noise-cancelling headphones use a microphone and an algorithm to estimate the noise at your ear, then play a wave as close to inverted as they can. Delay throws the peaks off the troughs. For the same delay, a higher frequency drifts further from the ideal phase.</p>
+        </div>
+        <div class="experiment">
+          <div class="experiment-header"><h3>Try a noise-cancelling delay</h3><span>Ideal single-tone model</span></div>
+          <div class="plot" data-plot="latency" role="img" aria-label="Change the delay of the inverted wave and watch the residual noise in the model change"></div>
+          <div class="legend"><span>Original noise</span><span>Cancelling wave</span><span class="sum-key">Residual noise</span></div>
+          <div class="experiment-controls">
+            <label for="latency">Output delay <output for="latency" id="latency-value"></output></label>
+            <input id="latency" type="range" min="0" max="5" step=".5" value="1.5">
+          </div>
+          <p class="experiment-note" id="latency-note" aria-live="polite"></p>
+        </div>
+        <p class="takeaway"><strong>In one line</strong> Active noise cancelling depends on an inverted wave at your ear, and delay throws it off.</p>
+      </article>
+    </section>
+
+    <section class="quiz-section" id="quiz" aria-labelledby="quiz-title">
+      <div class="shell">
+        <h2 id="quiz-title">Did that land?</h2>
+        <p class="section-intro">Answer and the explanation appears. You can try a different answer afterwards.</p>
+        <div class="quiz-grid">
+          <fieldset data-question="frequency"><legend><span>1.</span> More peaks in the same time span means what changed?</legend>
+            <label><input type="radio" name="quiz-frequency" value="volume"> The pressure amplitude grew</label>
+            <label><input type="radio" name="quiz-frequency" value="frequency"> The vibration frequency rose</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+          <fieldset data-question="phase"><legend><span>2.</span> When do two waves of equal frequency and amplitude cancel out completely?</legend>
+            <label><input type="radio" name="quiz-phase" value="opposite"> A peak meets a trough</label>
+            <label><input type="radio" name="quiz-phase" value="same"> A peak meets a peak</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+          <fieldset data-question="latency"><legend><span>3.</span> Why can a slightly late cancelling wave make noise cancelling worse?</legend>
+            <label><input type="radio" name="quiz-latency" value="speed"> Sound travels slower through the air</label>
+            <label><input type="radio" name="quiz-latency" value="timing"> Peaks and troughs fall out of step</label>
+            <p class="feedback" aria-live="polite"></p>
+          </fieldset>
+        </div>
+      </div>
+    </section>
+
+    <section class="shell reading" aria-labelledby="reading-title">
+      <h2 id="reading-title">Further reading</h2>
+      <details>
+        <summary>Why does noise cancelling change if you move further away?</summary>
+        <p>Each position is a different distance from the two sources. At one spot the pressure peaks and troughs may cancel exactly; move a little and the phase difference on arrival can change. Active headphones focus on cutting noise near your ears.</p>
+      </details>
+      <details>
+        <summary>How is active noise cancelling different from ear-cup isolation?</summary>
+        <p>Ear cups reduce incoming sound with materials and a tight seal, which is passive isolation. Active noise cancelling uses microphones and speakers to cancel part of the noise. Real headphones usually combine both.</p>
+      </details>
+    </section>
+  </main>
+  <footer class="footer"><div class="shell footer-inner"><span>Sound Wave Lab · Interactive explainer</span><a href="#top">Back to top <span aria-hidden="true">↑</span></a></div></footer>
+</body>
+</html>
