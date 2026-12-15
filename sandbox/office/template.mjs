@@ -227,7 +227,7 @@ function docxBlockLines(m, limit = Infinity) {
 function docxBlockLine(m, n, i) {
   if (n.nodeName === 'w:tbl') {
     const rows = all(n, 'w:tr');
-    const cols = all(rows[0] ?? null, 'w:tc').length;
+    const cols = Math.max(0, ...rows.map((r) => elems(r).filter((c) => c.nodeName === 'w:tc').length));
     const style = attr(child(child(n, 'w:tblPr'), 'w:tblStyle'), 'w:val');
     const cellsOf = (r) => elems(r).filter((c) => c.nodeName === 'w:tc').map((c) => clip(docxText(c), 14) || '□').join(' | ');
     const head = `[${i}] 表格 ${rows.length}行×${cols}列${style ? ` style=${style}` : ''}（setCell 的 row/col 从 0 数，□ 是空单元格）`;
@@ -246,6 +246,26 @@ function docxBlockLine(m, n, i) {
   const text = docxText(n);
   const hasImg = all(n, 'w:drawing').length + all(n, 'w:pict').length > 0;
   return `[${i}] ${sid ? `style=${sid}(${eff.name})` : 'style=正文'}${para.align ? ` ${para.align}` : ''} ${fmtRun(run)}${hasImg ? ' [含图片]' : ''} | ${text ? clip(text) : '（空段）'}`;
+}
+
+/**
+ * 模板里「要填的空格」：表格里的空单元格，标签取同一行左边最近的非空单元格（表单式），
+ * 没有就取同一列第 0 行（表头式）。agent 最容易漏的就是这些（3.11.0 线上实测：表格一格没填）。
+ */
+function docxFillSlots(m) {
+  const slots = [];
+  m.blocks.forEach((n, i) => {
+    if (n.nodeName !== 'w:tbl') return;
+    const rows = elems(n).filter((r) => r.nodeName === 'w:tr').map((r) => elems(r).filter((c) => c.nodeName === 'w:tc'));
+    rows.forEach((cells, row) => cells.forEach((tc, col) => {
+      if (docxText(tc).trim()) return;
+      let label = '';
+      for (let k = col - 1; k >= 0 && !label; k--) label = docxText(cells[k]).trim();
+      if (!label && row > 0) label = docxText(rows[0][col] ?? null).trim();
+      slots.push({ at: i, row, col, label: clip(label, 20) });
+    }));
+  });
+  return slots;
 }
 
 async function inspectDocx(file) {
@@ -285,6 +305,11 @@ async function inspectDocx(file) {
     for (const [f, c] of [...combos.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)) L.push(`- ${f} ×${c}`);
   }
 
+  const slots = docxFillSlots(m);
+  if (slots.length) {
+    L.push('', `## 需要填写的位置（表格里 ${slots.length} 个空格，**先把这些填上**，用户没给的信息留空或合理填写）`);
+    for (const s of slots.slice(0, 40)) L.push(`- \`{"op":"setCell","at":${s.at},"row":${s.row},"col":${s.col},"text":"…"}\` ← ${s.label || '（无标签）'}`);
+  }
   const tables = m.blocks.filter((n) => n.nodeName === 'w:tbl').length;
   const images = all(m.body, 'w:drawing').length;
   L.push('', `## 结构（共 ${m.blocks.length} 块：${all(m.body, 'w:p').length} 段，${tables} 个表格，${images} 张图片）`);
@@ -304,26 +329,58 @@ function firstRunProps(p) {
   return rPr ? rPr.cloneNode(true) : null;
 }
 
+// OOXML 子元素有固定顺序（Word 对顺序比 LibreOffice 严格），新元素按顺序插入
+const RPR_ORDER = ['w:rStyle', 'w:rFonts', 'w:b', 'w:bCs', 'w:i', 'w:iCs', 'w:caps', 'w:smallCaps', 'w:strike', 'w:dstrike', 'w:outline', 'w:shadow', 'w:emboss', 'w:imprint', 'w:noProof', 'w:snapToGrid', 'w:vanish', 'w:webHidden', 'w:color', 'w:spacing', 'w:w', 'w:kern', 'w:position', 'w:sz', 'w:szCs', 'w:highlight', 'w:u', 'w:effect', 'w:bdr', 'w:shd', 'w:fitText', 'w:vertAlign', 'w:rtl', 'w:cs', 'w:em', 'w:lang', 'w:eastAsianLayout', 'w:specVanish', 'w:oMath'];
+const PPR_ORDER = ['w:pStyle', 'w:keepNext', 'w:keepLines', 'w:pageBreakBefore', 'w:framePr', 'w:widowControl', 'w:numPr', 'w:suppressLineNumbers', 'w:pBdr', 'w:shd', 'w:tabs', 'w:suppressAutoHyphens', 'w:kinsoku', 'w:wordWrap', 'w:overflowPunct', 'w:topLinePunct', 'w:autoSpaceDE', 'w:autoSpaceDN', 'w:bidi', 'w:adjustRightInd', 'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents', 'w:suppressOverlap', 'w:jc', 'w:textDirection', 'w:textAlignment', 'w:textboxTightWrap', 'w:outlineLvl', 'w:divId', 'w:cnfStyle', 'w:rPr', 'w:sectPr', 'w:pPrChange'];
+
+function putOrdered(parent, node, order) {
+  const old = child(parent, node.nodeName);
+  if (old) parent.removeChild(old);
+  const idx = order.indexOf(node.nodeName);
+  const ref = elems(parent).find((c) => order.indexOf(c.nodeName) > idx) ?? null;
+  if (ref) parent.insertBefore(node, ref); else parent.appendChild(node);
+}
+
+function wEl(doc, tag, attrs = {}) {
+  const n = doc.createElementNS(W_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  return n;
+}
+
 function setBool(doc, rPr, tag, on) {
+  if (on === undefined) return;
   const old = child(rPr, tag);
   if (old) rPr.removeChild(old);
-  if (on === undefined) { if (old) rPr.appendChild(old); return; }
-  const n = doc.createElementNS(W_NS, tag);
-  if (!on) n.setAttribute('w:val', '0');
-  rPr.appendChild(n);
+  putOrdered(rPr, wEl(doc, tag, on ? {} : { 'w:val': '0' }), RPR_ORDER);
+  // 中文 / 复杂文字用 bCs / iCs，同步设置
+  const cs = tag + 'Cs';
+  if (RPR_ORDER.includes(cs)) putOrdered(rPr, wEl(doc, cs, on ? {} : { 'w:val': '0' }), RPR_ORDER);
 }
+
+/** 文字格式：bold / italic / underline / font（中西文同一字体）/ size（pt）/ color（RRGGBB）。 */
+function applyRunFormat(doc, rPr, spec) {
+  setBool(doc, rPr, 'w:b', spec.bold);
+  setBool(doc, rPr, 'w:i', spec.italic);
+  if (spec.underline !== undefined) {
+    const old = child(rPr, 'w:u'); if (old) rPr.removeChild(old);
+    if (spec.underline) putOrdered(rPr, wEl(doc, 'w:u', { 'w:val': 'single' }), RPR_ORDER);
+  }
+  if (spec.font) putOrdered(rPr, wEl(doc, 'w:rFonts', { 'w:ascii': spec.font, 'w:hAnsi': spec.font, 'w:eastAsia': spec.font, 'w:cs': spec.font }), RPR_ORDER);
+  if (spec.size) {
+    putOrdered(rPr, wEl(doc, 'w:sz', { 'w:val': Math.round(spec.size * 2) }), RPR_ORDER);
+    putOrdered(rPr, wEl(doc, 'w:szCs', { 'w:val': Math.round(spec.size * 2) }), RPR_ORDER);
+  }
+  if (spec.color) putOrdered(rPr, wEl(doc, 'w:color', { 'w:val': String(spec.color).replace('#', '') }), RPR_ORDER);
+}
+
+const RUN_KEYS = ['bold', 'italic', 'underline', 'font', 'size', 'color'];
 
 function makeRun(doc, baseRPr, spec) {
   const r = doc.createElementNS(W_NS, 'w:r');
   let rPr = baseRPr ? baseRPr.cloneNode(true) : null;
-  if (spec.bold !== undefined || spec.italic !== undefined || spec.underline !== undefined) {
+  if (RUN_KEYS.some((k) => spec[k] !== undefined)) {
     rPr = rPr ?? doc.createElementNS(W_NS, 'w:rPr');
-    setBool(doc, rPr, 'w:b', spec.bold);
-    setBool(doc, rPr, 'w:i', spec.italic);
-    if (spec.underline !== undefined) {
-      const old = child(rPr, 'w:u'); if (old) rPr.removeChild(old);
-      if (spec.underline) { const u = doc.createElementNS(W_NS, 'w:u'); u.setAttribute('w:val', 'single'); rPr.appendChild(u); }
-    }
+    applyRunFormat(doc, rPr, spec);
   }
   if (rPr && rPr.nodeName === 'w:rPr') r.appendChild(rPr);
   const parts = String(spec.text ?? '').split('\t');
@@ -337,20 +394,50 @@ function makeRun(doc, baseRPr, spec) {
   return r;
 }
 
-const runSpecs = (item) => (typeof item === 'string' ? [{ text: item }] : item.runs ?? [{ text: item.text ?? '' }]);
+/** 段落里的每个 run：段落级的文字格式（bold/font/size…）作为默认值，run 自己写的优先。 */
+const runSpecs = (item) => {
+  if (typeof item === 'string') return [{ text: item }];
+  const base = Object.fromEntries(RUN_KEYS.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
+  return (item.runs ?? [{ text: item.text ?? '' }]).map((r) => ({ ...base, ...(typeof r === 'string' ? { text: r } : r) }));
+};
 
-/** 把段落内容换掉：保留段落属性（样式、对齐、缩进、编号）和第一段文字的字体格式。 */
+const ALIGN = { left: 'left', center: 'center', right: 'right', justify: 'both', both: 'both' };
+
+/** 段落格式：style / align / firstLineChars / indentLeftCm / lineSpacing（倍数）/ spaceBeforePt / spaceAfterPt / pageBreakBefore。 */
+function applyParaFormat(doc, p, item) {
+  if (typeof item !== 'object') return;
+  const keys = ['style', 'align', 'firstLineChars', 'indentLeftCm', 'lineSpacing', 'spaceBeforePt', 'spaceAfterPt', 'pageBreakBefore'];
+  if (!keys.some((k) => item[k] !== undefined)) return;
+  let pPr = child(p, 'w:pPr');
+  if (!pPr) { pPr = doc.createElementNS(W_NS, 'w:pPr'); p.insertBefore(pPr, p.firstChild); }
+  if (item.style) putOrdered(pPr, wEl(doc, 'w:pStyle', { 'w:val': item.style }), PPR_ORDER);
+  if (item.align && ALIGN[item.align]) putOrdered(pPr, wEl(doc, 'w:jc', { 'w:val': ALIGN[item.align] }), PPR_ORDER);
+  if (item.pageBreakBefore !== undefined) putOrdered(pPr, wEl(doc, 'w:pageBreakBefore', item.pageBreakBefore ? {} : { 'w:val': '0' }), PPR_ORDER);
+  if (item.firstLineChars !== undefined || item.indentLeftCm !== undefined) {
+    const ind = wEl(doc, 'w:ind');
+    if (item.indentLeftCm !== undefined) ind.setAttribute('w:left', String(Math.round(item.indentLeftCm * 567)));
+    if (item.firstLineChars !== undefined) {
+      ind.setAttribute('w:firstLineChars', String(Math.round(item.firstLineChars * 100)));
+      ind.setAttribute('w:firstLine', String(Math.round(item.firstLineChars * 240)));
+    }
+    putOrdered(pPr, ind, PPR_ORDER);
+  }
+  if (item.lineSpacing !== undefined || item.spaceBeforePt !== undefined || item.spaceAfterPt !== undefined) {
+    // 在原有 spacing 上改，只动写了的那几项
+    const sp = child(pPr, 'w:spacing')?.cloneNode(true) ?? wEl(doc, 'w:spacing');
+    if (item.lineSpacing !== undefined) { sp.setAttribute('w:line', String(Math.round(item.lineSpacing * 240))); sp.setAttribute('w:lineRule', 'auto'); }
+    if (item.spaceBeforePt !== undefined) { sp.removeAttribute('w:beforeLines'); sp.setAttribute('w:before', String(Math.round(item.spaceBeforePt * 20))); }
+    if (item.spaceAfterPt !== undefined) { sp.removeAttribute('w:afterLines'); sp.setAttribute('w:after', String(Math.round(item.spaceAfterPt * 20))); }
+    putOrdered(pPr, sp, PPR_ORDER);
+  }
+}
+
+/** 把段落内容换掉：保留段落属性（样式、对齐、缩进、编号）和第一段文字的字体格式，再套用 item 里写的格式。 */
 function setParagraph(doc, p, item) {
   const rPr = firstRunProps(p);
   for (const n of elems(p)) if (n.nodeName !== 'w:pPr' && !n.nodeName.startsWith('w:bookmark')) p.removeChild(n);
   for (const spec of runSpecs(item)) p.appendChild(makeRun(doc, rPr && rPr.nodeName === 'w:rPr' ? rPr : null, spec));
-  if (typeof item === 'object' && item.style) {
-    let pPr = child(p, 'w:pPr');
-    if (!pPr) { pPr = doc.createElementNS(W_NS, 'w:pPr'); p.insertBefore(pPr, p.firstChild); }
-    let ps = child(pPr, 'w:pStyle');
-    if (!ps) { ps = doc.createElementNS(W_NS, 'w:pStyle'); pPr.insertBefore(ps, pPr.firstChild); }
-    ps.setAttribute('w:val', item.style);
-  }
+  applyParaFormat(doc, p, item);
 }
 
 function cloneParagraph(doc, like, item) {
@@ -417,6 +504,10 @@ async function editDocx(tpl, ops, out) {
   const m = await docxModel(tpl);
   const { doc, body } = m;
   const nodes = [...m.blocks];
+  // like 永远拿模板里的**原始**段落 / 表格当样板：前面的操作可能已经改过它（比如 setText 加了粗），
+  // 拿改过的当样板会把加粗之类带到所有新段落里（3.11.0 线上实测踩到）
+  const originals = m.blocks.map((n) => n.cloneNode(true));
+  const original = (i, what) => { at(i, what); return originals[i]; };
   const at = (i, what = 'at') => {
     const n = nodes[i];
     if (!n) fail(`${what}=${i} 超出范围（共 ${nodes.length} 块，先用 outline 看编号）`);
@@ -429,18 +520,20 @@ async function editDocx(tpl, ops, out) {
     if (name === 'replaceText' || name === 'setText') {
       const n = at(op.at);
       if (n.nodeName !== 'w:p') fail(`第 ${k + 1} 个操作：[${op.at}] 不是段落`);
-      setParagraph(doc, n, op.runs ? { runs: op.runs, style: op.style } : { text: op.text ?? '', style: op.style });
+      setParagraph(doc, n, op.runs ? op : { ...op, text: op.text ?? '' });
     } else if (name === 'insertAfter' || name === 'insertBefore' || name === 'append') {
       const anchor = name === 'append' ? null : at(op.at);
       const likeIdx = op.like ?? op.at;
-      const like = likeIdx === undefined ? nodes.filter((n) => n.nodeName === 'w:p').at(-1) : at(likeIdx, 'like');
+      const like = likeIdx === undefined
+        ? originals.filter((n) => n.nodeName === 'w:p').at(-1)
+        : original(likeIdx, 'like');
       const made = [];
       for (const item of op.paragraphs ?? []) {
         if (like.nodeName !== 'w:p') fail(`第 ${k + 1} 个操作：like=[${likeIdx}] 不是段落`);
         made.push(cloneParagraph(doc, like, item));
       }
       if (op.table) {
-        const tLike = at(op.table.like, 'table.like');
+        const tLike = original(op.table.like, 'table.like');
         if (tLike.nodeName !== 'w:tbl') fail(`第 ${k + 1} 个操作：table.like=[${op.table.like}] 不是表格`);
         const t = tLike.cloneNode(true);
         fillTable(doc, t, op.table);
@@ -825,6 +918,25 @@ async function compare(tpl, out) {
     if (df(a.defaults) !== df(b.defaults)) add('blocking', `文档默认字体不同：模板「${fmtRun(a.defaults) || '默认'}」，成品「${fmtRun(b.defaults) || '默认'}」（多半是重新生成而不是在模板上改）`);
     const foreignFonts = [...b.fonts].filter((f) => !a.fonts.has(f));
     if (foreignFonts.length) add('minor', `成品用了模板里没有的字体：${foreignFonts.slice(0, 6).join('、')}`);
+    // 模板里要填的空格：一个都没填 → blocking；部分没填 → 提示
+    const [ma, mb] = [await docxModel(tpl), await docxModel(out)];
+    const slots = docxFillSlots(ma);
+    if (slots.length) {
+      const tablesB = mb.blocks.filter((n) => n.nodeName === 'w:tbl');
+      const tablesA = ma.blocks.filter((n) => n.nodeName === 'w:tbl');
+      const empty = slots.filter((s) => {
+        const tIdx = tablesA.indexOf(ma.blocks[s.at]);
+        const tb = tablesB[tIdx];
+        if (!tb) return true;
+        const tr = elems(tb).filter((r) => r.nodeName === 'w:tr')[s.row];
+        const tc = elems(tr).filter((c) => c.nodeName === 'w:tc')[s.col];
+        return !tc || !docxText(tc).trim();
+      });
+      const names = empty.map((s) => s.label || `表格[${s.at}] 第${s.row}行第${s.col}列`).slice(0, 8).join('、');
+      if (empty.length === slots.length) add('blocking', `模板表格里要填的 ${slots.length} 个空格一个都没填（${names}）：用 setCell 填上`);
+      else if (empty.length) add('minor', `模板表格里还有 ${empty.length} 个空格没填：${names}`);
+    }
+    if (docxText(ma.body).replace(/\s/g, '') === docxText(mb.body).replace(/\s/g, '')) add('blocking', '成品的文字和模板完全一样，内容没有写进去');
     const foreignStyles = [...b.usedStyles].filter((s) => s && !a.styleIds.has(s));
     if (foreignStyles.length) add('blocking', `成品用了模板里没有的段落样式：${foreignStyles.slice(0, 6).join('、')}`);
   } else if (kt === 'pptx') {
@@ -875,10 +987,14 @@ const HOWTO = {
     '  - `{"op":"fillTable","at":9,"rows":[["a","b"],["c","d"]]}`：保留表头，按原来的数据行格式填数据',
     '  - `{"op":"setCell","at":9,"row":1,"col":2,"text":"…"}`、`{"op":"delete","from":10,"to":12}`、`{"op":"replaceAll","find":"{{姓名}}","replace":"张三"}`',
     '  - 段落可以写成 `{"runs":[{"text":"加粗部分","bold":true},{"text":"普通部分"}]}`',
+    '  - 段落 / setText 可带格式：`"align":"center|left|right|justify"`、`"firstLineChars":2`（首行缩进 2 字）、`"lineSpacing":1.5`、`"spaceBeforePt":6`、`"spaceAfterPt":6`、`"indentLeftCm":1`、`"pageBreakBefore":true`；',
+    '    文字格式 `"bold"`、`"font":"Consolas"`、`"size":10.5`（pt）、`"color":"333333"` 写在段落上对整段生效，写在 run 上只对这段文字生效。',
+    '  - 新段落默认照抄 like 指向的**模板原始段落**的格式；模板没有合适的样板时用上面的格式参数调，**不要自己改 XML**。',
+    '- 用法全在这里，**不要读 /opt/office/template.mjs 的源码**（浪费轮数）。',
   ].join('\n'),
   pptx: [
     '## 怎么照这个模板做',
-    '- **在原文件上改，不要用 pptxgenjs 从零生成**：从零生成会丢掉母版、版式、主题配色和字体。',
+    '- **在原文件上改，不要用 pptxgenjs 从零生成**：从零生成会丢掉母版、版式、主题配色和字体。用法全在这里，不要读 template.mjs 源码。',
     '- `node /opt/office/template.mjs outline <模板>` 看每页的形状名，写 ops.json，然后：',
     '  `node /opt/office/template.mjs edit <模板> ops.json /workspace/dist/<文件名>.pptx`',
     '- ops 按顺序执行，页码指**当时**的页序（从 1 开始）：',

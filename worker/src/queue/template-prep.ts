@@ -111,10 +111,12 @@ export function templatePromptSection(preps: TemplatePrep[], taskType: string): 
     lines.push(
       `2. **在模板原文件上改，不要从零生成**（这一条优先于前面「用 docx 库 / pptxgenjs / build.mjs 生成」的要求）：`,
       `   \`node ${OFFICE_TOOL} outline ${same.path}\` 看编号 → 写 ops.json → \`node ${OFFICE_TOOL} edit ${same.path} ops.json /workspace/dist/<文件名>\`。`,
-      '   ops 的写法在格式说明末尾。xlsx 用 exceljs 读模板、填值、另存（同样在格式说明末尾）。',
-      '   这样样式表、页眉页脚、编号、母版、主题配色、列宽都原样保留，你只负责内容。',
+      '   ops 的写法、段落格式参数（对齐、首行缩进、行距、字体字号）都在格式说明末尾，**不要读 template.mjs 源码，也不要自己写脚本改 XML**。',
+      '   格式说明里「需要填写的位置」列出了表格里每个要填的空格和现成的 setCell 写法：**先把它们全部填上**（用户给了的信息一定要填进去）。',
+      '   xlsx 用 exceljs 读模板、填值、另存（同样在格式说明末尾）。这样样式表、页眉页脚、编号、母版、主题配色、列宽都原样保留，你只负责内容。',
       `3. 自检：\`node ${OFFICE_TOOL} render /workspace/dist/<文件名> /tmp/out\` 出页面图，\`view_image /tmp/out/page-1.png\` 和模板对照；`,
-      `   \`node ${OFFICE_TOOL} compare ${same.path} /workspace/dist/<文件名>\` 会列出和模板不一致的格式。验收也会跑这个对比。`,
+      `   \`node ${OFFICE_TOOL} compare ${same.path} /workspace/dist/<文件名>\` 会列出和模板不一致的格式、没填的空格。验收也会跑这个对比，没填的空格会退回重做。`,
+      '   总结里只写你真的做了的事（比如没填的格子不要说填了）。',
     );
   } else {
     lines.push(

@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.11.1 — 2026-12-15
+
+### 中文
+- **修复 3.11.0 线上实测发现的三个问题**（用真实的实验预习报告模板跑任务）：
+  - 插入新段落时，样板段落可能已经被前面的操作改过（比如加了粗），新段落会跟着全变粗。现在样板始终取模板里的原始段落。
+  - 表格里要填的空格没填，FinalCheck 也没拦住。现在格式说明会列出「需要填写的位置」，并给出现成的 setCell 写法；格式对比发现模板空格一个都没填，或者文字和模板完全一样时，判为不通过。
+  - agent 读工具源码、自己写脚本改 XML 调行距和字体，轮数用完来不及自检。现在 edit 直接支持段落格式参数（对齐、首行缩进、行距、段前段后、左缩进、分页）和文字格式参数（加粗、字体、字号、颜色），提示词里也写明了不用读源码。
+- 格式说明里表格的列数改成按最宽的一行计算（合并单元格的表以前少算了列数）。
+- OOXML 元素按规范顺序插入，Word 打开不会提示「需要修复」。
+
+### English
+- **Fixed three problems found by the v3.11.0 production test** (a real task using a real lab-report template):
+  - When a new paragraph was inserted, the paragraph it was copied from could already have been changed by an earlier operation (for example, made bold), so every new paragraph became bold too. The template's original paragraph is now always used as the model.
+  - Table cells meant to be filled were left empty, and FinalCheck did not catch it. The format sheet now lists the "fields to fill", each with a ready-to-use `setCell` call. The format comparison fails the check if none of the template's empty cells were filled, or if the text is identical to the template.
+  - The agent spent its turns reading the tool's source and writing its own scripts to patch XML for line spacing and fonts, then ran out of turns before it could check its own result. `edit` now supports paragraph formatting directly (alignment, first-line indent, line spacing, space before and after, left indent, page break) as well as text formatting (bold, font, size, colour), and the prompt says the source does not need to be read.
+- The format sheet now counts table columns from the widest row; tables with merged cells used to be reported with too few columns.
+- OOXML elements are now inserted in the order the spec requires, so Word no longer offers to repair the file.
+
 ## 3.11.0 — 2026-12-15
 
 ### 中文
