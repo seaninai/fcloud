@@ -27,7 +27,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: hold
-          image: ghcr.io/seaninai/fcloud-sandbox:2415336420b07925f52d6c70f688755418a50fbe
+          image: ghcr.io/seaninai/fcloud-sandbox:d1477439e9abd9c3b58da6d70ca357817c075bb5
           imagePullPolicy: IfNotPresent
           command: ['sleep', 'infinity']
           resources:
