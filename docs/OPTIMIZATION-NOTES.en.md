@@ -839,6 +839,62 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 18. One set of file limits, previews of every page, and template reports without a blank half page (v3.14.2 → v3.15.2)
+
+**Symptom**
+- Uploads, deliverables and verification each had their own limit: 8 uploads, unlimited deliverables, 6 verified. With 8 Word files, 2 went unchecked and nothing said so.
+- The "remember" step in chat expanded to just the word "remember" — expanding added nothing.
+- Multi-file previews showed only a screenshot of page 1 of each file.
+- A user filled in a teacher's lab-report template: the bottom half of page 1 was blank, all the content sat on page 2, and it started with a repeated line of course name, student and ID.
+- Single Word tasks still showed only the first-page image (found by testing after v3.15.0 went live).
+
+**Investigation**
+- Limits: listing the constants in api, worker and web showed three values that disagreed, and nothing reported which files were skipped.
+- Preview: verification already converts Word to PDF with LibreOffice, but only page 1 was exported and turned into a PNG; the PDF was thrown away with the sandbox.
+- Blank half page: pulling the user's original template from object storage and unzipping it showed the **template itself** has a page break after the instruction line, followed by 40 blank lines for handwriting. Our parser (`template.mjs outline`) described that paragraph only as "(empty)", so the agent couldn't tell where page 1 ended.
+  - My first guess was "the agent inserted a page break", and I added a rule against it. Unzipping the original proved that wrong, so I fixed the parser instead.
+- Single file without a PDF: in the database, single-file results had no `files` list at all, so the PDF was generated but never referenced.
+
+**Root cause**
+- Limits lived in three places and drifted apart; there was no shared constant.
+- The preview was designed for "a glance", not for reading the whole file.
+- The parser described text and formatting but not invisible structure such as page breaks. The agent only sees our description; when the description has gaps, the agent gets it wrong.
+- v3.15.0 wired up the multi-file path only; single files go through an older path.
+
+**Fix**
+- **v3.14.2**:
+  - Shared `LIMITS` constant: up to 15 uploads, 200 MB total; deliverables and verification both capped at 8.
+  - Above 8, an extra check says "N more files were not verified one by one" instead of skipping silently.
+  - "Remember / forget" show a fixed outcome ("Remembered 1 item") with no memory content, for privacy; a row whose expanded text repeats the title no longer expands.
+- **v3.15.0**:
+  - Verification exports the whole file to PDF (up to 60 pages / 25 MB, `%PDF-` header checked), stores it at `__checks/preview-N.pdf` and records it as `files[].pdf`.
+  - The preview panel puts file tabs at the top and shows the browser's PDF viewer (iframe) below: scroll and zoom. Mobile browsers mostly can't embed PDFs, so phones keep the first-page image plus an "open the full PDF" link.
+- **v3.15.1**:
+  - The parser marks `[page break: the rest is on the next page]`, plus page-break-before and section breaks.
+  - The rule now matches how a person fills a form: write right after the instruction; delete unused blank lines and the break; keep the "supervisor / date" signature line; don't repeat details already in the table.
+  - Because the sandbox tool changed, the sandbox image tag (source-tree SHA) changed too, and the deploy waited for the new sandbox image.
+  - Slides previews went back to the first-page image: the delivered PDF is served as an attachment, so embedding it triggers a download.
+- **v3.15.2**: single Office files are listed in `files` too; a single-file screenshot has no `file` field, so it is attached to that one file.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| Upload / deliverable / verify limits | 8 / unlimited / 6, set separately | 15 (≤200 MB) / 8 / 8, one constant |
+| Over the limit | silently unchecked | a check names what was skipped |
+| Preview | page-1 screenshot per file | whole PDF, file tabs, scrollable |
+| Extra storage per preview (2-page Word) | PNG ≈ 420 KB | plus PDF ≈ 200 KB (smaller than the image) |
+| Lab-report template | blank half page, repeated header line | content follows the instruction, signature line kept (verified with a real task) |
+| Single Word preview | first-page image | whole PDF (verified with a real task) |
+
+**Lessons**
+- An agent's mistake is often a gap in what we told it. Check what it saw before blaming it.
+- Base a diagnosis on the raw data: unzipping the user's template overturned my first conclusion.
+- A feature must cover every entry point: multi-file and single-file take different paths, and testing one misses the other. After each release, run a real task down each path.
+- When CI fails intermittently, first check for an outside cause — this time an npm package was half-published. Confirm the cause before re-running, and log the underlying issue (unpinned dependencies) as follow-up work.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -860,3 +916,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Long tasks: reminders at 40%/75% of the time budget, one rescue pass at the limit, checkpoints and a handoff note even on failure | Soft vs hard deadlines / checkpoint and restore / graceful degradation |
 | Multi-file delivery: trace the data path to find where a list collapsed to its first item, cap per-file checks and queue each separately, add only optional fields | End-to-end data-path tracing / bounded fan-out / backward-compatible (additive) schema change |
 | Turn hard-coded values into a values form, diff before adopting production, auto-publish images / chart / Release on version change | Infrastructure as Code / Helm packaging and OCI artifacts / adopt existing resources instead of recreating / immutable versioned artifacts and release automation |
+| One shared limits constant and say what was skipped; keep the PDF verification already makes for the preview; teach the parser invisible structure like page breaks; run a real task down every path after release | Single source of truth / reuse intermediate artifacts / complete agent context (context engineering) / verify in production |
