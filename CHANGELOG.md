@@ -1,5 +1,18 @@
 # 更新日志 / Changelog
 
+## 3.15.1 — 2026-12-15
+
+### 中文
+- **照模板写报告：正文紧接说明往下写，不再空出半页**。线上反馈：实验报告首页下半页整片空白，正文都在第 2 页，开头还重复抄了一行课程名 / 实验者 / 学号。
+  - 原因：老师的模板本身在说明段后面有一个分页符，第 2 页是 40 个留给手写的空行。我们的格式解析器（`template.mjs outline`）把分页符所在的段落只显示成「（空段）」，agent 看不出第 1 页在哪结束，就把正文接在分页后面。
+  - 解析器现在会标出 `[分页符：后面的内容在下一页]`（也认段前分页、分节符）。
+  - 提示词：正文紧接模板的说明段往下写，写不满的空行和分页符删掉，保留末尾的「指导教师 / 年 月 日」签字行；表格里填好的信息不要在正文再抄一遍。
+- PPT 预览暂时回到首页图：agent 交付的 PDF 带「下载」响应头，内嵌到预览面板会直接触发下载。
+
+### English
+- **Template reports continue right after the instructions instead of leaving half a page blank.** The lab-report template has a page break after its instruction line, followed by 40 blank lines for handwriting. Our outline (`template.mjs outline`) showed that paragraph only as "(empty)", so the agent wrote everything after the break. The outline now marks page breaks (manual, page-break-before, section breaks), and the prompt tells the agent to write right after the instruction, delete the unused blank lines and break, keep the signature/date line, and not repeat details already in the table.
+- Slides previews go back to the first-page image: the delivered PDF is served as an attachment, so embedding it triggers a download.
+
 ## 3.15.0 — 2026-12-15
 
 ### 中文
