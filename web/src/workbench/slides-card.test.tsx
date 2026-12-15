@@ -170,6 +170,14 @@ describe('slides 预览面板', () => {
     expect(second.container.querySelector('iframe')).toBeNull();
     expect(second.container.querySelector('.wb-office-preview img')?.getAttribute('src')).toBe(files[1]!.preview);
   });
+
+  it('单个 Word 也用整份 PDF 预览，没有文件 tab（3.15.2）', () => {
+    const files = [{ kind: 'docx' as const, name: '报告.docx', url: 'https://files.test/p/t/r.docx', preview: 'https://files.test/p/t/__checks/preview.png', pdf: 'https://files.test/p/t/__checks/preview.pdf' }];
+    const item: PreviewItem = { id: TASK_ID, type: 'docx', url: files[0]!.url, title: '报告', imageUrl: files[0]!.preview, files };
+    const { container } = render(<PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} />);
+    expect(container.querySelector('iframe.wb-pv-pdf')?.getAttribute('src')).toBe(`${files[0]!.pdf}#view=FitH`);
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+  });
 });
 
 describe('slides 模板不再把模型带回网页版', () => {

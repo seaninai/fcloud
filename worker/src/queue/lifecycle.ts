@@ -921,6 +921,13 @@ export function createLifecycle(deps: LifecycleDeps) {
           files.push({ kind: 'pdf', name: pdfFile, url: fileUrl(deps.filesBaseUrl, taskId, pdfFile) });
         }
       }
+      // 3.15.2：单个 Word / Excel 也写进 files，预览面板才拿得到它的整份 PDF（以前只有多文件才有 files）。
+      if (!multiFile && officeFile) {
+        const size = uploaded.find((u) => u.key === `${taskId}/${officeFile}`)?.size;
+        if (size !== undefined) {
+          files.push({ kind: task.type as 'docx' | 'xlsx', name: officeFile, url: fileUrl(deps.filesBaseUrl, taskId, officeFile), size });
+        }
+      }
       if (multiFile) {
         const sizes = new Map(uploaded.map((u) => [u.key, u.size]));
         for (const d of deliverables) {
@@ -965,8 +972,10 @@ export function createLifecycle(deps: LifecycleDeps) {
           });
           const shotUrl = `${deps.filesBaseUrl}/${objectKey}`;
           screenshotUrls.push(shotUrl);
-          if (v.file) {
-            const entry = files.find((f) => f.name === v.file);
+          // 单文件验收的截图不带 file：归到那个唯一的 Office 文件上
+          const shotFile = v.file ?? (!multiFile ? officeFile : undefined);
+          if (shotFile) {
+            const entry = files.find((f) => f.name === shotFile);
             if (entry) entry.preview = shotUrl;
             // 3.15.0：整份 PDF 一起传，预览面板按文件 tab 翻页看全部内容（失败只是没有翻页预览）
             if (entry && v.pdf && v.pdf.byteLength > 0) {
@@ -978,7 +987,7 @@ export function createLifecycle(deps: LifecycleDeps) {
                 });
                 entry.pdf = `${deps.filesBaseUrl}/${pdfKey}`;
               } catch (e) {
-                logger.warn(`任务 ${taskId} 预览 PDF 上传失败（${v.file}）：${(e as Error).message}`);
+                logger.warn(`任务 ${taskId} 预览 PDF 上传失败（${shotFile}）：${(e as Error).message}`);
               }
             }
           }
