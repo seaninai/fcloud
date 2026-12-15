@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.15.1 — 2026-12-15
+
+### 中文
+- **照模板写报告不再空出半页**：线上反馈，实验报告模板首页只有表头表格和一段说明，agent 在说明后面插了分页符，又在第 2 页开头把课程名、实验者、学号抄了一行，首页下半页整片空白。提示词现在要求：Word 正文紧接着模板已有内容往下写，模板里没分页的地方不插分页符；表格里填好的信息不要在正文里再抄一遍。
+
+### English
+- **Template reports no longer leave half a page blank.** The agent inserted a page break after a lab-report template's cover table and repeated the course / student details at the top of page 2. The prompt now tells it to continue right after the template's content, add no page breaks the template doesn't have, and not repeat details already in the table.
+
 ## 3.15.0 — 2026-12-15
 
 ### 中文
