@@ -206,6 +206,23 @@ async function docxSection(m) {
   };
 }
 
+/**
+ * 段落里的分页：手动分页符（w:br type=page）、「段前分页」、分节符。
+ * 返回给 outline 看的说明；没有分页返回空串。
+ */
+function docxPageBreak(p) {
+  const pPr = child(p, 'w:pPr');
+  const before = child(pPr, 'w:pageBreakBefore');
+  if (before && !['0', 'false'].includes(attr(before, 'w:val'))) return '段前分页：这一段从新的一页开始';
+  if (all(p, 'w:br').some((br) => attr(br, 'w:type') === 'page')) return '分页符：后面的内容在下一页';
+  const sect = child(pPr, 'w:sectPr');
+  if (sect) {
+    const type = attr(child(sect, 'w:type'), 'w:val');
+    if (type !== 'continuous') return '分节符：后面的内容在下一页';
+  }
+  return '';
+}
+
 /** 逐块列出；连续、格式相同的空段合并成一行（编号范围），省 token。 */
 function docxBlockLines(m, limit = Infinity) {
   const out = [];
@@ -245,7 +262,9 @@ function docxBlockLine(m, n, i) {
   const para = { ...eff.para, ...docxParaFormat(child(n, 'w:pPr')) };
   const text = docxText(n);
   const hasImg = all(n, 'w:drawing').length + all(n, 'w:pict').length > 0;
-  return `[${i}] ${sid ? `style=${sid}(${eff.name})` : 'style=正文'}${para.align ? ` ${para.align}` : ''} ${fmtRun(run)}${hasImg ? ' [含图片]' : ''} | ${text ? clip(text) : '（空段）'}`;
+  // 分页标记要写出来：以前分页符所在的段落只显示「（空段）」，agent 看不出模板第 1 页在哪结束。
+  const brk = docxPageBreak(n);
+  return `[${i}] ${sid ? `style=${sid}(${eff.name})` : 'style=正文'}${para.align ? ` ${para.align}` : ''} ${fmtRun(run)}${hasImg ? ' [含图片]' : ''}${brk ? ` [${brk}]` : ''} | ${text ? clip(text) : '（空段）'}`;
 }
 
 /**

@@ -131,18 +131,16 @@ describe('slides 成果卡', () => {
 });
 
 describe('slides 预览面板', () => {
-  it('新 slides 有 PDF 时用 PDF 查看器显示全部页，不再用网页 iframe（3.15.0）', () => {
+  it('新 slides 显示首页图，不内嵌交付的 PDF（它带下载响应头，内嵌会触发下载）', () => {
     const item: PreviewItem = {
       id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', imageUrl: PREVIEW, files: verification.files,
     };
     const { container } = render(
       <PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} />,
     );
-    const pdf = verification.files!.find((file) => file.kind === "pdf")!.url;
-    expect(container.querySelector('iframe.wb-pv-pdf')?.getAttribute('src')).toBe(`${pdf}#view=FitH`);
-    expect(container.querySelector('iframe:not(.wb-pv-pdf)')).toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('.wb-office-preview img')?.getAttribute('src')).toBe(PREVIEW);
     expect(container.querySelector('a[aria-label="新窗口打开"]')).toBeNull();
-    expect(container.querySelector('a[aria-label="在新窗口打开完整 PDF"]')?.getAttribute('href')).toBe(pdf);
     expect(container.textContent).toContain('季度复盘.pptx');
   });
 
