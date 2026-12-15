@@ -80,6 +80,7 @@ export function buildWorkerRuntime(cfg: WorkerConfig, deps: WorkerDeps) {
       maxTurns: cfg.agent.maxTurns,
       maxTokens: cfg.agent.maxTokens,
       maxDurationMs: cfg.agent.maxDurationMs,
+      rescueMs: cfg.agent.rescueMs,
       contextWindow: cfg.context.contextWindow,
       maxOutputTokens: cfg.llm.maxOutputTokens,
     },
