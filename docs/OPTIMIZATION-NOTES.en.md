@@ -773,6 +773,68 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 - When you start doing something per item, think about the total: cap it (8 files) and queue each item separately so one task cannot take over a shared resource.
 - Stay backward compatible: `task.url` is unchanged, the new fields are optional, and single-file tasks look and read exactly as before. Older front ends and older tasks are unaffected.
 
+## 17. Packaging: anyone can install with one command, and our own deploys are recorded and reversible (v3.14.0 → v3.14.1)
+
+**Symptom**
+- The repo was public and images were already on GHCR, but nobody else could install from the `k8s/` manifests:
+  - They hard-coded our domains and fixed in-cluster IPs. Image versions were placeholders the maintainer swapped in with `sed` at deploy time.
+  - The 5 password Secrets (database, Redis, RabbitMQ, object store) had to be created by hand.
+  - There were no deployment docs and no sizing guidance.
+- Our own deploys were "`sed` the version, then `kubectl apply` file by file": no deploy history, and rolling back meant editing by hand.
+- The repo's Releases and Packages sidebars were empty. Images were not linked to the repo, and there were no versioned releases.
+
+**Investigation**
+- Walked every manifest and grouped the hard-coded values: A domains and ingress, B passwords and keys, C capacity (sandbox concurrency, quota, per-service memory), D storage (disk size, storageClass), E images and versions.
+- Group C is made configurable only. Auto-sizing from the machine is left for later.
+- Our production shape differs from the common case. We terminate TLS on a host nginx that forwards to fixed IPs; most k3s users rely on the built-in Ingress. So the chart defaults to Ingress, and our shape lives in `examples/host-nginx.yaml`.
+
+**Root cause**
+- The manifests were written for one machine, not as a fill-in form for anyone. Deploys depended on remembered steps, and no tool recorded them.
+- Image builds didn't declare their source repo, so GitHub never linked them to it.
+
+**Fix**
+- **v3.14.0: Helm chart (`charts/fcloud`)**
+  - One `values.yaml` holds every tunable: domains, model, image version, sandbox capacity, per-service resources and disks. Everything else is templated.
+  - Random passwords are generated on first install and read back with `lookup` on upgrade, so they never change. Data and passwords carry `resource-policy: keep` and survive uninstall.
+  - Data-service pod templates get no new labels, so upgrading the chart never restarts the database.
+  - Ingress by default, plus a small read-only nginx "files gateway" serving `/p/<taskId>/`. It matches production: only GET and HEAD are allowed, everything else is a 404.
+  - New `docs/SELF-HOSTING.md`: install, upgrade, rollback and sizing. Only the 2-core / 4 GB tier was load-tested; the others are marked as extrapolated.
+  - New CI `helm.yml`: a fresh k3s on a GitHub runner installs from scratch, upgrades once (passwords unchanged, MySQL not restarted), exercises site, API and files through the Ingress (including a Chinese filename), and checks sandbox security and worker permissions. The first 3 failures were all wrong test expectations:
+    - rejected writes to `/p/` return 404, not 403;
+    - `kubectl auth can-i` exits with code 1 when the answer is no;
+    - the worker restarts a few times while its dependencies start.
+- **Adopting production (not reinstalling)**:
+  - Rendered the chart with production values and compared it to the live cluster with `kubectl diff`. Nothing was removed, ConfigMaps were identical and images were unchanged.
+  - The only differences were Helm labels and annotations, a config checksum on api and worker (one rolling restart each), and an idempotent bucket-init job.
+  - We then labelled the existing resources as Helm-managed and ran `helm upgrade --install`, which created revision 1.
+- **v3.14.1: real releases**
+  - Image builds now carry OCI source labels (`org.opencontainers.image.source` and others), so the images appear in the repo's Packages sidebar.
+  - New CI `release.yml`: when the version changes and images have built, it does three things, once per version:
+    1. tags the images with the version (`:3.14.1`);
+    2. pushes the chart to `oci://ghcr.io/seaninai/charts/fcloud`, with the released chart pinned to that version's images;
+    3. creates a GitHub Release with notes taken from the CHANGELOG.
+  - Production was upgraded straight from the published chart (`helm upgrade fcloud oci://… --version 3.14.1`), creating revision 2.
+
+**Results**
+
+| | Before | **After** |
+|---|---|---|
+| Third-party install | Not possible (hard-coded domains and IPs, manual `sed` and Secrets) | `helm install fcloud oci://ghcr.io/seaninai/charts/fcloud --version 3.14.1 -f my-values.yaml` |
+| Source checkout needed | Yes | No |
+| Passwords | 5 Secrets by hand | Generated, stable across upgrades, kept on uninstall |
+| Our deploys | `sed` plus several `kubectl apply`, no history | One `helm upgrade`, recorded in `helm history` |
+| Rollback | Manual edits | `helm rollback fcloud <revision>` |
+| Production adoption | — | 0 restarts of database, Redis, RabbitMQ or object store; no downtime |
+| Deployment tested | Never | Every chart change: fresh k3s install, upgrade and real requests |
+| Repo homepage | Empty Releases and Packages | v3.14.1 Release; chart and images in Packages, pullable anonymously |
+| Real task after deploy | — | Single-page site task finished in 2 m 23 s, FinalCheck 10/10, published URL returns 200 |
+
+**Lessons**
+- "Runs on my machine" and "others can install it" are different things. The gap is turning hard-coded values into a form, plus a test that installs from nothing.
+- Adopt production instead of reinstalling it. Render first, `diff` to confirm only labels change, then label the resources so the tool takes over. Data services never need to move.
+- Early CI failures are often wrong expectations. Each time, first decide whether production already behaves that way or it's a real bug, then fix the test or the code.
+- Changing how you deploy regenerates every piece of configuration. A health check only proves the site opens; only a real task proves the whole chain is connected.
+
 ---
 
 ## Mapping to standard practice
@@ -795,3 +857,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Edit the original template in place, give images plus exact format, check content at verification | Inherit, don't regenerate / multimodal plus structured context / outcome-based checks |
 | Long tasks: reminders at 40%/75% of the time budget, one rescue pass at the limit, checkpoints and a handoff note even on failure | Soft vs hard deadlines / checkpoint and restore / graceful degradation |
 | Multi-file delivery: trace the data path to find where a list collapsed to its first item, cap per-file checks and queue each separately, add only optional fields | End-to-end data-path tracing / bounded fan-out / backward-compatible (additive) schema change |
+| Turn hard-coded values into a values form, diff before adopting production, auto-publish images / chart / Release on version change | Infrastructure as Code / Helm packaging and OCI artifacts / adopt existing resources instead of recreating / immutable versioned artifacts and release automation |
