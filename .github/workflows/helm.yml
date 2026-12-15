@@ -156,10 +156,15 @@ jobs:
       - name: worker 在消费队列、没有重启
         run: |
           set -euo pipefail
+          rc() { kubectl -n fcloud get pods -l app=worker -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}'; }
+          before=$(rc)
+          # 启动阶段如果重启过，把上一次的日志打出来（依赖还没就绪时 worker 会退出等 k8s 重启）
+          if [ "$before" != 0 ]; then echo "== worker 启动阶段重启过 $before 次，上一次日志："; kubectl -n fcloud logs deploy/worker --previous --tail=30 || true; fi
           sleep 100   # 越过存活探针的 initialDelay + 一个周期
           kubectl -n fcloud logs deploy/worker | tail -20
           kubectl -n fcloud logs deploy/worker | grep -q '开始消费'
-          test "$(kubectl -n fcloud get pods -l app=worker -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')" = 0
+          # 观察期内不能再重启（存活探针、消费者自检都正常）
+          test "$(rc)" = "$before" 
           R=$(kubectl -n fcloud get pods -l app=rabbitmq -o name | head -1)
           kubectl -n fcloud exec "$R" -- rabbitmqctl list_queues name consumers | tee /tmp/q
           grep -E '^fcloud\.tasks\s+[1-9]' /tmp/q
