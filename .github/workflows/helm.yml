@@ -148,8 +148,9 @@ jobs:
           test "$(get /p/ci-task/index.html)" = 200
           test "$(get '/p/ci-task/%E8%B5%84%E6%96%99/%E4%B8%AD%E6%96%87.txt')" = 200 && grep -q '中文内容' /tmp/body
           test "$(get /p/no-such-task/)" = 404
-          # 只读：不能往 /p/ 写
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Host: files.fcloud.test' http://127.0.0.1:8080/p/ci-task/x.txt -d x)" = 403
+          # 只读：不能往 /p/ 写。被拒后和线上 nginx 一样统一回 404（不暴露对象是否存在）
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Host: files.fcloud.test' http://127.0.0.1:8080/p/ci-task/x.txt -d x)" = 404
+          test "$(get /p/ci-task/x.txt)" = 404   # 确认确实没写进去
           # 根路径不暴露桶列表
           test "$(get /)" = 404
       - name: worker 在消费队列、没有重启
