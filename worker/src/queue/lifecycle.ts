@@ -25,8 +25,9 @@ import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.
 import { systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
-import { hasTemplatePages, prepareTemplates, runTemplateCheck, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
+import { hasTemplatePages, prepareTemplates, runTemplateChecks, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
 import type { TaskUpload } from '../db/mysql.js';
+import { buildZip, findFilesOfKind, listDeliverables, MAX_VERIFY_FILES, MAX_ZIP_BYTES, mergeDocumentReports, ZIP_NAME, type FileViewport } from './deliverables.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
@@ -747,17 +748,24 @@ export function createLifecycle(deps: LifecycleDeps) {
         }
         // 3.11.0 模板格式对比：用户给了模板时，成品的纸张 / 页边距 / 默认字体 / 样式 / 母版要和模板一致
         if (templates.length && !verifyReport.infra && (task.type === 'docx' || task.type === 'xlsx' || task.type === 'slides')) {
-          const outFile = task.type === 'slides' ? findPptxFile(result.files) : findOfficeFile(result.files, task.type);
-          const check = outFile
-            ? await runTemplateCheck({ sandbox, preps: templates, taskType: task.type, prompt: task.prompt, output: `${ARTIFACT_DIR}/${outFile}` })
-            : null;
-          if (check) {
-            const checks = [...verifyReport.checks, check];
+          // 3.13：每个成品都和对应的模板比（以前只比第一个），上限与逐个验收一致
+          const outFiles = task.type === 'slides'
+            ? [findPptxFile(result.files)].filter((f): f is string => Boolean(f))
+            : findFilesOfKind(result.files, task.type).slice(0, MAX_VERIFY_FILES);
+          const tplChecks = await runTemplateChecks({
+            sandbox, preps: templates, taskType: task.type, prompt: task.prompt,
+            outputs: outFiles.map((f) => `${ARTIFACT_DIR}/${f}`),
+          });
+          if (tplChecks.length) {
+            const checks = [...verifyReport.checks, ...tplChecks];
             verifyReport = { ...verifyReport, checks, ...summarize(checks) };
-            void progress.fromAgent({
-              v: 1, taskId, seq: 0, ts: new Date().toISOString(), kind: 'tool',
-              data: { name: check.name, summary: truncate(check.detail ?? '', 200), ok: check.ok, durationMs: 0 },
-            });
+            for (const check of tplChecks) {
+              void progress.fromAgent({
+                v: 1, taskId, seq: 0, ts: new Date().toISOString(), kind: 'tool',
+                data: { name: check.name, summary: truncate(check.detail ?? '', 200), ok: check.ok, durationMs: 0 },
+              });
+            }
+            logger.info(`模板对比 ${taskId}：${tplChecks.length}/${outFiles.length} 个成品，未通过 ${tplChecks.filter((c) => !c.ok).length}`);
           }
         }
         // infra=true：验收工具坏了，不喂回修也不判 failed，直接按 done 收尾（审查意见）
@@ -863,6 +871,12 @@ export function createLifecycle(deps: LifecycleDeps) {
       const officeFile = task.type === 'docx' || task.type === 'xlsx'
         ? findOfficeFile(result.files, task.type)
         : undefined;
+      // 3.13 多文件交付：docx / xlsx 任务把 dist 里所有可下载文件都列给前端（以前只有第一个）。
+      const deliverables = task.type === 'docx' || task.type === 'xlsx'
+        ? listDeliverables(result.files, task.type)
+        : [];
+      const multiFile = deliverables.length > 1;
+      const deliverableKeys = new Map(deliverables.map((d) => [`${taskId}/${d.file}`, d]));
       // slides：.pptx 是主产物；验收阶段生成的同名 .pdf 是第二个下载。
       const pptxFile = task.type === 'slides' ? findPptxFile(result.files) : undefined;
       const pdfFile = pptxFile?.replace(/\.pptx$/i, '.pdf');
@@ -880,11 +894,13 @@ export function createLifecycle(deps: LifecycleDeps) {
         const isOffice = officeFile !== undefined && file.key === `${taskId}/${officeFile}`;
         const isPptx = pptxFile !== undefined && file.key === `${taskId}/${pptxFile}`;
         const isPdf = pdfFile !== undefined && file.key === `${taskId}/${pdfFile}`;
+        const deliverable = deliverableKeys.get(file.key);
         const kind = isOffice
           ? (task.type as 'docx' | 'xlsx')
           : isPptx ? 'pptx'
             : isPdf ? 'pdf'
-              : file.contentType.startsWith('video/') ? 'video' : 'site';
+              : deliverable && deliverable.kind !== 'csv' ? deliverable.kind
+                : file.contentType.startsWith('video/') ? 'video' : 'site';
         await deps.db.insertArtifact({
           taskId,
           kind,
@@ -905,6 +921,14 @@ export function createLifecycle(deps: LifecycleDeps) {
           files.push({ kind: 'pdf', name: pdfFile, url: fileUrl(deps.filesBaseUrl, taskId, pdfFile) });
         }
       }
+      if (multiFile) {
+        const sizes = new Map(uploaded.map((u) => [u.key, u.size]));
+        for (const d of deliverables) {
+          const size = sizes.get(`${taskId}/${d.file}`);
+          if (size === undefined) continue; // 被上传过滤掉的不列
+          files.push({ kind: d.kind, name: d.file, url: fileUrl(deps.filesBaseUrl, taskId, d.file), size });
+        }
+      }
       await progress.fromAgent({
         v: 1,
         taskId,
@@ -922,9 +946,12 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 5b. 截图作为产物上传：Office 使用 preview.png，其它截图按视口命名。
       // 用 __checks 前缀，避免和 agent 自己的 dist 文件重名。
       const screenshotUrls: string[] = [];
-      for (const v of verifyReport?.viewports ?? []) {
+      let previewIndex = 0;
+      for (const v of (verifyReport?.viewports ?? []) as FileViewport[]) {
         if (!v.screenshot || v.screenshot.byteLength === 0) continue;
-        const screenshotName = officeFile || pptxFile ? 'preview' : v.name;
+        // 多文件：第一张仍叫 preview.png（老前端只认 screenshots[0]），其后 preview-2.png、preview-3.png…
+        previewIndex += 1;
+        const screenshotName = officeFile || pptxFile ? (previewIndex === 1 ? 'preview' : `preview-${previewIndex}`) : v.name;
         const objectKey = `${taskId}/__checks/${screenshotName}.png`;
         try {
           await deps.store.put({ bucket: 'sites', objectKey, body: v.screenshot, contentType: 'image/png' });
@@ -938,6 +965,10 @@ export function createLifecycle(deps: LifecycleDeps) {
           });
           const shotUrl = `${deps.filesBaseUrl}/${objectKey}`;
           screenshotUrls.push(shotUrl);
+          if (v.file) {
+            const entry = files.find((f) => f.name === v.file);
+            if (entry) entry.preview = shotUrl;
+          }
           await progress.fromAgent({
             v: 1,
             taskId,
@@ -950,6 +981,12 @@ export function createLifecycle(deps: LifecycleDeps) {
           // 截图上传失败不影响任务成功：只是少一张图
           logger.warn(`任务 ${taskId} 截图上传失败（${v.name}）：${(e as Error).message}`);
         }
+      }
+      // 5c. 多文件「全部下载」：交付文件打成一个 zip（失败只是少一个按钮）
+      if (multiFile) {
+        const zipFile = await buildDeliverablesZip(sandbox, taskId, files);
+        if (zipFile) files.push(zipFile);
+        logger.info(`多文件交付 ${taskId}：${files.filter((f) => f.kind !== 'zip').length} 个文件，预览 ${files.filter((f) => f.preview).length} 张${zipFile ? '，已打包 zip' : ''}`);
       }
       try {
         const src = await deps.store.uploadSourceArchive(sandbox, { conversationId: task.conversationId });
@@ -1063,6 +1100,27 @@ export function createLifecycle(deps: LifecycleDeps) {
     return { outcome: 'aborted', reason };
   };
 
+  /** 把交付文件打成 zip 上传到 <taskId>/__checks/all-files.zip；超限 / 出错返回 null。 */
+  const buildDeliverablesZip = async (sandbox: Sandbox, taskId: string, files: TaskResultFile[]): Promise<TaskResultFile | null> => {
+    const targets = files.filter((f) => f.kind !== 'zip');
+    const total = targets.reduce((n, f) => n + (f.size ?? 0), 0);
+    if (targets.length < 2 || total > MAX_ZIP_BYTES) return null;
+    try {
+      const entries: Array<{ name: string; data: Uint8Array }> = [];
+      for (const f of targets) {
+        entries.push({ name: f.name, data: new Uint8Array(await sandbox.readFile(`${ARTIFACT_DIR}/${f.name}`)) });
+      }
+      const body = buildZip(entries);
+      const objectKey = `${taskId}/__checks/${ZIP_NAME}`;
+      await deps.store.put({ bucket: 'sites', objectKey, body, contentType: 'application/zip', contentDisposition: 'attachment' });
+      await deps.db.insertArtifact({ taskId, kind: 'site', bucket: 'sites', objectKey, size: body.byteLength, contentType: 'application/zip' });
+      return { kind: 'zip', name: ZIP_NAME, url: `${deps.filesBaseUrl}/${objectKey}`, size: body.byteLength };
+    } catch (e) {
+      logger.warn(`任务 ${taskId} 打包全部文件失败：${(e as Error).message}`);
+      return null;
+    }
+  };
+
   /**
    * 跑一次验收。site / slides 走真浏览器，video 检查时长与抽样画面。
    * 每一项都发一条 tool 进度事件（name 如 verify.mobile.overflow，summary 是人话）。
@@ -1108,28 +1166,49 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
       if (task.type === 'docx' || task.type === 'xlsx') {
         const kind: 'docx' | 'xlsx' = task.type;
-        const file = findOfficeFile(result.files, kind);
-        if (!file) {
+        // 3.13：dist 里的每个 .docx / .xlsx 都验（以前只验第一个），上限 MAX_VERIFY_FILES。
+        // 每个文件单独排一次重活队列：别的任务不会被一个多文件任务整段堵住。
+        const all = findFilesOfKind(result.files, kind);
+        if (!all.length) {
           // requiredArtifactFor 已经拦过，这里兜底
           return { ok: false, checks: [], viewports: [], summary: `没有可验收的 .${kind} 文件` };
         }
-        return await ops.withOp(
-          {
-            taskId: task.id,
-            onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
-            kind: 'verify_document',
-            sandbox,
-            ok: (r) => (r as BrowserVerifyReport).ok,
-            detail: (r, e) => verifyFailureDetail(r, e),
-          },
-          () => runDocumentVerify({
-            sandbox,
-            file,
-            kind,
-            artifactDir: ARTIFACT_DIR,
-            onProgress,
-          }),
-        );
+        const targets = all.slice(0, MAX_VERIFY_FILES);
+        if (all.length > targets.length) {
+          await progress.log(`共有 ${all.length} 个 .${kind} 文件，FinalCheck 逐个验收前 ${targets.length} 个`);
+        }
+        const entries: Array<{ file: string; report: BrowserVerifyReport }> = [];
+        for (const file of targets) {
+          let report: BrowserVerifyReport;
+          try {
+            report = await ops.withOp(
+              {
+                taskId: task.id,
+                onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT),
+                kind: 'verify_document',
+                sandbox,
+                ok: (r) => (r as BrowserVerifyReport).ok,
+                detail: (r, e) => verifyFailureDetail(r, e),
+              },
+              () => runDocumentVerify({
+                sandbox,
+                file,
+                kind,
+                artifactDir: ARTIFACT_DIR,
+                onProgress,
+              }),
+            );
+          } catch (e) {
+            // 单个文件的验收工具出错：只算这个文件 infra，其余照常验
+            if (targets.length === 1) throw e;
+            await progress.log(`验收 ${file} 时工具出错（原始）：${truncate((e as Error).message, 300)}`);
+            report = infraFailureReport(humanizeError(e));
+          }
+          entries.push({ file, report });
+        }
+        const merged = mergeDocumentReports(entries);
+        logger.info(`文档验收 ${task.id}：${entries.length}/${all.length} 个 .${kind}，ok=${merged.ok}${merged.infra ? ' infra' : ''}，预览 ${merged.viewports.filter((v) => v.screenshot?.byteLength).length} 张`);
+        return merged;
       }
       if (task.type === 'slides') {
         const file = findPptxFile(result.files);
@@ -1296,8 +1375,9 @@ export function fileUrl(filesBaseUrl: string, taskId: string, file: string): str
   return `${filesBaseUrl}/${taskId}/${file.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+/** 主文件（task.url 指向它）：自然顺序的第一个；3.13 起验收 / 列表用 findFilesOfKind 取全部。 */
 export function findOfficeFile(files: string[], kind: 'docx' | 'xlsx'): string | undefined {
-  return files.find((f) => f.toLowerCase().endsWith(`.${kind}`));
+  return findFilesOfKind(files, kind)[0] ?? files.find((f) => f.toLowerCase().endsWith(`.${kind}`));
 }
 
 /** dist 里的 .pptx：优先取第一个（提示词要求恰好一个）。 */

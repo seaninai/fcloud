@@ -201,11 +201,21 @@ export interface VerifyCheck {
 /**
  * 一个可直接下载的产物文件（slides：.pptx + 验收生成的 .pdf）。
  * name 是文件名（含扩展名），url 是已经拼好的绝对地址；老任务没有 files 字段。
+ *
+ * 3.13：docx / xlsx 任务可能一次交付多个文件（例如 3 份实验报告），
+ * files 列出 dist 里**全部**可下载文件（kind 为 docx / xlsx / pptx / pdf / csv），
+ * 有验收预览图的带 preview；文件 ≥ 2 个时另有一条 kind='zip' 的「全部下载」打包。
  */
+export const RESULT_FILE_KINDS = ['pptx', 'pdf', 'docx', 'xlsx', 'csv', 'zip'] as const;
+export type TaskResultFileKind = (typeof RESULT_FILE_KINDS)[number];
 export interface TaskResultFile {
-  kind: 'pptx' | 'pdf';
+  kind: TaskResultFileKind;
   name: string;
   url: string;
+  /** FinalCheck 渲染的首屏预览图 URL（只有验收过且渲染成功的文件才有）。 */
+  preview?: string;
+  /** 字节数（可选，前端显示用）。 */
+  size?: number;
 }
 
 export type MessageContent =
