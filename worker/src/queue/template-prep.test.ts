@@ -52,6 +52,8 @@ describe('照模板做（3.11.0）', () => {
     expect(docx).toContain('view_image');
     expect(docx).toContain('template.mjs edit .fcloud/uploads/t.docx');
     expect(docx).toContain('不要从零生成');
+    expect(docx).toContain('需要填写的位置');
+    expect(docx).toContain('不要读 template.mjs 源码');
     const site = templatePromptSection([docxPrep], 'site');
     expect(site).not.toContain('template.mjs edit');
     expect(site).toContain('照着页面图里的版式');

@@ -18,13 +18,24 @@ const info = run('inspect', fx('report-template.docx'));
 must(info.includes('A4') && info.includes('页边距') && info.includes('表格 2行'), 'docx inspect 缺页面 / 表格信息');
 writeFileSync(join(tmp, 'd.json'), JSON.stringify([
   { op: 'setCell', at: 1, row: 0, col: 1, text: 'Java' },
-  { op: 'setText', at: 3, text: '掌握继承与多态' },
-  { op: 'insertAfter', at: 3, like: 3, paragraphs: ['第二段'] },
+  { op: 'setCell', at: 1, row: 0, col: 3, text: '张三' },
+  { op: 'setCell', at: 1, row: 1, col: 1, text: '继承' },
+  { op: 'setCell', at: 1, row: 1, col: 3, text: '2026-12-16' },
+  { op: 'setText', at: 3, text: '掌握继承与多态', bold: true },
+  { op: 'insertAfter', at: 3, like: 3, paragraphs: ['第二段', { text: 'int a = 1;', font: 'Consolas', firstLineChars: 2, lineSpacing: 1.5 }] },
 ]));
 run('edit', fx('report-template.docx'), join(tmp, 'd.json'), join(tmp, 'out.docx'));
 const outline = run('outline', join(tmp, 'out.docx'));
 must(outline.includes('Java') && outline.includes('掌握继承与多态') && outline.includes('第二段'), 'docx edit 内容没写进去');
-must(JSON.parse(run('compare', fx('report-template.docx'), join(tmp, 'out.docx'))).issues.length === 0, 'docx 原地修改后不应有格式差异');
+// like 拿的是模板原始段落：前面 setText 加的粗不能带到新段落上
+must(!/加粗[^\n]*第二段/.test(outline), 'insertAfter 的新段落不应继承 setText 加的粗体');
+must(/Consolas[^\n]*int a = 1;/.test(outline), '段落级 font 没生效');
+const issues = JSON.parse(run('compare', fx('report-template.docx'), join(tmp, 'out.docx'))).issues;
+must(issues.every((i) => i.level !== 'blocking'), `docx 原地修改后不应有阻断差异：${JSON.stringify(issues)}`);
+// 表格一格没填 → blocking
+writeFileSync(join(tmp, 'e.json'), JSON.stringify([{ op: 'setText', at: 3, text: '只写正文' }]));
+run('edit', fx('report-template.docx'), join(tmp, 'e.json'), join(tmp, 'empty.docx'));
+must(JSON.parse(run('compare', fx('report-template.docx'), join(tmp, 'empty.docx'))).issues.some((i) => i.level === 'blocking' && i.msg.includes('一个都没填')), '表格没填应判阻断');
 
 // pptx
 writeFileSync(join(tmp, 'p.json'), JSON.stringify([
