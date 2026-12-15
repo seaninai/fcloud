@@ -678,6 +678,57 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 16. Delivering several files at once: every file viewable, downloadable and checked (v3.13.0)
+
+**Symptom**
+- A user asked a Word task to fill in templates for three experiments, a preparation report and a lab report for each, and the agent produced six `.docx` files. The chat summary listed all six, but the result card and preview panel showed, and let the user download, only the first. The user asked why they had made six but could only view and download one.
+- This was not only a display problem: FinalCheck also checked only the first file, so if any of the other five did not open, nobody would know.
+
+**Investigation**
+- I followed the data path to find where "several files" became one:
+  - Upload: `uploadDir` publishes everything in dist under `<taskId>/`, so all six files were in object storage. **Nothing was lost here.**
+  - Artifact index: `findOfficeFile` was `files.find(...)`, which returns only the first match. `task.url` pointed to that file, and it was the only one recorded as `docx` in the `artifacts` table; the rest were recorded as `site`. **From this step on, only one file was left.**
+  - Result message: `task_result.files` had been designed only for slides (the pptx plus its pdf), and Word and Excel tasks did not write it. The front end had no URLs for the other files.
+  - Verification: both document verification and the v3.11 template comparison called `findOfficeFile`, so they also checked only the first file.
+  - Front end: the result card assumed an Office task means one preview image and one download button.
+- Conclusion: every file had been published; what was lost was the list. The assumption that "one task = one file" was built into four places.
+
+**Root cause**
+- The implicit assumption that a task delivers a single Office file lived in the artifact index, the result-message format, verification and the UI at the same time. The prompt said "the final artifact is one `.docx` file", but when the user explicitly asks for several, the agent follows the user, and the assumption breaks.
+
+**Fix (v3.13.0)**
+- **worker**: a new `deliverables.ts` module made of pure functions, all unit-tested.
+  - It lists every deliverable in dist (docx / xlsx / pptx / pdf / csv). Sorting understands Chinese numerals, so "experiment 1 < experiment 2 < experiment 10". Office lock files and hidden directories are not counted as deliverables.
+  - Document verification now runs for each file, up to 8. Each file takes its own heavy-work token, so a multi-file task does not hold the queue for long and other tasks can run in between.
+  - The per-file results are merged into one report, and each check is prefixed with its file name. If any file has a real problem, the task goes back to the agent for a fix.
+  - Template comparison also runs per file. When the user provides several templates, each output is paired with a template by file name, scored by longest common substring after generic words such as "template" or "blank" are removed. For example, "Experiment 1_Preparation report" pairs with "Preparation report template".
+  - `task_result.files` in the result message now lists every file, each with its own preview image (`preview.png`, `preview-2.png`, …) and size. With two or more files, a zip is also built for "Download all". The zip uses STORE (no compression, because a docx is already a compressed archive) and stores file names as UTF-8. `task.url` still points to the first file, so older front ends keep working.
+- **web**:
+  - The result card has a file list: clicking a row switches the preview image and the main download button above it, the eye button enlarges the preview in the side panel, every row has its own download, and there is a "Download all" button.
+  - The preview panel has a file switcher at the top. Files without a preview show a prompt to download instead. On phones, each row is 44 px tall for touch.
+- Prompt: when the user asks for several documents, write each one to its own file, with a name that says which one it is.
+
+**Effect** (production, real model; the task was "generate 3 Word files: meeting minutes for Monday, Tuesday and Wednesday, one file per day")
+
+| | Before v3.13 | **v3.13.0** |
+|---|---|---|
+| Files visible on the result card | 1 / 3 | **3 / 3 (a list, with sizes)** |
+| Files downloadable | 1 / 3 | **3 / 3, plus a "Download all" zip (3 files, 53 KB, verified by extracting it)** |
+| Preview images | 1 (first file only) | **3, switchable on both the card and the panel** |
+| Files checked by FinalCheck | 1 / 3 | **3 / 3 (about 8 s each, 24 s in total)** |
+| Outputs compared against a template | the first | **every output, against its matching template** |
+| Publishing overhead (3 preview uploads plus the zip) | — | about 1 s |
+| Total task time | — | 4 min 48 s |
+| Mobile layout (375 px) | — | no horizontal overflow; 44 px file rows; files can be switched in the bottom sheet |
+
+**Lessons**
+- "A list collapsed to its first item" is a common regression. `find` and `[0]` are easy to write, but each one decides for the user that they only want one thing. At every step from producing an artifact to showing it, ask whether this is one item or many.
+- Trace the data path step by step to find where something is lost. Here the files had been uploaded all along and only the index was missing, so the fix was cheap and needed no sandbox image change.
+- When you start doing something per item, think about the total: cap it (8 files) and queue each item separately so one task cannot take over a shared resource.
+- Stay backward compatible: `task.url` is unchanged, the new fields are optional, and single-file tasks look and read exactly as before. Older front ends and older tasks are unaffected.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -696,3 +747,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | A model reviewer reports only serious issues and never fails a task alone | Conservative LLM-as-judge thresholds with a human fallback |
 | Look once at verification time, offer tools on demand, fix the page state before the screenshot | Human-in-the-loop review patterns / least-privilege tool access / deterministic evaluation inputs |
 | Edit the original template in place, give images plus exact format, check content at verification | Inherit, don't regenerate / multimodal plus structured context / outcome-based checks |
+| Multi-file delivery: trace the data path to find where a list collapsed to its first item, cap per-file checks and queue each separately, add only optional fields | End-to-end data-path tracing / bounded fan-out / backward-compatible (additive) schema change |
