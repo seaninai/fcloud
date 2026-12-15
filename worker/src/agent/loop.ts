@@ -475,6 +475,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let turnLimit = maxTurns;
   let rescued = false;
   let firstDraftNoticeSent = false;
+  let timeNoticeSent = false;
   /** 交接用：最后一轮的思考全文、最近几步操作。 */
   let lastThought = '';
   const recentActions: string[] = [];
@@ -633,11 +634,16 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           emit('step', { title: '已用时过半仍没有产物，要求先生成第一版' });
         }
       }
-      if (!softLimitNoticeSent && elapsed >= maxDurationMs * WRAP_UP_AT) {
-        softLimitNoticeSent = true;
+      // 3.12.1：和轮数软上限分开记。线上复测里第 13 轮先触发了轮数软上限，75% 的时间提醒就被吞掉了，
+      // 而那时产物还不存在（最后在截止前 1 秒才生成出来）。没有产物时这条提醒必须发。
+      if (!timeNoticeSent && elapsed >= maxDurationMs * WRAP_UP_AT) {
+        timeNoticeSent = true;
         const has = await deliverableNow();
-        messages.push({ role: 'user', content: has === false ? TIME_UP_NO_ARTIFACT_INSTRUCTION : SOFT_LIMIT_INSTRUCTION });
-        emit('step', { title: has === false ? '时间快到了，要求马上生成产物' : '时间快到了，要求收尾' });
+        if (has === false || !softLimitNoticeSent) {
+          softLimitNoticeSent = true;
+          messages.push({ role: 'user', content: has === false ? TIME_UP_NO_ARTIFACT_INSTRUCTION : SOFT_LIMIT_INSTRUCTION });
+          emit('step', { title: has === false ? '时间快到了，要求马上生成产物' : '时间快到了，要求收尾' });
+        }
       }
     }
     const thinkStarted = Date.now();

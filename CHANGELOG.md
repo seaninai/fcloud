@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.13.1 — 2026-12-15
+
+### 中文
+- **「时间快到了」的提醒不再被轮数提醒吞掉**：3.12.0 上线复测（39 页计算书）里，第 13 轮先触发了轮数软上限，75% 时长的提醒因为共用一个开关没有发出；而那时产物还不存在，最后在截止前 1 秒才生成出来。现在两条提醒分开记：到 75% 时只要还没有产物，就一定要求马上生成。
+
+### English
+- **The "time is almost up" reminder is no longer swallowed by the turn-count reminder**: in the v3.12.0 production re-test (a 39-page calculation report), the turn soft limit fired first at turn 13, and because both reminders shared one flag, the 75%-of-time reminder was never sent. There was still no deliverable at that point, and the file was produced only 1 second before the deadline. The two reminders are now tracked separately: at 75% of the time budget, if there is still no deliverable, the agent is always told to generate it right away.
+
 ## 3.13.0 — 2026-12-15
 
 ### 中文
