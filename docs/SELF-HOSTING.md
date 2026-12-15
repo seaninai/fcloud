@@ -23,8 +23,9 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 # 2. 装 Helm（https://helm.sh/docs/intro/install/）
 
-# 3. 下载源码（chart 在 charts/fcloud）
-git clone https://github.com/seaninai/fcloud.git && cd fcloud
+# 3. 不用下载源码：chart 已经发布在 GHCR，每个版本一份（版本号见 GitHub Releases）
+#    下面第 6 步直接用 oci://ghcr.io/seaninai/charts/fcloud --version <版本号>
+#    想改 chart 本身时再 git clone，用 charts/fcloud 目录安装
 
 # 4. 模型密钥单独建 Secret（不进 Helm 的记录，更安全）
 kubectl create namespace fcloud
@@ -43,8 +44,8 @@ llm:
   model: your-model-name
 EOF
 
-# 6. 安装
-helm install fcloud charts/fcloud -n fcloud -f my-values.yaml --wait --timeout 20m
+# 6. 安装（发布版的 chart 默认就钉死了同版本的镜像，my-values.yaml 里可以不写 image.tag）
+helm install fcloud oci://ghcr.io/seaninai/charts/fcloud --version 3.14.1 -n fcloud -f my-values.yaml --wait --timeout 20m
 ```
 
 装完 Helm 会打印接下来的步骤（创建第一个管理员等）。第一次启动要拉约 2.4GB 的沙箱镜像，可能要几分钟。
@@ -54,7 +55,7 @@ helm install fcloud charts/fcloud -n fcloud -f my-values.yaml --wait --timeout 2
 ## 升级 / 回滚 / 卸载
 
 ```bash
-helm upgrade fcloud charts/fcloud -n fcloud -f my-values.yaml --set image.tag=<新的 commit sha>
+helm upgrade fcloud oci://ghcr.io/seaninai/charts/fcloud --version <新版本号> -n fcloud -f my-values.yaml
 helm history fcloud -n fcloud        # 看历史版本
 helm rollback fcloud <版本号> -n fcloud
 helm uninstall fcloud -n fcloud      # 数据库、硬盘、密码会保留（keep），要彻底清掉再手动删
@@ -115,9 +116,10 @@ fcloud ships as a Helm chart in [`charts/fcloud`](../charts/fcloud).
 - An OpenAI-compatible model gateway.
 
 **Install**
+0. Every release publishes the chart to `oci://ghcr.io/seaninai/charts/fcloud` (pinned to that release's images) and the images as `ghcr.io/seaninai/fcloud-{api,worker,web}:<version>`, so you don't need the source.
 1. Create the namespace and the `fcloud-llm` Secret holding `LLM_API_KEY`.
 2. Write a small `my-values.yaml` with the image tag, both hosts and the LLM URL and model.
-3. Run `helm install fcloud charts/fcloud -n fcloud -f my-values.yaml`.
+3. Run `helm install fcloud oci://ghcr.io/seaninai/charts/fcloud --version <version> -n fcloud -f my-values.yaml`.
 
 **What the chart takes care of**
 - Generates random credentials for MySQL, Redis, RabbitMQ and the object store, and keeps them stable across upgrades.

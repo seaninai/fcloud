@@ -1,5 +1,20 @@
 # 更新日志 / Changelog
 
+## 3.14.1 — 2026-12-15
+
+### 中文
+- **正式发布版本：GitHub Releases + 仓库 Packages 栏**。新 CI `.github/workflows/release.yml`：版本号一变，在镜像构建成功后自动
+  - 给 `fcloud-api / worker / web` 镜像再打一个版本号标签（如 `:3.14.1`），不再只有 commit sha；
+  - 把 Helm chart 打包推到 `oci://ghcr.io/seaninai/charts/fcloud`（默认镜像钉死成同版本），别人不用下载源码：`helm install fcloud oci://ghcr.io/seaninai/charts/fcloud --version 3.14.1 ...`；
+  - 建 GitHub Release `v<版本号>`，说明取自本文件对应段落，附 chart 压缩包。同一版本只发一次。
+- **镜像加上来源标注**（`org.opencontainers.image.source` 等），GitHub 会把它们挂到本仓库主页的 Packages 栏，并显示许可证、来源提交。
+- `docs/SELF-HOSTING.md` 改为直接从 GHCR 安装 chart。
+
+### English
+- **Real releases.** New `.github/workflows/release.yml`: when the version changes, after images build on main it tags `fcloud-api/worker/web` with the version, pushes the Helm chart to `oci://ghcr.io/seaninai/charts/fcloud` (pinned to that version's images), and creates GitHub Release `v<version>` with notes from this file and the chart tarball. Each version is released once.
+- **Images carry OCI source labels**, so they show up in the repository's Packages sidebar with license and source commit.
+- `docs/SELF-HOSTING.md` now installs the chart straight from GHCR — no clone needed.
+
 ## 3.14.0 — 2026-12-15
 
 ### 中文
