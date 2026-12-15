@@ -773,6 +773,8 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 - When you start doing something per item, think about the total: cap it (8 files) and queue each item separately so one task cannot take over a shared resource.
 - Stay backward compatible: `task.url` is unchanged, the new fields are optional, and single-file tasks look and read exactly as before. Older front ends and older tasks are unaffected.
 
+---
+
 ## 17. Packaging: anyone can install with one command, and our own deploys are recorded and reversible (v3.14.0 → v3.14.1)
 
 **Symptom**
