@@ -1,0 +1,22 @@
+# api / worker 共用的非敏感配置。敏感值在 Secret：fcloud-app（连接串）、fcloud-llm（模型密钥）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fcloud-config
+  namespace: {{ include "fcloud.ns" . }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+data:
+  {{- $cfg := deepCopy .Values.config }}
+  {{- $_ := set $cfg "FILES_BASE_URL" (include "fcloud.filesBaseUrl" . | trim) }}
+  {{- $_ := set $cfg "LLM_BASE_URL" (.Values.llm.baseUrl | default "") }}
+  {{- $_ := set $cfg "LLM_MODEL" .Values.llm.model }}
+  {{- $_ := set $cfg "LLM_MAX_OUTPUT_TOKENS" (toString .Values.llm.maxOutputTokens) }}
+  {{- $_ := set $cfg "SANDBOX_NAMESPACE" (include "fcloud.sandboxNs" .) }}
+  {{- $_ := set $cfg "SANDBOX_IMAGE" .Values.sandbox.image }}
+  {{- with .Values.sandbox.imagePullSecret }}
+  {{- $_ := set $cfg "SANDBOX_IMAGE_PULL_SECRET" . }}
+  {{- end }}
+  {{- range $k, $v := $cfg }}
+  {{ $k }}: {{ toString $v | quote }}
+  {{- end }}

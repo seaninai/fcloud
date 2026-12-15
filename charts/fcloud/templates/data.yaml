@@ -1,0 +1,385 @@
+{{- $ns := include "fcloud.ns" . -}}
+# 数据服务：MySQL / Redis / RabbitMQ / 对象存储（RustFS，S3 兼容），各一个单实例 StatefulSet。
+# 密码来自 secrets.yaml（或你自己建的同名 Secret）。
+# StatefulSet 的 selector 和硬盘配置装好后不能改，所以 Pod 模板里只用 app 标签。
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: mysql
+  ports:
+    - { name: mysql, port: 3306, targetPort: 3306 }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+data:
+  fcloud.cnf: |
+    {{- .Values.mysql.config | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+        tier: data
+    spec:
+      containers:
+        - name: mysql
+          image: {{ .Values.mysql.image }}
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysql-credentials, key: root-password } }
+            - name: MYSQL_DATABASE
+              value: fcloud
+            - name: MYSQL_USER
+              value: fcloud
+            - name: MYSQL_PASSWORD
+              valueFrom: { secretKeyRef: { name: mysql-credentials, key: password } }
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: config, mountPath: /etc/mysql/conf.d }
+          startupProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1", "--silent"] }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1", "--silent"] }
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["mysqladmin", "ping", "-h", "127.0.0.1", "--silent"] }
+            periodSeconds: 20
+            timeoutSeconds: 15
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.mysql.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: { name: mysql-config }
+  volumeClaimTemplates:
+    {{- include "fcloud.pvc" (dict "class" .Values.mysql.storageClass "size" .Values.mysql.size) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: redis
+  ports:
+    - { name: redis, port: 6379, targetPort: 6379 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+        tier: data
+    spec:
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: redis-credentials, key: password } }
+          # noeviction：会话、计数器不能被悄悄淘汰；带 TTL 的 key 自己会过期
+          command: ["sh", "-c"]
+          args:
+            - >-
+              exec redis-server
+              --requirepass "$REDIS_PASSWORD"
+              --appendonly yes
+              --maxmemory {{ .Values.redis.maxmemory }}
+              --maxmemory-policy noeviction
+              --dir /data
+          ports:
+            - { name: redis, containerPort: 6379 }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"] }
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"] }
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+  volumeClaimTemplates:
+    {{- include "fcloud.pvc" (dict "class" .Values.redis.storageClass "size" .Values.redis.size) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: rabbitmq
+  ports:
+    - { name: amqp, port: 5672, targetPort: 5672 }
+    - { name: management, port: 15672, targetPort: 15672 }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+data:
+  # 内存水位用绝对值：容器里按比例算会读到宿主机总内存
+  20-fcloud.conf: |
+    vm_memory_high_watermark.absolute = {{ .Values.rabbitmq.memoryHighWatermark }}
+    disk_free_limit.absolute = {{ .Values.rabbitmq.diskFreeLimit }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+        tier: data
+    spec:
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.rabbitmq.image }}
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: username } }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: rabbitmq-credentials, key: password } }
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: config, mountPath: /etc/rabbitmq/conf.d/20-fcloud.conf, subPath: 20-fcloud.conf }
+          # 探针用 TCP 端口，不用 rabbitmq-diagnostics（每次冷启动 Erlang VM，满载时会误杀 broker）
+          startupProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.rabbitmq.resources | nindent 12 }}
+      volumes:
+        - name: config
+          configMap: { name: rabbitmq-config }
+  volumeClaimTemplates:
+    {{- include "fcloud.pvc" (dict "class" .Values.rabbitmq.storageClass "size" .Values.rabbitmq.size) | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  {{- with .Values.objstore.clusterIP }}
+  clusterIP: {{ . }}
+  {{- end }}
+  selector:
+    app: objstore
+  ports:
+    - { name: s3, port: 9000, targetPort: 9000 }
+    - { name: console, port: 9001, targetPort: 9001 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: objstore
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  serviceName: s3
+  replicas: 1
+  selector:
+    matchLabels:
+      app: objstore
+  template:
+    metadata:
+      labels:
+        app: objstore
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: rustfs
+          image: {{ .Values.objstore.image }}
+          ports:
+            - containerPort: 9000
+            - containerPort: 9001
+          env:
+            - { name: RUSTFS_VOLUMES, value: /data }
+            - { name: RUSTFS_ADDRESS, value: "0.0.0.0:9000" }
+            - { name: RUSTFS_CONSOLE_ENABLE, value: "true" }
+            - { name: RUSTFS_CONSOLE_ADDRESS, value: "0.0.0.0:9001" }
+            - { name: RUSTFS_OBS_LOGGER_LEVEL, value: warn }
+            - name: RUSTFS_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+            - name: RUSTFS_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          resources:
+            {{- toYaml .Values.objstore.resources | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /health, port: 9000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 9000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+  volumeClaimTemplates:
+    {{- include "fcloud.pvc" (dict "class" .Values.objstore.storageClass "size" .Values.objstore.size) | nindent 4 }}
+---
+# 数据服务只允许同命名空间里的 Pod 访问
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: data-same-namespace-only
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [mysql, redis, rabbitmq, objstore] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+{{- if .Values.objstore.initJob }}
+---
+# 对象存储初始化（幂等）：建桶、sites 匿名只读（产物公开访问）、uploads 的 CORS（浏览器直传）。
+# 每次 install / upgrade 后都跑一次；重复跑不会清数据。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: objstore-init
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: objstore-init
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: aws
+          image: {{ .Values.objstore.initImage }}
+          env:
+            - { name: AWS_DEFAULT_REGION, value: us-east-1 }
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              E="--endpoint-url http://s3:9000"
+              for i in $(seq 1 60); do aws $E s3 ls >/dev/null 2>&1 && break; sleep 5; done
+              for b in sites src uploads; do aws $E s3 mb "s3://$b" 2>/dev/null || true; done
+              cat > /tmp/p.json <<'JSON'
+              {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":["*"]},"Action":["s3:GetObject"],"Resource":["arn:aws:s3:::sites/*"]}]}
+              JSON
+              aws $E s3api put-bucket-policy --bucket sites --policy file:///tmp/p.json
+              cat > /tmp/cors.json <<'JSON'
+              {"CORSRules":[{"AllowedOrigins":["*"],"AllowedMethods":["PUT","GET","HEAD"],"AllowedHeaders":["*"],"ExposeHeaders":["ETag"],"MaxAgeSeconds":3600}]}
+              JSON
+              aws $E s3api put-bucket-cors --bucket uploads --cors-configuration file:///tmp/cors.json
+              echo "objstore-init done"
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+{{- end }}

@@ -1,0 +1,56 @@
+# 示例：我们线上的部署方式 —— 单节点 k3s（关掉了自带的 Traefik），宿主机 nginx 负责 HTTPS 和两个域名，
+# 按固定 ClusterIP 转发进集群（见仓库根目录 nginx/fcloud.conf、nginx/fcloud-files.conf）。
+# 用法：复制一份，把 <...> 换成真实值，放在服务器上（不要提交真实 IP / 域名），然后
+#   helm upgrade --install fcloud charts/fcloud -n fcloud -f my-values.yaml --set image.tag=<commit sha>
+ingress:
+  enabled: false
+filesGateway:
+  enabled: false                 # 宿主机 nginx 已经做了 /p/ → sites 桶的转发
+filesBaseUrl: https://<files-domain>/p
+secrets:
+  create: false                  # 密码是按 k8s/README.md 手动建的 Secret
+image:
+  tag: "<commit sha>"
+api:
+  clusterIP: 10.43.100.10
+web:
+  clusterIP: 10.43.100.11
+objstore:
+  clusterIP: 10.43.100.20
+  storageClass: local-path
+  initJob: true
+mysql:
+  storageClass: local-path
+redis:
+  storageClass: local-path
+rabbitmq:
+  storageClass: local-path
+llm:
+  existingSecret: fcloud-llm     # 里面有 LLM_API_KEY 和 LLM_BASE_URL
+sandbox:
+  imagePullSecret: ghcr-pull
+  egressDenyExtra:
+    - <node public ip>/32
+config:
+  NODE_ENV: production
+  PORT: "8000"
+  COOKIE_SECURE: "true"
+  TRUST_PROXY: "10.42.0.1"       # 宿主机 nginx 访问 Pod 时的来源地址（cni0）
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  SANDBOX_DRIVER: k8s
+  SANDBOX_IMAGE_PULL_TIMEOUT_MS: "900000"
+  SANDBOX_PULL_NOTICE_EVERY_MS: "30000"
+  WORKER_PREFETCH: "14"
+  LLM_CONCURRENCY_TOTAL: "10"
+  LLM_CONCURRENCY_RESERVED_INTERACTIVE: "2"
+  LLM_RELEASE_HOLD_MS: "2500"
+  DAILY_TOKEN_BUDGET_PER_USER: "300000000"
+  DAILY_TOKEN_BUDGET: "1000000000"
+  HEAVY_TOKEN_ENABLED: "true"
+  HEAVY_TOKENS_TOTAL: "6"
+  HEAVY_WEIGHT_VERIFY_BROWSER: "1"
+  HEAVY_WEIGHT_VERIFY_DOCUMENT: "1"
+  HEAVY_WEIGHT_RENDER_VIDEO: "3"
+  HEAVY_WEIGHT_PREVIEW_VIDEO: "3"
+  HEAVY_WEIGHT_EXEC_BUILD: "1"

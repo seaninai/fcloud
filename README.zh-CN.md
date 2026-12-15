@@ -91,6 +91,10 @@ flowchart LR
 
 设计说明：[`docs/DESIGN.md`](docs/DESIGN.md) · 接口约定：[`docs/CONTRACTS.md`](docs/CONTRACTS.md) · 容量是怎么定出来的：[`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md)
 
+## 🛳️ 自己部署
+
+fcloud 打包成了 Helm chart（[`charts/fcloud`](charts/fcloud)）。在一台全新的 k3s 服务器上，一条 `helm install` 就能装好：随机密码、Ingress、数据库迁移、沙箱隔离都会自动配好。步骤和「多大机器怎么配」见 [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md)。
+
 ## 🚀 本地开发
 
 需要：**Node.js ≥ 22**、**Docker**。
@@ -133,6 +137,7 @@ npm run build
 |---|---|
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 架构与决策 |
 | [`docs/CONTRACTS.md`](docs/CONTRACTS.md) | 接口、队列和事件约定 |
+| [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) | 用 Helm 部署到自己的 k3s 服务器；容量配置表 |
 | [`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md) | 从 2 个到 6 个并发沙箱：数据与推理 |
 | [`docs/OPTIMIZATION-NOTES.md`](docs/OPTIMIZATION-NOTES.md) | 优化笔记：每次改动的现象、根因、改法与前后数据 |
 | [`docs/STRESS-PLAN.md`](docs/STRESS-PLAN.md) | 压测计划与安全措施 |

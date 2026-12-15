@@ -1,0 +1,180 @@
+name: helm
+# Helm chart（charts/fcloud）的检查：
+#   lint      —— helm lint + 渲染两套配置（默认 / 宿主机 nginx 示例）+ kubeconform 校验 k8s 字段
+#   install   —— 在 GitHub 机器上用 k3d 起一个全新的 k3s，从零 helm install，
+#                然后真的通过 Ingress 访问网站、接口和产物文件，证明「别人拿去能装」。
+# 只在 chart 或本文件改动时跑（PR），也可以手动触发。
+on:
+  pull_request:
+    paths:
+      - 'charts/**'
+      - '.github/workflows/helm.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v3.22.2
+  K3D_VERSION: v5.9.0
+  KUBECONFORM_VERSION: v0.7.0
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: 安装 kubeconform
+        run: |
+          curl -fsSL -o /tmp/kc.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          tar -xzf /tmp/kc.tgz -C /usr/local/bin kubeconform
+      - name: helm lint
+        run: |
+          helm lint charts/fcloud
+          helm lint charts/fcloud -f charts/fcloud/examples/host-nginx.yaml
+      - name: 渲染 + 校验字段
+        run: |
+          set -euo pipefail
+          # 示例里的 <...> 占位符换成假值
+          sed -e 's#https://<files-domain>/p#https://files.example.com/p#' \
+              -e 's#"<commit sha>"#"0000000"#' \
+              -e 's#<node public ip>/32#203.0.113.10/32#' \
+              charts/fcloud/examples/host-nginx.yaml > /tmp/host-nginx.yaml
+          for v in charts/fcloud/values.yaml /tmp/host-nginx.yaml; do
+            echo "== $v"
+            helm template fcloud charts/fcloud -n fcloud -f "$v" > /tmp/out.yaml
+            kubeconform -strict -summary -kubernetes-version 1.33.0 /tmp/out.yaml
+          done
+          # 默认配置必须有 Ingress 和文件网关；宿主机 nginx 示例不能有，且固定 ClusterIP 要在
+          helm template fcloud charts/fcloud -n fcloud | grep -q '^kind: Ingress'
+          helm template fcloud charts/fcloud -n fcloud -f /tmp/host-nginx.yaml > /tmp/hn.yaml
+          ! grep -q '^kind: Ingress' /tmp/hn.yaml
+          grep -q 'clusterIP: 10.43.100.10' /tmp/hn.yaml
+          # 不会把真实密码写进渲染结果（secrets.create=false 时根本不渲染 Secret）
+          ! grep -q '^kind: Secret' /tmp/hn.yaml
+
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: 起一个全新的 k3s（k3d，自带 Traefik + local-path）
+        run: |
+          curl -fsSL -o /usr/local/bin/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          chmod +x /usr/local/bin/k3d
+          k3d cluster create fcloud-ci --port "8080:80@loadbalancer" --wait --timeout 180s
+          kubectl get nodes -o wide
+      - name: helm install（默认配置 + 测试用的几个值）
+        run: |
+          set -euo pipefail
+          # image.tag=latest：用 main 最新发布的镜像（PR 不构建镜像）。
+          # 模型给一个假地址：worker 能正常启动、领任务队列，只是不会真有任务。
+          # prepull=false：CI 不拉 2.4GB 的沙箱镜像。COOKIE_SECURE=false：测试走 HTTP。
+          helm install fcloud charts/fcloud -n fcloud --create-namespace \
+            --set image.tag=latest \
+            --set ingress.appHost=app.fcloud.test \
+            --set ingress.filesHost=files.fcloud.test \
+            --set config.COOKIE_SECURE=false \
+            --set llm.baseUrl=http://127.0.0.1:9/v1 \
+            --set llm.apiKey=ci-dummy-key \
+            --set sandbox.prepull=false \
+            --wait --timeout 15m
+          kubectl -n fcloud get pods -o wide
+      - name: 升级一次：密码不能变，数据服务不能重启
+        run: |
+          set -euo pipefail
+          before=$(kubectl -n fcloud get secret mysql-credentials -o jsonpath='{.data.password}')
+          mysql_uid=$(kubectl -n fcloud get pod mysql-0 -o jsonpath='{.metadata.uid}')
+          helm upgrade fcloud charts/fcloud -n fcloud --reuse-values --set config.WORKER_PREFETCH=3 --wait --timeout 10m
+          after=$(kubectl -n fcloud get secret mysql-credentials -o jsonpath='{.data.password}')
+          [ "$before" = "$after" ] || { echo "升级后 MySQL 密码变了"; exit 1; }
+          [ "$mysql_uid" = "$(kubectl -n fcloud get pod mysql-0 -o jsonpath='{.metadata.uid}')" ] || { echo "升级时 MySQL 被重启了"; exit 1; }
+          kubectl -n fcloud get cm fcloud-config -o jsonpath='{.data.WORKER_PREFETCH}' | grep -qx 3
+      - name: 通过 Ingress 访问网站和接口
+        run: |
+          set -euo pipefail
+          get() { curl -s -o /tmp/body -w '%{http_code}' -H "Host: $1" "http://127.0.0.1:8080$2"; }
+          for i in $(seq 1 30); do [ "$(get app.fcloud.test /healthz)" = 200 ] && break; sleep 4; done
+          test "$(get app.fcloud.test /healthz)" = 200
+          test "$(get app.fcloud.test /)" = 200 && grep -qi '<!doctype html' /tmp/body
+          # 没登录访问接口：应当是 api 回的 401，而不是 404 / 502
+          code=$(get app.fcloud.test /api/me); echo "/api/me -> $code"; test "$code" = 401
+      - name: 产物文件网关（/p/<id>/ → sites 桶，含中文文件名）
+        run: |
+          set -euo pipefail
+          printf '<!doctype html><title>ci</title>hello-from-ci' > /tmp/index.html
+          printf '中文内容' > /tmp/zh.txt
+          kubectl -n fcloud create configmap ci-site --from-file=index.html=/tmp/index.html --from-file=zh.txt=/tmp/zh.txt
+          cat <<'EOF' | kubectl -n fcloud apply -f -
+          apiVersion: batch/v1
+          kind: Job
+          metadata: { name: ci-put-site }
+          spec:
+            backoffLimit: 2
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: aws
+                    image: amazon/aws-cli:2.22.35
+                    env:
+                      - { name: AWS_DEFAULT_REGION, value: us-east-1 }
+                      - name: AWS_ACCESS_KEY_ID
+                        valueFrom: { secretKeyRef: { name: s3-credentials, key: access-key } }
+                      - name: AWS_SECRET_ACCESS_KEY
+                        valueFrom: { secretKeyRef: { name: s3-credentials, key: secret-key } }
+                    command: ["sh", "-c"]
+                    args:
+                      - |
+                        set -e
+                        aws --endpoint-url http://s3:9000 s3 cp /site/index.html s3://sites/ci-task/index.html
+                        aws --endpoint-url http://s3:9000 s3 cp /site/zh.txt "s3://sites/ci-task/资料/中文.txt"
+                    volumeMounts: [{ name: site, mountPath: /site }]
+                volumes: [{ name: site, configMap: { name: ci-site } }]
+          EOF
+          kubectl -n fcloud wait --for=condition=complete job/ci-put-site --timeout=180s
+          get() { curl -s -o /tmp/body -w '%{http_code}' -H "Host: files.fcloud.test" "http://127.0.0.1:8080$1"; }
+          test "$(get /p/ci-task)" = 301
+          test "$(get /p/ci-task/)" = 200 && grep -q hello-from-ci /tmp/body
+          test "$(get /p/ci-task/index.html)" = 200
+          test "$(get '/p/ci-task/%E8%B5%84%E6%96%99/%E4%B8%AD%E6%96%87.txt')" = 200 && grep -q '中文内容' /tmp/body
+          test "$(get /p/no-such-task/)" = 404
+          # 只读：不能往 /p/ 写
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Host: files.fcloud.test' http://127.0.0.1:8080/p/ci-task/x.txt -d x)" = 403
+          # 根路径不暴露桶列表
+          test "$(get /)" = 404
+      - name: worker 在消费队列、没有重启
+        run: |
+          set -euo pipefail
+          sleep 100   # 越过存活探针的 initialDelay + 一个周期
+          kubectl -n fcloud logs deploy/worker | tail -20
+          kubectl -n fcloud logs deploy/worker | grep -q '开始消费'
+          test "$(kubectl -n fcloud get pods -l app=worker -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')" = 0
+          R=$(kubectl -n fcloud get pods -l app=rabbitmq -o name | head -1)
+          kubectl -n fcloud exec "$R" -- rabbitmqctl list_queues name consumers | tee /tmp/q
+          grep -E '^fcloud\.tasks\s+[1-9]' /tmp/q
+      - name: 沙箱命名空间的安全设置
+        run: |
+          set -euo pipefail
+          kubectl get ns fcloud-sandbox -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' | grep -qx restricted
+          kubectl -n fcloud-sandbox get resourcequota sandbox-quota
+          kubectl -n fcloud-sandbox get networkpolicy sandbox-isolation
+          # worker 的权限：能在沙箱命名空间建 Pod，不能读 Secret
+          kubectl auth can-i create pods -n fcloud-sandbox --as=system:serviceaccount:fcloud:fcloud-worker | grep -qx yes
+          kubectl auth can-i get secrets -n fcloud --as=system:serviceaccount:fcloud:fcloud-worker | grep -qx no
+      - name: 失败时打印现场
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n fcloud describe pods | tail -120 || true
+          for d in api worker web files-gateway; do echo "== $d"; kubectl -n fcloud logs deploy/$d --tail=40 || true; done
+          kubectl -n fcloud logs job/objstore-init || true

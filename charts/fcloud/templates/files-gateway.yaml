@@ -1,0 +1,129 @@
+{{- if .Values.filesGateway.enabled }}
+{{- $ns := include "fcloud.ns" . -}}
+# 产物文件网关：一个只读的小 nginx，替代线上宿主机 nginx 的 fcloud-files 那段配置（nginx/fcloud-files.conf）。
+#   /p/<任务id>/<路径>    → 对象存储 sites/<任务id>/<路径>（匿名只读；目录自动补 index.html）
+#   /uploads/<...>        → 对象存储 uploads 桶（浏览器拿预签名 URL 直传，签名里带了 Host，所以原样转发 Host）
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: files-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+data:
+  default.conf: |
+    upstream s3_backend { server s3:9000; keepalive 8; }
+    server {
+        listen 8080;
+        server_name _;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_hide_header x-amz-request-id;
+        proxy_hide_header x-amz-id-2;
+        proxy_hide_header x-rustfs-request-id;
+        proxy_hide_header Server;
+
+        location = / { return 404; }
+        location = /healthz { access_log off; return 200 "ok\n"; }
+
+        location ~ "^/p/([A-Za-z0-9_-]{1,64})$" { return 301 /p/$1/; }
+
+        location ~ "^/p/[A-Za-z0-9_-]{1,64}/" {
+            limit_except GET HEAD { deny all; }
+            # 以 / 结尾（或只有任务 id）→ 补 index.html；break 后不再匹配下一条
+            rewrite "^/p/([A-Za-z0-9_-]{1,64})/(.*/)?$" /sites/$1/$2index.html break;
+            rewrite "^/p/([A-Za-z0-9_-]{1,64})/(.*)$" /sites/$1/$2 break;
+            proxy_pass http://s3_backend;
+            proxy_set_header Host s3:9000;
+            proxy_set_header Authorization "";   # 匿名读取，只能读 sites 桶里公开的对象
+            proxy_intercept_errors on;
+            error_page 403 404 = @notfound;
+            proxy_buffering off;
+        }
+        location @notfound {
+            default_type text/plain;
+            return 404 "not found\n";
+        }
+
+        location ~ "^/uploads/[A-Za-z0-9_-]{1,64}/" {
+            limit_except GET HEAD PUT OPTIONS { deny all; }
+            client_max_body_size 60m;
+            proxy_pass http://s3_backend;
+            proxy_set_header Host $host;         # 必须与预签名 URL 的 host 一致
+            proxy_set_header Authorization "";
+            proxy_buffering off;
+            proxy_request_buffering off;
+        }
+
+        location / { return 404; }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: files-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: files-gateway
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: files-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: files-gateway
+  template:
+    metadata:
+      labels:
+        app: files-gateway
+      annotations:
+        checksum/config: {{ .Values.filesGateway | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          image: {{ .Values.filesGateway.image }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.filesGateway.resources | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: conf
+          configMap: { name: files-gateway }
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+{{- end }}
