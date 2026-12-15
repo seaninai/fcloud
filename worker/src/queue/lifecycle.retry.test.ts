@@ -287,6 +287,52 @@ describe('Office 预览发布（issue #68）', () => {
   });
 });
 
+describe('多文件交付（3.12）', () => {
+  it('dist 里 3 个 docx：逐个验收、各自预览、files 列全 + zip，task.url 仍是第一个', async () => {
+    const names = ['实验二_预习报告.docx', '实验一_预习报告.docx', '实验三_预习报告.docx'];
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0isAAAAASUVORK5CYII=', 'base64');
+    const sandbox = fakeSandbox();
+    const probed: string[] = [];
+    sandbox.exec = vi.fn(async (command, opts) => {
+      const script = opts?.env?.FCLOUD_SCRIPT;
+      if (script?.endsWith('/.fcloud-docx-probe.sh')) probed.push(String(opts?.env?.FCLOUD_DOC));
+      const stdout = script?.endsWith('/.fcloud-docx-probe.sh') ? '{"paragraphs":2,"tables":0}'
+        : command.includes('find . -type f') ? names.join('\n') : '';
+      return { exitCode: 0, stdout, stderr: '', durationMs: 0 };
+    });
+    sandbox.readFile = vi.fn(async () => png);
+    const store: ObjectStore = {
+      ...fakeStore,
+      async uploadDir() {
+        return names.map((n) => ({ key: `task-1/${n}`, size: 12, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+      },
+      put: vi.fn(async () => {}),
+    };
+    const llm: LLMClient = {
+      async complete() {
+        return { content: '已生成 3 份', finishReason: 'stop', toolCalls: [], usage: { promptTokens: 1, completionTokens: 1 } };
+      },
+    };
+    const { lifecycle, dbCalls } = setup({ type: 'docx', sandbox, store, llm });
+    const result = await lifecycle.handle(makeDelivery(1, 'docx').delivery);
+
+    const base = 'http://127.0.0.1:8088/p/task-1';
+    expect(result).toEqual({ outcome: 'done', url: `${base}/${encodeURIComponent('实验一_预习报告.docx')}` });
+    expect(probed).toHaveLength(3);
+    const content = dbCalls.messages[0]?.content as { files?: Array<{ kind: string; name: string; preview?: string }>; checks?: Array<{ detail?: string }>; screenshots?: string[] };
+    expect(content.files?.map((f) => [f.kind, f.name])).toEqual([
+      ['docx', '实验一_预习报告.docx'], ['docx', '实验二_预习报告.docx'], ['docx', '实验三_预习报告.docx'], ['zip', 'all-files.zip'],
+    ]);
+    expect(content.files?.slice(0, 3).map((f) => f.preview)).toEqual([
+      `${base}/__checks/preview.png`, `${base}/__checks/preview-2.png`, `${base}/__checks/preview-3.png`,
+    ]);
+    expect(content.screenshots).toHaveLength(3);
+    expect(content.checks?.some((c) => c.detail?.startsWith('实验三_预习报告.docx：'))).toBe(true);
+    for (const n of names) expect(dbCalls.artifacts).toContainEqual(expect.objectContaining({ kind: 'docx', objectKey: `task-1/${n}` }));
+    expect(store.put).toHaveBeenCalledWith(expect.objectContaining({ objectKey: 'task-1/__checks/all-files.zip', contentType: 'application/zip' }));
+  });
+});
+
 describe('slides 交付链路（2026-12）', () => {
   it('done 后 task.url 指向 .pptx，task_result.files 同时有 pptx/pdf，artifacts 记录正确 kind', async () => {
     const pptx = '季度复盘.pptx';

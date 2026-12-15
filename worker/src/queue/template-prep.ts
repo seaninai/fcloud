@@ -13,6 +13,7 @@
 import type { Sandbox } from '@fcloud/shared';
 import type { VerifyCheck } from '../verify/report.js';
 import type { StagedUpload } from './stage-uploads.js';
+import { matchTemplateByName } from './deliverables.js';
 
 export const OFFICE_TOOL = '/opt/office/template.mjs';
 /** 最多给几个上传文件做模板准备（每个 3–10 秒）。 */
@@ -118,6 +119,13 @@ export function templatePromptSection(preps: TemplatePrep[], taskType: string): 
       `   \`node ${OFFICE_TOOL} compare ${same.path} /workspace/dist/<文件名>\` 会列出和模板不一致的格式、没填的空格。验收也会跑这个对比，没填的空格会退回重做。`,
       '   总结里只写你真的做了的事（比如没填的格子不要说填了）。',
     );
+    const sameAll = preps.filter((p) => p.kind === out);
+    if (sameAll.length > 1) {
+      lines.push(
+        `   这次有 ${sameAll.length} 个同类型模板（${sameAll.map((p) => p.path.split('/').at(-1)).join('、')}）：每份成品都在**对应的**模板上 edit，`,
+        '   成品文件名保留模板名里的关键词（例如模板「预习报告.docx」→ 成品「实验一_预习报告.docx」）；要交付多份文件时每份单独生成，验收会逐个和对应模板对比。',
+      );
+    }
   } else {
     lines.push(
       '2. 做成品时照着页面图里的版式（标题层级、字体风格、配色、表格结构、页面方向）来做；需要转格式时先 `soffice --headless --convert-to docx|pptx|xlsx` 再在转出来的文件上改。',
@@ -160,21 +168,67 @@ export async function pickTemplateForCheck(opts: {
   return null;
 }
 
-/** FinalCheck 的模板格式对比。返回 null = 不适用 / 工具出错（不影响验收）。 */
-export async function runTemplateCheck(opts: {
-  sandbox: Pick<Sandbox, 'exec' | 'readFile'>;
+async function readMarker(sandbox: Pick<Sandbox, 'readFile'>, want: TemplateKind): Promise<{ template: string; output: string | null } | null> {
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(await sandbox.readFile(TEMPLATE_MARKER))) as { template?: unknown; output?: unknown };
+    if (typeof raw.template === 'string' && templateKind(raw.template) === want) {
+      return { template: raw.template, output: typeof raw.output === 'string' ? raw.output : null };
+    }
+  } catch {
+    // 没有标记
+  }
+  return null;
+}
+
+/**
+ * 3.12 多文件：给每个成品挑模板。
+ *   - 只有一个成品：与 pickTemplateForCheck 完全一致；
+ *   - 多个成品：标记里记的那个成品 → 标记的模板；其余按文件名配对（预习报告 ↔ 预习报告模板），
+ *     配不上时同类型模板唯一就用它，否则退回标记的模板；
+ *   - 既没有标记、提示词也没提模板 / 格式 → 都不对比（用户只是给资料）。
+ */
+export async function pickTemplatesForOutputs(opts: {
+  sandbox: Pick<Sandbox, 'readFile'>;
   preps: TemplatePrep[];
   taskType: string;
   prompt: string;
-  /** 成品绝对路径。 */
-  output: string;
-}): Promise<VerifyCheck | null> {
-  const template = await pickTemplateForCheck(opts);
-  if (!template) return null;
+  outputs: string[];
+}): Promise<Array<{ output: string; template: string }>> {
+  if (opts.outputs.length <= 1) {
+    const out: Array<{ output: string; template: string }> = [];
+    for (const output of opts.outputs) {
+      const template = await pickTemplateForCheck({ ...opts, output });
+      if (template) out.push({ output, template });
+    }
+    return out;
+  }
+  const want = OUTPUT_KIND[opts.taskType];
+  if (!want) return [];
+  const marker = await readMarker(opts.sandbox, want);
+  const same = opts.preps.filter((p) => p.kind === want).map((p) => WS + p.path);
+  if (!marker && !(same.length && TEMPLATE_WORDS.test(opts.prompt))) return [];
+  const pool = marker && !same.includes(marker.template) ? [...same, marker.template] : same;
+  return opts.outputs.flatMap((output) => {
+    const template = (marker && marker.output === output ? marker.template : null)
+      ?? matchTemplateByName(output, pool)
+      ?? (same.length === 1 ? same[0]! : null)
+      ?? marker?.template
+      ?? null;
+    return template ? [{ output, template }] : [];
+  });
+}
+
+/** 跑一次 template.mjs compare。返回 null = 工具出错（不影响验收）。 */
+async function compareWithTemplate(
+  sandbox: Pick<Sandbox, 'exec'>,
+  template: string,
+  output: string,
+  label = '',
+): Promise<VerifyCheck | null> {
   try {
-    const res = await opts.sandbox.exec(`node ${OFFICE_TOOL} compare "$FCLOUD_TPL" "$FCLOUD_OUT"`, {
+    const res = await sandbox.exec(`node ${OFFICE_TOOL} compare "$FCLOUD_TPL" "$FCLOUD_OUT"`, {
       timeoutMs: 60_000,
-      env: { FCLOUD_TPL: template, FCLOUD_OUT: opts.output },
+      env: { FCLOUD_TPL: template, FCLOUD_OUT: output },
     });
     if (res.exitCode !== 0) return null;
     const raw = JSON.parse(res.stdout.trim().split('\n').at(-1) ?? '') as { issues?: Array<{ level?: string; msg?: string }> };
@@ -186,11 +240,47 @@ export async function runTemplateCheck(opts: {
       return {
         name: TEMPLATE_CHECK_NAME,
         ok: false,
-        detail: `和模板 ${name} 的格式不一致：${blocking.join('；')}。请在模板原文件上用 template.mjs edit 修改，不要从零生成`.slice(0, 400),
+        detail: `${label}和模板 ${name} 的格式不一致：${blocking.join('；')}。请在模板原文件上用 template.mjs edit 修改，不要从零生成`.slice(0, 400),
       };
     }
-    return { name: TEMPLATE_CHECK_NAME, ok: true, detail: minor.length ? `格式和模板 ${name} 一致（小差异：${minor.join('；')}）`.slice(0, 300) : `格式和模板 ${name} 一致` };
+    return { name: TEMPLATE_CHECK_NAME, ok: true, detail: minor.length ? `${label}格式和模板 ${name} 一致（小差异：${minor.join('；')}）`.slice(0, 300) : `${label}格式和模板 ${name} 一致` };
   } catch {
     return null;
   }
+}
+
+/** FinalCheck 的模板格式对比。返回 null = 不适用 / 工具出错（不影响验收）。 */
+export async function runTemplateCheck(opts: {
+  sandbox: Pick<Sandbox, 'exec' | 'readFile'>;
+  preps: TemplatePrep[];
+  taskType: string;
+  prompt: string;
+  /** 成品绝对路径。 */
+  output: string;
+}): Promise<VerifyCheck | null> {
+  const template = await pickTemplateForCheck(opts);
+  if (!template) return null;
+  return compareWithTemplate(opts.sandbox, template, opts.output);
+}
+
+/**
+ * 3.12：每个成品都和它对应的模板对比（以前只比第一个成品）。
+ * 多个成品时 detail 前注明是哪个文件。工具出错的那个跳过。
+ */
+export async function runTemplateChecks(opts: {
+  sandbox: Pick<Sandbox, 'exec' | 'readFile'>;
+  preps: TemplatePrep[];
+  taskType: string;
+  prompt: string;
+  /** 成品绝对路径（调用方已按上限截断）。 */
+  outputs: string[];
+}): Promise<VerifyCheck[]> {
+  const pairs = await pickTemplatesForOutputs(opts);
+  const multi = opts.outputs.length > 1;
+  const checks: VerifyCheck[] = [];
+  for (const { output, template } of pairs) {
+    const check = await compareWithTemplate(opts.sandbox, template, output, multi ? `${output.split('/').at(-1)}：` : '');
+    if (check) checks.push(check);
+  }
+  return checks;
 }

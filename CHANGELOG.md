@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.13.0 — 2026-12-15
+
+### 中文
+- **一个任务交付多个文件时，每个都能看、能下载**。以前 Word / Excel 任务做了好几份文件（比如 3 个实验各一份预习报告和实验报告，共 6 份），聊天里列了 6 个，成果卡却只能预览、下载第一个。现在成果卡列出全部文件：点一行切换预览图，眼睛按钮在右侧面板放大，每个文件都有单独的下载按钮，另有「全部下载」一次打包成 zip。右侧预览面板顶部也能切换文件。手机布局同样可用。
+- **FinalCheck 逐个验收每个文件**：以前只检查第一个 .docx / .xlsx，其余文件打不开也发现不了。现在每个文件都检查能否打开、内容是否为空，并各自生成预览图（最多 8 个，每个文件单独排重活队列，不会长时间占住队列）。
+- **模板对比也逐个做**：用户给了多个模板（比如「预习报告」和「实验报告」两个）时，每份成品按文件名找对应的模板来比格式，不再只比第一份成品。
+- 提示词说明：用户要多份文件时每份单独一个文件、文件名写清楚是哪一份。
+
+### English
+- **Every file is now viewable and downloadable when a task delivers more than one**. Previously, when a Word or Excel task produced several files (for example, a preparation report and a lab report for each of three experiments, six files in total), the chat listed all six but the result card could only preview and download the first. The result card now lists every file: click a row to switch the preview image, use the eye button to enlarge it in the side panel, download any file on its own, or use "Download all" to get them as one zip. The side preview panel also has a file switcher at the top. The mobile layout works the same way.
+- **FinalCheck checks every file**: previously only the first .docx / .xlsx was checked, so a broken second file went unnoticed. Each file is now checked for whether it opens and has content, and each gets its own preview image (up to 8 files; each file queues separately for heavy work, so one task does not hold the queue for long).
+- **Template comparison now covers every output**: when the user provides several templates (for example, a "preparation report" and a "lab report"), each output is matched to its template by file name and compared, instead of only the first output being compared.
+- The prompt now tells the agent to write one file per requested document, with a file name that says which one it is.
+
 ## 3.12.0 — 2026-12-15
 
 ### 中文

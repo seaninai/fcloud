@@ -255,6 +255,23 @@ html:not(.dark) .wb-hdr .wb-incog { color: rgb(var(--gold)); background: rgb(var
 .wb-card .ok { display: flex; align-items: center; gap: 6px; padding: 9px 14px; border-top: 1px solid rgb(var(--lift) / .05); font-size: 12.5px; color: rgb(var(--jade)); }
 .wb-card .ok span { color: rgb(var(--mute) / .6); }
 @container (max-width: 440px) { .wb-card .top { flex-wrap: wrap; } .wb-card .btns { width: 100%; } .wb-card .btns > * { flex: 1; } }
+/* 3.12 多文件交付：卡片里的文件列表（点行切换预览，眼睛放大，箭头下载） */
+.wb-files { list-style: none; margin: 0; padding: 4px 8px 8px; display: grid; gap: 2px; max-height: 268px; overflow-y: auto; border-top: 1px solid rgb(var(--lift) / .05); }
+.wb-files li { display: flex; align-items: center; gap: 2px; border-radius: 9px; transition: background-color var(--d1); }
+.wb-files li:hover { background: rgb(var(--lift) / .035); }
+.wb-files li.on { background: rgb(var(--lift) / .06); }
+.wb-files .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 8px; text-align: left; color: rgb(var(--ink)); font-size: 13px; cursor: pointer; }
+.wb-files .pick > svg { flex-shrink: 0; color: rgb(var(--mute) / .75); }
+.wb-files li.on .pick > svg { color: rgb(var(--gold-soft)); }
+.wb-files .fn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-files small { flex-shrink: 0; font-family: var(--mono); font-size: 11.5px; color: rgb(var(--mute) / .6); }
+.wb-files .icon-btn { width: 32px; height: 32px; }
+.wb-pv-files { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; min-width: 340px; }
+.wb-pv-files::-webkit-scrollbar { display: none; }
+.wb-pv-files button { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: rgb(var(--mute)); background: rgb(var(--lift) / .04); cursor: pointer; transition: background-color var(--d1), color var(--d1); }
+.wb-pv-files button span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-pv-files button:hover { color: rgb(var(--ink)); }
+.wb-pv-files button[aria-selected='true'] { color: rgb(var(--ink)); background: rgb(var(--lift) / .1); box-shadow: inset 0 0 0 1px rgb(var(--gold) / .35); }
 
 /* 空态（FC EmptyState） */
 .wb-empty { margin: auto; width: 100%; display: flex; flex-direction: column; align-items: center; padding: 40px 8px; text-align: center; }
@@ -358,7 +375,10 @@ html:not(.dark) .wb .wb-send.is-stop, html:not(.dark) .wb .wb-send.is-stop:disab
   .wb-preview { position: fixed; inset: auto 0 0 0; width: auto !important; height: 92dvh; border-radius: 18px 18px 0 0; border: 0; transform: translateY(102%); visibility: hidden; transition: transform var(--d3) var(--ease), visibility 0s linear var(--d3); z-index: 60; box-shadow: 0 -20px 60px rgb(0 0 0 / .5); background: rgb(var(--panel)); }
   .wb.pv .wb-preview { transform: none; visibility: visible; transition: transform var(--d3) var(--ease), visibility 0s; }
   .wb-grab { display: block; width: 40px; height: 4px; border-radius: 2px; background: rgb(var(--lift) / .2); margin: 9px auto 0; flex-shrink: 0; }
-  .wb-pv-h, .wb-pv-b { min-width: 0; }
+  .wb-pv-h, .wb-pv-b, .wb-pv-files { min-width: 0; }
+  .wb-files .pick { height: 44px; }
+  .wb-files .icon-btn { width: 40px; height: 40px; }
+  .wb-pv-files button { height: 36px; }
   .wb-pv-h { height: 52px; }
 }
 @media (prefers-reduced-motion: reduce) {

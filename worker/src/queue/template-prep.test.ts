@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  hasTemplatePages, pickTemplateForCheck, prepareTemplates, runTemplateCheck, TEMPLATE_CHECK_NAME,
+  hasTemplatePages, pickTemplateForCheck, pickTemplatesForOutputs, prepareTemplates, runTemplateCheck, runTemplateChecks, TEMPLATE_CHECK_NAME,
   templateKind, templatePromptSection, type TemplatePrep,
 } from './template-prep.js';
 
@@ -79,5 +79,37 @@ describe('照模板做（3.11.0）', () => {
     expect(good).toMatchObject({ name: TEMPLATE_CHECK_NAME, ok: true });
     const broken = await runTemplateCheck({ ...base, sandbox: { readFile, exec: vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'x', durationMs: 1 })) } });
     expect(broken).toBeNull();
+  });
+});
+
+describe('多个成品逐个对比模板（3.12）', () => {
+  const prep = (name: string) => ({ path: `.fcloud/uploads/${name}`, kind: 'docx' as const, pages: [], totalPages: 1, formatPath: null });
+  const preps = [prep('预习报告.docx'), prep('实验报告.docx')];
+  const outputs = ['/workspace/dist/实验一_预习报告.docx', '/workspace/dist/实验一_实验报告.docx', '/workspace/dist/实验二_预习报告.docx'];
+  const noMarker = { readFile: vi.fn(async () => { throw new Error('none'); }) };
+
+  it('pickTemplatesForOutputs：按文件名配对；没有标记也没提模板时不对比', async () => {
+    const pairs = await pickTemplatesForOutputs({ sandbox: noMarker, preps, taskType: 'docx', prompt: '照模板填写三个实验的报告', outputs });
+    expect(pairs.map((p) => p.template.split('/').at(-1))).toEqual(['预习报告.docx', '实验报告.docx', '预习报告.docx']);
+    expect(await pickTemplatesForOutputs({ sandbox: noMarker, preps, taskType: 'docx', prompt: '总结资料', outputs })).toEqual([]);
+  });
+
+  it('runTemplateChecks：每个成品各跑一次 compare，detail 注明文件', async () => {
+    const seen: Array<[string, string]> = [];
+    const exec = vi.fn(async (_cmd: string, opts?: { env?: Record<string, string> }) => {
+      seen.push([opts!.env!.FCLOUD_TPL!.split('/').at(-1)!, opts!.env!.FCLOUD_OUT!.split('/').at(-1)!]);
+      const issues = opts!.env!.FCLOUD_OUT!.includes('实验二') ? [{ level: 'blocking', msg: '页边距不同' }] : [];
+      return { exitCode: 0, stdout: JSON.stringify({ issues }), stderr: '', durationMs: 1 };
+    });
+    const checks = await runTemplateChecks({ sandbox: { ...noMarker, exec }, preps, taskType: 'docx', prompt: '按模板写', outputs });
+    expect(seen).toEqual([['预习报告.docx', '实验一_预习报告.docx'], ['实验报告.docx', '实验一_实验报告.docx'], ['预习报告.docx', '实验二_预习报告.docx']]);
+    expect(checks.map((c) => c.ok)).toEqual([true, true, false]);
+    expect(checks[2]?.detail).toMatch(/^实验二_预习报告\.docx：和模板 预习报告\.docx 的格式不一致/);
+  });
+
+  it('只有一个成品时与以前一致（单个对比、detail 不加文件名）', async () => {
+    const exec = vi.fn(async () => ({ exitCode: 0, stdout: JSON.stringify({ issues: [] }), stderr: '', durationMs: 1 }));
+    const checks = await runTemplateChecks({ sandbox: { ...noMarker, exec }, preps: [prep('t.docx')], taskType: 'docx', prompt: '按模板', outputs: ['/workspace/dist/o.docx'] });
+    expect(checks).toEqual([{ name: TEMPLATE_CHECK_NAME, ok: true, detail: '格式和模板 t.docx 一致' }]);
   });
 });

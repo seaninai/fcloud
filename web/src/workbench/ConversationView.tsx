@@ -1,6 +1,6 @@
 import { localizeServerText } from './server-text.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
+import { isOfficeTaskType, isTerminal, RESULT_FILE_KINDS } from '@fcloud/shared';
 import type { Message, ProgressEvent, Task, TaskResultFile, TaskType, TurnToolEvent } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
@@ -101,6 +101,8 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const [uploadInfo, setUploadInfo] = useState<Record<string, UploadInfo | 'error'>>({});
   const [sendError, setSendError] = useState<string>();
   const [previewId, setPreviewId] = useState<string>();
+  // 3.12 多文件：右侧面板当前预览的是哪个文件（按任务记，切换任务不串）
+  const [previewFiles, setPreviewFiles] = useState<Record<string, string>>({});
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
   const [showJump, setShowJump] = useState(false);
   // 正在流式回复的对话回合（#43）：text 是已收到的增量拼接
@@ -332,11 +334,19 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     const files: TaskResultFile[] = Array.isArray(extra.files)
       ? extra.files.flatMap((raw): TaskResultFile[] => {
           if (!raw || typeof raw !== 'object') return [];
-          const file = raw as { kind?: unknown; name?: unknown; url?: unknown };
-          if (file.kind !== 'pptx' && file.kind !== 'pdf') return [];
+          const file = raw as { kind?: unknown; name?: unknown; url?: unknown; preview?: unknown; size?: unknown };
+          if (!(RESULT_FILE_KINDS as readonly unknown[]).includes(file.kind)) return [];
           if (typeof file.name !== 'string' || typeof file.url !== 'string') return [];
           const url = artifactUrl(file.url);
-          return url ? [{ kind: file.kind, name: file.name, url }] : [];
+          if (!url) return [];
+          const preview = typeof file.preview === 'string' ? artifactUrl(file.preview) : null;
+          return [{
+            kind: file.kind as TaskResultFile['kind'],
+            name: file.name,
+            url,
+            ...(preview ? { preview } : {}),
+            ...(typeof file.size === 'number' ? { size: file.size } : {}),
+          }];
         })
       : [];
     if (checks.length || screenshots.length || files.length) verifications.set(message.content.taskId, { checks, screenshots, ...(files.length ? { files } : {}) });
@@ -387,8 +397,9 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     }
   });
 
-  const onPreview = useCallback((taskId: string) => {
+  const onPreview = useCallback((taskId: string, file?: string) => {
     setPreviewId(taskId);
+    if (file) setPreviewFiles((current) => ({ ...current, [taskId]: file }));
     setPreviewOpen(true);
   }, [setPreviewOpen]);
   const onReplay = useCallback((taskId: string) => {
@@ -611,7 +622,11 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       </main>
       <aside className="wb-preview" aria-label={t('preview.aria')} aria-hidden={!previewOpen}>
         {previewOpen && (
-          <PreviewPanel items={previewItems} selected={selectedPreview} onSelect={setPreviewId} onClose={() => setPreviewOpen(false)} />
+          <PreviewPanel
+            items={previewItems} selected={selectedPreview} onSelect={setPreviewId} onClose={() => setPreviewOpen(false)}
+            selectedFile={selectedPreview ? previewFiles[selectedPreview.id] : undefined}
+            onSelectFile={(name) => { if (selectedPreview) setPreviewFiles((current) => ({ ...current, [selectedPreview.id]: name })); }}
+          />
         )}
       </aside>
     </>
