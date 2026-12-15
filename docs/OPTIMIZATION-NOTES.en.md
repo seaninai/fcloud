@@ -678,6 +678,52 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 15. Long tasks that don't end with nothing: time awareness, a rescue phase and resume (v3.12.0 → v3.13.1)
+
+**Symptom**
+- A user's long Word task (a carbon accounting calculation report for a refrigeration system) failed after 16 min 7 s: "(execution limit reached for this round, wrapping up) (total time limit reached, skipping the wrap-up request) Task failed: no Word document (.docx) in /workspace/dist (0 files)".
+- All 16 minutes of work were lost. Replying "continue" could only start over, because the sandbox was deleted on failure and the workspace was not saved.
+
+**Investigation** (Redis progress log + the tasks / task_ops tables)
+- 9 turns, 86k output tokens, almost all of it reasoning; 967 s wall clock.
+- Turns 5–9 each **thought for 175 / 191 / 129 / 188 / 233 s** and then sent one small probing command (checking fonts, probing the docx library's API with `node -e`): 916 s in total, 95% of the wall clock.
+- A turn's reasoning is not carried into the next turn, so each turn planned the whole document again. The generator script was never written.
+- The time limit was only checked at the start of a turn: the last turn started at 12 minutes and ran until 16.
+- The failure path did not archive the workspace or write a handoff note, and a redelivery after a worker crash could only restart from the source as it was before the task.
+
+**Root cause**
+- There was only a hard "stop at the limit", with no soft constraint that reminds the model how much time it has used, so it kept planning instead of producing.
+- Progress was saved only on success; a failure wiped everything.
+
+**Fix**
+- **v3.12.0**
+  - **Time-based reminders**: at 40% of the time budget with no deliverable, the agent is told to generate a first version on the next turn (unfinished sections marked "to be completed"); at 75% it is told to wrap up, or to generate the file right away if there is none.
+  - **Rescue phase**: when the time or turn limit is reached with no deliverable, the agent gets 4 more minutes, up to 4 turns, with tools, for one job only: turn what it has into the file (`WORKER_RESCUE_MS`, default 240000, 0 disables it).
+  - **Hard deadline per request**: a model request still running 2 minutes past the limit is aborted and the task wraps up as a timeout instead of overrunning indefinitely.
+  - **Save progress on failure too**: with no deliverable or a failed verification, the workspace is still archived and a deterministic handoff note is written (stop reason, existing files, last steps, an excerpt of the last reasoning). The message now says the progress was saved and that replying "继续" (continue) resumes from there; the next task in the same conversation gets the handoff note and the existing files.
+  - **Periodic checkpoints**: the workspace is archived every 3 minutes while running (when files changed); a broker redelivery restores the latest checkpoint and tells the agent to continue from the existing files.
+  - Word prompt: build long documents as a first version, then section by section; don't probe the API with a series of `node -e` commands.
+- **v3.13.1**: the v3.12.0 production re-test showed that the turn soft limit fired first at turn 13, and because both reminders shared one flag, the 75% time reminder was never sent; there was still no deliverable, and the file appeared only about 1 s before the deadline. The two reminders are now tracked separately: at 75%, if there is still no deliverable, the agent is always told to generate it right away.
+
+**Results** (production, real model, the same kind of 39-page calculation report)
+
+| | before v3.12 | **v3.12.0 re-test** |
+|---|---|---|
+| Outcome | failed, 0 files | **done, 39-page docx (1661 paragraphs, 31 tables)** |
+| Duration | 16 min 7 s (over the limit by 1+ min) | 15 min 19 s (within the limit) |
+| Turns | 9, each thinking 2–4 min first | 38, a few seconds each in the second half |
+| 40% reminder | none | sent at 6 min 50 s; the agent started writing the generator |
+| 75% reminder | none | **swallowed by the turn reminder** (fixed in v3.13.1) |
+| Replying "continue" after a failure | starts over | resumes from the checkpoint and existing files |
+| Redelivery after a worker crash | redoes the task from the start | restores the latest checkpoint (≤ 3 min of progress lost) |
+
+**Lessons**
+- Give an agent two layers of constraints, soft reminders and a hard deadline. With only a hard deadline the model keeps thinking until it is cut off; asking for a first version early guarantees there is something to deliver.
+- The failure path must save state just like the success path. Resuming is only possible if the progress still exists at the moment things break.
+- Two reminders sharing one flag is classic state coupling. It only showed up because another reminder happened to fire first in the production re-test, so always read a real task's timeline after shipping.
+
+---
+
 ## 16. Delivering several files at once: every file viewable, downloadable and checked (v3.13.0)
 
 **Symptom**
@@ -747,4 +793,5 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | A model reviewer reports only serious issues and never fails a task alone | Conservative LLM-as-judge thresholds with a human fallback |
 | Look once at verification time, offer tools on demand, fix the page state before the screenshot | Human-in-the-loop review patterns / least-privilege tool access / deterministic evaluation inputs |
 | Edit the original template in place, give images plus exact format, check content at verification | Inherit, don't regenerate / multimodal plus structured context / outcome-based checks |
+| Long tasks: reminders at 40%/75% of the time budget, one rescue pass at the limit, checkpoints and a handoff note even on failure | Soft vs hard deadlines / checkpoint and restore / graceful degradation |
 | Multi-file delivery: trace the data path to find where a list collapsed to its first item, cap per-file checks and queue each separately, add only optional fields | End-to-end data-path tracing / bounded fan-out / backward-compatible (additive) schema change |
