@@ -1,0 +1,10 @@
+{
+  "name": "fcloud-sandbox-office",
+  "private": true,
+  "type": "module",
+  "description": "照模板做文档：读格式 / 渲染页面图 / 在原文件上原地修改 / 和模板对比格式（docx、pptx、xlsx、pdf）",
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "jszip": "3.10.1"
+  }
+}

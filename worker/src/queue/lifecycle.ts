@@ -25,6 +25,7 @@ import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.
 import { systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
+import { hasTemplatePages, prepareTemplates, runTemplateCheck, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
 import type { TaskUpload } from '../db/mysql.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
@@ -559,14 +560,20 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 3.7.0：用户在这个会话里上传的文件 → /workspace/.fcloud/uploads/（失败只少放，不影响任务）
       const staged = await loadAndStageUploads(deps, sandbox, taskId, logger);
       if (staged.length) await progress.log(`已放入 ${staged.length} 个上传文件`);
+      // 3.11.0：Office / PDF 上传文件 → 页面图 + 格式说明，agent 能看到模板原样
+      const templates: TemplatePrep[] = staged.length
+        ? await prepareTemplates({ sandbox, staged, warn: (m) => logger.warn(`任务 ${taskId} ${m}`) })
+        : [];
+      if (templates.length) await progress.log(`已为 ${templates.length} 个文件生成页面图和格式说明`);
+      const canViewUploads = hasImageUpload(staged) || hasTemplatePages(templates);
 
       const history = historyToChatMessages(await deps.db.getHistory(taskId));
       result = await runAgent({
         taskId,
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
-        tools: toolsForTask(task.type, { viewImage: hasImageUpload(staged) }),
-        prompt: `${task.prompt}${uploadsPromptSection(staged)}`,
+        tools: toolsForTask(task.type, { viewImage: canViewUploads }),
+        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}`,
         history,
         notes,
         handoff: handoff ?? undefined,
@@ -663,6 +670,21 @@ export function createLifecycle(deps: LifecycleDeps) {
             logger.info(`视觉检查跳过 ${taskId}：${visual.skipped ?? ''}`);
           }
         }
+        // 3.11.0 模板格式对比：用户给了模板时，成品的纸张 / 页边距 / 默认字体 / 样式 / 母版要和模板一致
+        if (templates.length && !verifyReport.infra && (task.type === 'docx' || task.type === 'xlsx' || task.type === 'slides')) {
+          const outFile = task.type === 'slides' ? findPptxFile(result.files) : findOfficeFile(result.files, task.type);
+          const check = outFile
+            ? await runTemplateCheck({ sandbox, preps: templates, taskType: task.type, prompt: task.prompt, output: `${ARTIFACT_DIR}/${outFile}` })
+            : null;
+          if (check) {
+            const checks = [...verifyReport.checks, check];
+            verifyReport = { ...verifyReport, checks, ...summarize(checks) };
+            void progress.fromAgent({
+              v: 1, taskId, seq: 0, ts: new Date().toISOString(), kind: 'tool',
+              data: { name: check.name, summary: truncate(check.detail ?? '', 200), ok: check.ok, durationMs: 0 },
+            });
+          }
+        }
         // infra=true：验收工具坏了，不喂回修也不判 failed，直接按 done 收尾（审查意见）
         if (verifyReport.infra) {
           await progress.log(`这次没能自动验收（${verifyReport.summary}），任务照常完成`);
@@ -690,7 +712,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           taskType: task.type,
           // 修复轮同样按类型给工具（视频任务这一轮可能重渲）
           tools: toolsForTask(task.type, {
-            viewImage: hasImageUpload(staged) || verifyReport.checks.some((c) => c.name === VISUAL_CHECK_NAME && !c.ok),
+            viewImage: canViewUploads || verifyReport.checks.some((c) => c.name === VISUAL_CHECK_NAME && !c.ok),
           }),
           prompt: buildFixPrompt(verifyReport),
           history: historyToChatMessages(await deps.db.getHistory(taskId)),
@@ -728,8 +750,9 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
 
       // 3.10.0：只剩视觉问题没修好 → 不判失败（页面能用，只是模型觉得显示有问题）；检查项照样显示未通过
-      if (verifyReport && !verifyReport.ok && verifyReport.checks.every((c) => c.ok || c.name === VISUAL_CHECK_NAME)) {
-        await progress.log(`视觉问题修了 ${fixRounds} 轮仍没完全解决，任务照常完成：${verifyReport.summary}`);
+      // 3.11.0：模板格式差异同理（文件能用，只是和模板不完全一样）
+      if (verifyReport && !verifyReport.ok && verifyReport.checks.every((c) => c.ok || c.name === VISUAL_CHECK_NAME || c.name === TEMPLATE_CHECK_NAME)) {
+        await progress.log(`视觉 / 模板格式问题修了 ${fixRounds} 轮仍没完全解决，任务照常完成：${verifyReport.summary}`);
         verifyReport = { ...verifyReport, ok: true };
       }
       // 验收仍不通过：写 failed，原因用人话（不整段原始输出）
