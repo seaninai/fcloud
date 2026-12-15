@@ -1,0 +1,211 @@
+{{- $sns := include "fcloud.sandboxNs" . -}}
+{{- if .Values.sandbox.createNamespace }}
+# 沙箱命名空间：每个任务一个临时 Pod，用完就删。
+# restricted：最严格。必须非 root、去掉所有 Linux capabilities、启用 seccomp。
+# keep：helm uninstall 时不删命名空间（里面可能还有正在跑的沙箱）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+  annotations:
+    helm.sh/resource-policy: keep
+---
+{{- end }}
+# 沙箱资源上限。为什么是这些数：见 k8s/01-sandbox-quota.yaml 的注释和 docs/OPTIMIZATION-NOTES.md 第 7–9 条。
+# 改 pods 时一起改 config.WORKER_PREFETCH。配额满了 worker 创建沙箱会失败 → 任务回队列等待。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandbox-quota
+  namespace: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  hard:
+    pods: {{ .Values.sandbox.quota.pods | quote }}
+    requests.cpu: {{ .Values.sandbox.quota.requestsCpu | quote }}
+    requests.memory: {{ .Values.sandbox.quota.requestsMemory }}
+    limits.cpu: {{ .Values.sandbox.quota.limitsCpu | quote }}
+    limits.memory: {{ .Values.sandbox.quota.limitsMemory }}
+---
+# 没写 resources 的容器自动套用这里的默认值；max 是单个容器的上限（视频渲染）
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: sandbox-limits
+  namespace: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: {{ .Values.sandbox.limitRange.defaultCpu | quote }}
+        memory: {{ .Values.sandbox.limitRange.defaultMemory }}
+      defaultRequest:
+        cpu: {{ .Values.sandbox.limitRange.defaultRequestCpu | quote }}
+        memory: {{ .Values.sandbox.limitRange.defaultRequestMemory }}
+      max:
+        cpu: {{ .Values.sandbox.limitRange.maxCpu | quote }}
+        memory: {{ .Values.sandbox.limitRange.maxMemory }}
+---
+# 沙箱网络策略
+# 入站：全部禁止（worker 通过 k8s API exec，不走 Pod 网络）
+# 出站：只允许 DNS + 公网；禁止集群内网、宿主机、私有网段、云厂商元数据地址
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-isolation
+  namespace: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+              {{- range .Values.sandbox.egressDenyExtra }}
+              - {{ . }}
+              {{- end }}
+---
+# worker 的身份和权限：只能在沙箱命名空间里创建 / 查看 / 删除 Pod、在 Pod 里执行命令
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fcloud-worker
+  namespace: {{ include "fcloud.ns" . }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-manager
+  namespace: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  # 等沙箱就绪时读 Pod 事件，判断是不是「正在拉镜像」
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fcloud-worker-sandbox-manager
+  namespace: {{ $sns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: fcloud-worker
+    namespace: {{ include "fcloud.ns" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sandbox-manager
+---
+# worker 告警的只读权限（mysql-backup 的 Job / CronJob），不碰任何写权限
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: worker-alerts
+  namespace: {{ include "fcloud.ns" . }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get"]
+    resourceNames: ["mysql-backup"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fcloud-worker-alerts
+  namespace: {{ include "fcloud.ns" . }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: fcloud-worker
+    namespace: {{ include "fcloud.ns" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: worker-alerts
+{{- if .Values.sandbox.prepull }}
+---
+# 沙箱镜像预拉：节点上常驻一个用同一镜像、只 sleep 的 Pod，避免第一批任务冷拉超时。
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sandbox-prepull
+  namespace: {{ include "fcloud.ns" . }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: sandbox-prepull
+  template:
+    metadata:
+      labels:
+        app: sandbox-prepull
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: hold
+          image: {{ .Values.sandbox.image }}
+          imagePullPolicy: IfNotPresent
+          command: ['sleep', 'infinity']
+          resources:
+            requests: { cpu: 1m, memory: 8Mi }
+            limits: { cpu: 20m, memory: 32Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+{{- end }}

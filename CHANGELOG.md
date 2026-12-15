@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 3.14.0 — 2026-12-15
+
+### 中文
+- **可以自己部署了：Helm chart（`charts/fcloud`）**。以前 `k8s/` 里的清单写死了我们自己的域名、固定集群 IP、镜像版本占位符，要靠维护者手动 sed 替换、手动建 5 个密码 Secret，别人拿去装不起来。现在：
+  - 一个 `values.yaml` 集中所有可调项：域名、模型、镜像版本、沙箱容量、每个服务的资源和硬盘。
+  - 首次安装自动生成数据库 / Redis / RabbitMQ / 对象存储的随机密码，升级时读回原值，不会变；卸载时保留数据和密码。
+  - 默认用 k8s 标准的 Ingress（k3s 自带 Traefik）对外，另加一个只读的小 nginx 网关提供生成的文件（`/p/<任务id>/`）。
+  - 数据服务的 Pod 模板不加新标签，升级 chart 不会重启数据库。
+  - 新文档 `docs/SELF-HOSTING.md`：安装步骤、升级回滚、「多大机器怎么配」表（只有 2 核 / 4G 一档是压测过的）。
+- **新 CI（`.github/workflows/helm.yml`）**：每次改 chart，在 GitHub 机器上起一个全新的 k3s，从零 `helm install`，再升级一次（检查密码不变、MySQL 不重启），然后真的通过 Ingress 访问网站、接口和文件（含中文文件名），并检查沙箱的安全设置和 worker 权限。
+- 线上也改用 `helm upgrade` 部署（宿主机 nginx 那种配置，见 `charts/fcloud/examples/host-nginx.yaml`）。
+
+### English
+- **fcloud can now be self-hosted with a Helm chart (`charts/fcloud`)**. The manifests in `k8s/` hard-coded our own domains, fixed cluster IPs and an image tag placeholder; deploying meant hand-editing them with sed and creating five credential Secrets by hand. Now:
+  - One `values.yaml` holds every setting: domains, model, image tag, sandbox capacity, and per-service resources and disks.
+  - The first install generates random passwords for MySQL, Redis, RabbitMQ and the object store. Upgrades read them back, so they never change, and uninstalling keeps the data and the passwords.
+  - Traffic comes in through a standard Kubernetes Ingress (Traefik ships with k3s). A small read-only nginx gateway serves generated files under `/p/<task id>/`.
+  - The data services' pod templates get no new labels, so upgrading the chart does not restart the databases.
+  - New doc `docs/SELF-HOSTING.md`: install steps, upgrade and rollback, and a sizing table (only the 2 vCPU / 4 GB row is load-tested).
+- **New CI workflow (`.github/workflows/helm.yml`)**: for every chart change it starts a fresh k3s on a GitHub runner and runs `helm install` from scratch. It then upgrades once (checking that passwords stay the same and MySQL does not restart). Finally it hits the site, the API and generated files (including a Chinese file name) through the Ingress, and checks sandbox security settings and worker permissions.
+- Production now deploys with `helm upgrade` too, using the host-nginx setup from `charts/fcloud/examples/host-nginx.yaml`.
+
 ## 3.13.1 — 2026-12-15
 
 ### 中文

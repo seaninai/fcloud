@@ -1,0 +1,201 @@
+# fcloud Helm chart 默认值。
+#
+# 最少只需要改 4 样：
+#   1. ingress.appHost / ingress.filesHost   —— 你的两个域名（网站 / 产物文件）
+#   2. llm.baseUrl + llm.model              —— OpenAI 兼容的模型网关
+#   3. LLM 密钥                              —— 推荐自己建 Secret（见 README），或填 llm.apiKey
+#   4. sizing                                —— 按机器大小选一档（见 docs/SELF-HOSTING.md 的表）
+# 其余都有能直接跑的默认值。
+
+# ---------------------------------------------------------------- 镜像
+image:
+  registry: ghcr.io/seaninai
+  # api / worker / web 三个镜像的标签。默认 latest；生产建议钉死成具体 commit sha。
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# ---------------------------------------------------------------- 访问入口
+ingress:
+  # 用 k8s 标准 Ingress 对外（k3s 自带 Traefik，className 留空即可）。
+  # 关掉时需要你自己在集群外做反向代理（我们的线上就是宿主机 nginx，见 examples/host-nginx.yaml）。
+  enabled: true
+  className: ""
+  annotations: {}
+  # 网站域名：/ → web，/api 与 /healthz → api
+  appHost: fcloud.example.com
+  # 产物文件域名：/p/<任务id>/... 只读访问生成的网站和文件；/uploads/... 浏览器直传上传
+  filesHost: files.fcloud.example.com
+  # HTTPS：填已有证书的 Secret 名（或配合 cert-manager 的 annotations 自动签发）。留空 = 只走 HTTP。
+  tlsSecretName: ""
+
+# 产物文件网关（一个很小的 nginx）：把 /p/<id>/<path> 转成对象存储里 sites/<id>/<path> 的匿名只读请求。
+# ingress.enabled=false 且你自己的反向代理已经做了这件事时可以关掉。
+filesGateway:
+  enabled: true
+  image: nginxinc/nginx-unprivileged:1.27-alpine
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+# ---------------------------------------------------------------- 模型
+llm:
+  baseUrl: ""                      # 例如 https://your-gateway.example/v1
+  model: deepseek-v4.1-flash-eco
+  maxOutputTokens: "32768"
+  # 二选一：
+  #   - existingSecret：你自己建的 Secret 名（键 LLM_API_KEY，可选 LLM_BASE_URL）。默认 fcloud-llm。
+  #   - apiKey：直接填，chart 会建 Secret fcloud-llm（会进 Helm release 记录，不如上一种安全）。
+  existingSecret: fcloud-llm
+  apiKey: ""
+
+# ---------------------------------------------------------------- 密码
+secrets:
+  # true：首次安装自动生成数据库 / Redis / RabbitMQ / 对象存储的随机密码，
+  #       之后升级会读回集群里已有的值，不会变（helm lookup）。
+  # false：用你自己提前建好的同名 Secret（mysql-credentials / redis-credentials /
+  #       rabbitmq-credentials / s3-credentials / fcloud-app，格式见 k8s/README.md）。
+  create: true
+
+# ---------------------------------------------------------------- 容量（按机器大小调）
+# 默认值对应线上：2 核 / 4G 单节点，14 个沙箱。更大的机器按 docs/SELF-HOSTING.md 的表放大。
+sandbox:
+  # 沙箱单独一个命名空间（PodSecurity restricted + 网络隔离）
+  namespace: fcloud-sandbox
+  createNamespace: true
+  # 沙箱镜像：带 LibreOffice / Chromium / 中文字体，约 2.4GB。必须钉死版本。
+  image: ghcr.io/seaninai/fcloud-sandbox:2415336420b07925f52d6c70f688755418a50fbe
+  imagePullSecret: ""              # 镜像是公开的，一般不需要
+  # 在每个节点常驻一个用同一镜像的空 Pod，避免第一批任务冷拉镜像超时
+  prepull: true
+  quota:
+    pods: "14"
+    requestsCpu: "1500m"
+    requestsMemory: 1024Mi
+    limitsCpu: "9000m"
+    limitsMemory: 9216Mi
+  limitRange:
+    defaultCpu: "500m"
+    defaultMemory: 512Mi
+    defaultRequestCpu: "25m"
+    defaultRequestMemory: 64Mi
+    maxCpu: "1500m"
+    maxMemory: 1536Mi
+  # 沙箱出网额外禁止的网段（私有网段 / 元数据地址已经默认禁止）。
+  # 强烈建议把节点自己的公网 IP 加进来，例如 ["203.0.113.10/32"]。
+  egressDenyExtra: []
+
+# ---------------------------------------------------------------- api / worker 的配置（ConfigMap fcloud-config）
+# 这里是除了上面已经单独列出的项（模型、沙箱镜像、文件地址）以外的全部配置，原样写进 ConfigMap。
+# 每一项的含义和取值依据见 k8s/20-app-config.yaml 里的注释。
+config:
+  NODE_ENV: production
+  PORT: "8000"
+  # Ingress 走 HTTPS 时保持 true；只用 HTTP 测试时改 false，否则登录 Cookie 不生效
+  COOKIE_SECURE: "true"
+  # 只信任这些来源写的 X-Forwarded-For。k3s 的 Pod 网段默认 10.42.0.0/16（Traefik 在里面）。
+  TRUST_PROXY: "10.42.0.0/16"
+  S3_ENDPOINT: http://s3:9000
+  S3_REGION: us-east-1
+  SANDBOX_DRIVER: k8s
+  SANDBOX_IMAGE_PULL_TIMEOUT_MS: "900000"
+  SANDBOX_PULL_NOTICE_EVERY_MS: "30000"
+  # 必须 ≤ sandbox.quota.pods
+  WORKER_PREFETCH: "14"
+  # 模型套餐的并发上限；对话预留几个
+  LLM_CONCURRENCY_TOTAL: "10"
+  LLM_CONCURRENCY_RESERVED_INTERACTIVE: "2"
+  LLM_RELEASE_HOLD_MS: "2500"
+  DAILY_TOKEN_BUDGET_PER_USER: "300000000"
+  DAILY_TOKEN_BUDGET: "1000000000"
+  # 重活令牌：按内存计份，1 份 ≈ 256Mi
+  HEAVY_TOKEN_ENABLED: "true"
+  HEAVY_TOKENS_TOTAL: "6"
+  HEAVY_WEIGHT_VERIFY_BROWSER: "1"
+  HEAVY_WEIGHT_VERIFY_DOCUMENT: "1"
+  HEAVY_WEIGHT_RENDER_VIDEO: "3"
+  HEAVY_WEIGHT_PREVIEW_VIDEO: "3"
+  HEAVY_WEIGHT_EXEC_BUILD: "1"
+
+# FILES_BASE_URL 默认由 ingress.filesHost 推出（https://<filesHost>/p）。不用 Ingress 时在这里写死。
+filesBaseUrl: ""
+
+# ---------------------------------------------------------------- 应用
+api:
+  replicas: 1
+  # 固定 ClusterIP（只有集群外反向代理按 IP 转发时才需要；留空 = 自动分配）
+  clusterIP: ""
+  resources:
+    requests: { cpu: 200m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  migrateResources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  # 管理后台「系统」页要读节点 / Pod 资源（只读）。关掉后那一页显示不出数据。
+  clusterMonitorRbac: true
+
+worker:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+
+web:
+  replicas: 1
+  clusterIP: ""
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+# ---------------------------------------------------------------- 数据服务（单实例）
+# storageClass 留空 = 用集群默认（k3s 是 local-path，即本机硬盘）。
+# 注意：StatefulSet 的硬盘配置装好后不能再改，改 size / storageClass 需要迁移数据。
+mysql:
+  image: mysql:8.4
+  storageClass: ""
+  size: 5Gi
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { cpu: "1", memory: 640Mi }
+  # 4G 内存的小机器把默认值都调小；内存大时可以调大 innodb_buffer_pool_size
+  config: |
+    [mysqld]
+    # 4G 内存的小机器：把默认值都调小
+    innodb_buffer_pool_size = 128M
+    innodb_log_buffer_size = 8M
+    performance_schema = OFF
+    max_connections = 100
+    skip-name-resolve
+    character-set-server = utf8mb4
+    collation-server = utf8mb4_0900_ai_ci
+    default-time-zone = '+00:00'
+
+redis:
+  image: redis:7.4
+  storageClass: ""
+  size: 1Gi
+  maxmemory: 96mb
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 160Mi }
+
+rabbitmq:
+  image: rabbitmq:4.1-management
+  storageClass: ""
+  size: 1Gi
+  memoryHighWatermark: 256MiB
+  diskFreeLimit: 1GB
+  resources:
+    requests: { cpu: 300m, memory: 256Mi }
+    limits: { cpu: "1", memory: 448Mi }
+
+objstore:
+  image: rustfs/rustfs:1.0.7
+  storageClass: ""
+  size: 20Gi
+  clusterIP: ""
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 384Mi }
+  # 安装 / 升级后跑一次：建桶、sites 匿名只读、uploads 的 CORS（幂等）
+  initJob: true
+  initImage: amazon/aws-cli:2.22.35

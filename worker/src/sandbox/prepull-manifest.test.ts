@@ -13,4 +13,19 @@ describe('沙箱镜像预拉清单', () => {
     expect(configured).toMatch(/:[0-9a-f]{40}$/);
     expect(prepulled).toBe(configured);
   });
+
+  it('Helm chart 默认的沙箱镜像也是同一个（3.14.0 起线上用 chart 部署）', () => {
+    const values = readFileSync(fileURLToPath(new URL('../../../charts/fcloud/values.yaml', import.meta.url)), 'utf8');
+    const sandboxBlock = values.slice(values.indexOf('\nsandbox:'));
+    const chartImage = /^\s+image:\s*(\S+)/m.exec(sandboxBlock)?.[1];
+    const configured = /^\s*SANDBOX_IMAGE:\s*(\S+)/m.exec(k8s('20-app-config.yaml'))?.[1];
+    expect(chartImage).toBe(configured);
+  });
+
+  it('Chart 版本跟应用版本一致', () => {
+    const chart = readFileSync(fileURLToPath(new URL('../../../charts/fcloud/Chart.yaml', import.meta.url)), 'utf8');
+    const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../../../package.json', import.meta.url)), 'utf8')) as { version: string };
+    expect(/^version:\s*(\S+)/m.exec(chart)?.[1]).toBe(pkg.version);
+    expect(/^appVersion:\s*"?([^"\s]+)/m.exec(chart)?.[1]).toBe(pkg.version);
+  });
 });

@@ -1,5 +1,8 @@
 # k8s 部署清单（生产节点，k3s）
 
+> **3.14.0 起，核心部署改用 Helm chart [`charts/fcloud`](../charts/fcloud)**（自己部署见 [`docs/SELF-HOSTING.md`](../docs/SELF-HOSTING.md)；我们线上用 `charts/fcloud/examples/host-nginx.yaml` 那种配置）。
+> 下面这些清单保留作参考和「每一项为什么这么配」的注释；监控、备份、告警仍按本文单独部署。
+
 按文件名顺序 `kubectl apply`。只由维护者操作。
 
 | 文件 | 内容 |

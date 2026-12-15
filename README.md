@@ -91,6 +91,10 @@ flowchart LR
 
 Design notes: [`docs/DESIGN.md`](docs/DESIGN.md) · API contracts: [`docs/CONTRACTS.md`](docs/CONTRACTS.md) · How the capacity was sized: [`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md)
 
+## 🛳️ Self-hosting
+
+fcloud ships as a Helm chart ([`charts/fcloud`](charts/fcloud)). On a fresh k3s server it is one `helm install`: random credentials, Ingress, migrations and sandbox isolation are set up for you. See [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) for the steps and a sizing table.
+
 ## 🚀 Local development
 
 Requirements: **Node.js ≥ 22**, **Docker**.
@@ -133,6 +137,7 @@ This project is built by several AI coding agents working like a team — issues
 |---|---|
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Architecture and decisions |
 | [`docs/CONTRACTS.md`](docs/CONTRACTS.md) | API, queue and event contracts |
+| [`docs/SELF-HOSTING.md`](docs/SELF-HOSTING.md) | Install on your own k3s server with Helm; sizing table |
 | [`docs/CAPACITY-JOURNEY.md`](docs/CAPACITY-JOURNEY.md) | From 2 to 6 concurrent sandboxes: measurements and reasoning |
 | [`docs/OPTIMIZATION-NOTES.en.md`](docs/OPTIMIZATION-NOTES.en.md) | Optimization log: each change with symptom, root cause, fix and before/after numbers |
 | [`docs/STRESS-PLAN.md`](docs/STRESS-PLAN.md) | Load-test plan and safety rails |

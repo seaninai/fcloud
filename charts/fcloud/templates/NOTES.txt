@@ -1,0 +1,20 @@
+fcloud {{ .Chart.AppVersion }} 已安装到命名空间 {{ .Release.Namespace }}（沙箱在 {{ .Values.sandbox.namespace }}）。
+
+1. 等所有 Pod 就绪（第一次要拉约 2.4GB 的沙箱镜像，可能要几分钟）：
+     kubectl -n {{ .Release.Namespace }} get pods -w
+
+{{- if not .Values.llm.apiKey }}
+
+2. 还没给模型密钥：worker 会每分钟打一行「缺少大模型配置」，不领任务。建好后自动生效（重启 worker）：
+     kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.llm.existingSecret | default "fcloud-llm" }} --from-literal=LLM_API_KEY=<你的密钥>
+     kubectl -n {{ .Release.Namespace }} rollout restart deploy/worker deploy/api
+{{- end }}
+
+3. 创建第一个管理员（随机密码只打印这一次，登录后自己改）：
+     kubectl -n {{ .Release.Namespace }} exec deploy/api -- node api/dist/create-admin.js you@example.com
+
+{{- if .Values.ingress.enabled }}
+
+4. 打开 {{ ternary "https" "http" (ne .Values.ingress.tlsSecretName "") }}://{{ .Values.ingress.appHost }}/
+   产物文件地址：{{ include "fcloud.filesBaseUrl" . | trim }}/<任务id>/
+{{- end }}

@@ -1,0 +1,48 @@
+{{- if .Values.ingress.enabled }}
+{{- $ns := include "fcloud.ns" . -}}
+# 对外入口：k8s 标准 Ingress（k3s 自带 Traefik）。
+#   appHost：/api、/healthz → api；其他 → web
+#   filesHost：全部 → files-gateway
+# 进度推送（/api/tasks/<id>/events）是 SSE 长连接；Traefik 默认不缓冲、不限读超时，不用额外配置。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fcloud
+  namespace: {{ $ns }}
+  labels:
+    {{- include "fcloud.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ $.Values.ingress.appHost | quote }}, {{ $.Values.ingress.filesHost | quote }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.appHost | quote }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: api, port: { number: 8000 } } }
+          - path: /healthz
+            pathType: Exact
+            backend: { service: { name: api, port: { number: 8000 } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web, port: { number: 8080 } } }
+    {{- if .Values.filesGateway.enabled }}
+    - host: {{ .Values.ingress.filesHost | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: files-gateway, port: { number: 8080 } } }
+    {{- end }}
+{{- end }}
