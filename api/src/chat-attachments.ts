@@ -9,7 +9,7 @@
 // 安全 / 边界：
 //   - 别人的 id、不存在的 id：直接跳过（不泄露存在性；提交时 assertUploadsOwned 已挡第一道）；
 //   - 签名 URL **不进日志**（这里只记张数 / 跳过数）；消息库也只存 uploadIds；
-//   - 最多 8 张（与 `LIMITS.maxUploadsPerMessage` 一致）；超出时给模型一句说明，不静默裁掉；
+//   - 最多 8 张（CHAT_MAX_IMAGES）；超出时给模型一句说明，不静默裁掉；
 //   - 没配 S3（signer = null）时不崩：只走文字，并告诉模型附件没提供；
 //   - 3.7.0：文档（txt/md/csv/json/pdf/docx/xlsx/pptx/zip 列表）转成文字一起给模型（file-text.ts）；
 //     旧版 doc/xls/ppt、音视频、超大文件仍然读不到，如实告诉模型，不假装读到了内容。
@@ -67,8 +67,8 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** 一条消息最多给模型看几张图（产品上限，与附件数上限同一个值）。 */
-export const CHAT_MAX_IMAGES = LIMITS.maxUploadsPerMessage;
+/** 一条消息最多给模型看几张图（3.14.2 起与附件数上限分开：附件可到 15 个，图片仍只给 8 张，控制请求体大小）。 */
+export const CHAT_MAX_IMAGES = 8;
 
 /**
  * 能直接作为 OpenAI `image_url` 的 MIME 白名单。

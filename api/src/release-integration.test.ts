@@ -49,7 +49,9 @@ describe('2026-12 release 整合不变量', () => {
   });
 
   it('shared 同时保留附件上限、turn-active key 与 TTL', () => {
-    expect(LIMITS.maxUploadsPerMessage).toBe(8);
+    expect(LIMITS.maxUploadsPerMessage).toBe(15);
+    expect(LIMITS.uploadsTotalMaxBytes).toBe(200 * 1024 * 1024);
+    expect(LIMITS.maxDeliverableFiles).toBe(8);
     expect(REDIS_KEYS.turnActive('c1')).toBe('turn-active:c1');
     expect(LIMITS.turnActiveTtlSeconds).toBe(2 * 3600);
   });

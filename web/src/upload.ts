@@ -13,6 +13,8 @@ import type { MessageKey } from './i18n.js';
 export const MAX_ATTACHMENTS = LIMITS.maxUploadsPerMessage;
 /** 单个文件上限（50MB，与 api 一致；预签名 PUT 直传，不经 api）。 */
 export const MAX_UPLOAD_BYTES = LIMITS.uploadMaxBytes;
+/** 一条消息所有附件加起来的上限（200MB，与 api 一致）。 */
+export const MAX_UPLOAD_TOTAL_BYTES = LIMITS.uploadsTotalMaxBytes;
 
 /** POST /api/uploads 的返回（CONTRACTS §7）。 */
 export interface UploadTarget {

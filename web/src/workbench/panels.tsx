@@ -7,7 +7,7 @@ import {
   FilePlus, FolderOpen, Globe, History, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
-import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
+import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
 import type { UploadedAttachment } from '../upload.js';
 import { renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, recentTemplates, rememberTemplate, searchTemplates, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
@@ -627,6 +627,13 @@ export function shortError(message: string): string {
   return text.length > 80 ? `${text.slice(0, 78)}…` : text;
 }
 
+/** 对话里的工具名 → 给人看的名字（3.14.2：以前直接显示 remember / forget）。 */
+const CHAT_TOOL_LABELS: Record<string, Record<Lang, string>> = {
+  remember: { zh: '记住', en: 'Remembered' },
+  forget: { zh: '忘掉', en: 'Forgot' },
+  search_past_chats: { zh: '搜索过往对话', en: 'Searched past chats' },
+};
+
 const THINKING = /^第 \d+ 轮：思考中$/;
 const CALLING = /^调用工具 /;
 const WRITING = /^生成工具调用 /;
@@ -700,14 +707,17 @@ function buildEntries(events: readonly (ProgressEvent | TurnToolEvent)[], lang: 
       const look = toolLook(name);
       const targetInfo = toolTarget(name, summary, target);
       const meta = [targetInfo.extra, durationMs > 0 ? fmtToolMs(durationMs) : ''].filter(Boolean).join(' · ');
-      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: 'turnId' in event ? localizeServerText(name, lang) : look.label, ok, ...(meta ? { meta: `· ${meta}` } : {}) };
+      const chatLabel = 'turnId' in event ? CHAT_TOOL_LABELS[name]?.[lang] : undefined;
+      const base = { key: `t${event.seq}`, kind: 'tool' as const, icon: look.icon, label: chatLabel ?? ('turnId' in event ? localizeServerText(name, lang) : look.label), ok, ...(meta ? { meta: `· ${meta}` } : {}) };
       const looksLikePath = /[/\.]/.test(targetInfo.value) && !/\s/.test(targetInfo.value);
-      const full = looksLikePath && ok ? undefined : `${name}\n${summary}`;
+      // 3.14.2：展开内容和这一行显示的一模一样（例如对话里的 remember），就不给展开。
+      const shownAgain = summary.trim() === name || summary.trim() === `${name} ${targetInfo.value}`.trim();
+      const full = (looksLikePath || shownAgain) && ok ? undefined : `${name}\n${summary}`;
       if (look.kind === 'file' && looksLikePath) {
         const { file, dir } = splitPath(targetInfo.value);
         out.push({ ...base, file, dir, ...(full ? { full } : {}) });
       } else {
-        out.push({ ...base, detail: targetInfo.value || summary, mono: look.kind === 'cmd', ...(full ? { full } : {}) });
+        out.push({ ...base, detail: chatLabel ? localizeServerText(targetInfo.value || summary, lang) : (targetInfo.value || summary), mono: look.kind === 'cmd', ...(full ? { full } : {}) });
       }
       continue;
     }
@@ -1612,7 +1622,7 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
       setAttachments((current) => current.map((item) => item.id === id ? {
         ...item, status: 'error', errorKey,
         // 类型 / 体积问题重试也没用，只提供移除
-        retryable: errorKey !== 'attach.unsupported' && errorKey !== 'attach.tooLarge',
+        retryable: errorKey !== 'attach.unsupported' && errorKey !== 'attach.tooLarge' && errorKey !== 'attach.totalTooLarge',
       } : item));
     }
   }
@@ -1627,11 +1637,16 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
     const accepted = room > 0 ? list.slice(0, room) : [];
     const drafts: DraftAttachment[] = [];
     const toUpload: Array<{ id: string; file: File }> = [];
+    // 3.14.2：一条消息的附件加起来不超过 MAX_UPLOAD_TOTAL_BYTES（已经失败的不算）。
+    let total = attachmentsRef.current.filter((a) => a.status !== 'error').reduce((sum, a) => sum + a.size, 0);
     for (const file of accepted) {
       nextId.current += 1;
       const id = `att-${nextId.current}`;
       const contentType = contentTypeForFile(file);
-      const tooLarge = file.size > MAX_UPLOAD_BYTES;
+      const singleTooLarge = file.size > MAX_UPLOAD_BYTES;
+      const totalTooLarge = !singleTooLarge && total + file.size > MAX_UPLOAD_TOTAL_BYTES;
+      const tooLarge = singleTooLarge || totalTooLarge;
+      if (!tooLarge) total += file.size;
       let preview: string | undefined;
       if (isImageType(contentType) && typeof URL.createObjectURL === 'function') {
         preview = URL.createObjectURL(file);
@@ -1645,8 +1660,8 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
         status: tooLarge ? 'error' : 'uploading',
         ...(preview ? { preview } : {}),
         ...(tooLarge ? {
-          errorKey: 'attach.tooLarge' as const,
-          errorVars: { n: MAX_UPLOAD_BYTES / 1024 / 1024 },
+          errorKey: totalTooLarge ? 'attach.totalTooLarge' as const : 'attach.tooLarge' as const,
+          errorVars: { n: (totalTooLarge ? MAX_UPLOAD_TOTAL_BYTES : MAX_UPLOAD_BYTES) / 1024 / 1024 },
           retryable: false,
         } : {}),
       };

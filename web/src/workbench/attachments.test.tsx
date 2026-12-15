@@ -61,12 +61,24 @@ afterEach(() => {
 });
 
 describe('Composer 附件', () => {
-  it('一次最多 8 个：第 9 个被拒并给明确提示', async () => {
+  it('一次最多 15 个：第 16 个被拒并给明确提示', async () => {
     const { container } = renderComposer();
-    pickFiles(container, Array.from({ length: 9 }, (_, i) => image(`shot-${i}.png`)));
-    await waitFor(() => expect(container.querySelectorAll('.wb-att').length).toBe(8));
-    expect(screen.getByRole('alert').textContent).toContain('最多 8 个附件');
+    pickFiles(container, Array.from({ length: 16 }, (_, i) => image(`shot-${i}.png`)));
+    await waitFor(() => expect(container.querySelectorAll('.wb-att').length).toBe(15));
+    expect(screen.getByRole('alert').textContent).toContain('最多 15 个附件');
     expect((screen.getByLabelText('添加文件') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('加起来超过 200MB：超出的那个标错误、不上传（3.14.2）', async () => {
+    const { container } = renderComposer();
+    const big = (name: string): File => {
+      const file = new File([new Uint8Array(4)], name, { type: 'application/pdf' });
+      Object.defineProperty(file, 'size', { value: 45 * 1024 * 1024 });
+      return file;
+    };
+    pickFiles(container, Array.from({ length: 5 }, (_, i) => big(`doc-${i}.pdf`)));
+    await waitFor(() => expect(container.querySelectorAll('.wb-att').length).toBe(5));
+    await waitFor(() => expect(container.textContent).toContain('附件加起来太大，一次最多 200MB'));
   });
 
   it('每个附件显示文件名 + 大小，点 X 删除', async () => {

@@ -350,6 +350,12 @@ export async function runMemoryTool(
 const CREDENTIAL_PARAM = /^(?:x-amz-|x-goog-)|^(?:auth(?:orization)?|code|credential|client[_-]?(?:assertion|secret)|(?:api|access|secret)[_-]?key|jwt|sig(?:nature)?|key|password|secret|(?:(?:access|refresh|id|session)[_-]?)?token)$/i;
 
 /** 工具历史会跨刷新保留，遇到凭据或敏感值时整条参数省略。 */
+/** 记忆工具在过程里显示的结果（固定文案，不含主题 / 内容）。 */
+export const MEMORY_TOOL_OUTCOME = {
+  remember: { ok: '已记住 1 条（可在设置 → 记忆里查看）', fail: '没有记录' },
+  forget: { ok: '已删除', fail: '没有找到要删的记忆' },
+} as const;
+
 function toolEventTarget(name: ToolName, target: string | undefined): string | undefined {
   if (!target || detectSensitive(target) || /\bBearer\s+\S+/i.test(target)) return undefined;
   const urls = name === 'web_fetch' ? [target] : target.match(/https?:\/\/[^\s]+/gi) ?? [];
@@ -382,9 +388,9 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
   let assistantWriteStarted = false;
 
   async function runTimedTool<T extends { ok: boolean }>(
-    name: ToolName, rawTarget: string | undefined, run: () => Promise<T>,
+    name: ToolName, rawTarget: string | undefined, run: () => Promise<T>, outcome?: (ok: boolean) => string,
   ): Promise<T> {
-    const target = toolEventTarget(name, rawTarget);
+    let target = toolEventTarget(name, rawTarget);
     const started = Date.now();
     let ok = false;
     try {
@@ -392,6 +398,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       ok = result.ok;
       return result;
     } finally {
+      if (outcome) target = outcome(ok);
       // 发事件失败不能影响工具结果：finally 里抛出会覆盖 try 的 return，异常冒泡到下面的
       // catch 会把整轮判 failed —— 工具明明成功了，用户却看到「回复失败」。
       // Redis 抖动（连接重置）是真实发生过的，这里只降级成一条 warn。
@@ -511,12 +518,17 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
             }));
           }
           const target = call.name === 'search_past_chats' ? call.call.query : undefined;
+          // 3.14.2：remember / forget 的事件只写结果（「已记住 1 条」），不写主题和内容：
+          // 事件会存进消息历史，记忆内容只在设置 → 记忆里看。以前只写工具名，界面上显示成「remember remember」。
+          const outcome = call.name === 'remember' || call.name === 'forget'
+            ? (ok: boolean): string => MEMORY_TOOL_OUTCOME[call.name as 'remember' | 'forget'][ok ? 'ok' : 'fail']
+            : undefined;
           return runTimedTool(call.name, target, () => runMemoryTool(
             opts.mysql,
             { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
             call,
             log,
-          ));
+          ), outcome);
         },
         onSources: (next) => {
           sources = next;

@@ -10,9 +10,28 @@
 //   - 「全部下载」用的 zip（不压缩的 STORE 格式：docx / xlsx 本身已经是压缩包）。
 import type { BrowserVerifyReport, VerifyCheck, ViewportReport } from '../verify/report.js';
 import { summarize } from '../verify/report.js';
+import { LIMITS } from '@fcloud/shared';
 
-/** FinalCheck 最多逐个验收几个文件（每个 3–15 秒，走重活队列）。 */
-export const MAX_VERIFY_FILES = 8;
+/**
+ * FinalCheck 最多逐个验收几个文件（每个 3–15 秒，走重活队列）。
+ * 3.14.2：和「一个任务最多交付几个文件」统一成同一个数（LIMITS.maxDeliverableFiles）。
+ */
+export const MAX_VERIFY_FILES = LIMITS.maxDeliverableFiles;
+
+/**
+ * 交付文件超过 MAX_VERIFY_FILES 时追加的一条说明（通过项，不判失败）：
+ * 多出来的文件照常给用户下载，但要明说「没有逐个验收」，不能让人以为全部验过。
+ */
+export function unverifiedFilesCheck(all: readonly string[], verified: number): VerifyCheck | undefined {
+  const rest = all.slice(verified);
+  if (!rest.length) return undefined;
+  const names = rest.slice(0, 3).join('、') + (rest.length > 3 ? ` 等 ${rest.length} 个` : '');
+  return {
+    name: 'verify.files.unverified',
+    ok: true,
+    detail: `另有 ${rest.length} 个文件没有逐个验收（每个任务最多验收 ${verified} 个）：${names}`,
+  };
+}
 /** 「全部下载」打包的总大小上限：超过就不打包（只给单个下载）。 */
 export const MAX_ZIP_BYTES = 200 * 1024 * 1024;
 /** 打包文件在产物里的位置（__checks 前缀，避免和 agent 的 dist 文件重名）。 */

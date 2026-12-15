@@ -130,10 +130,17 @@ export const LIMITS = {
   logTextMax: 2000,
   uploadMaxBytes: 50 * 1024 * 1024,
   /**
-   * 一条消息最多带几个附件（2026-12 上传功能）。api 提交时校验，web 输入框按同一个数限制。
-   * 放 shared 是为了两边不会各写一个 8 然后漂移。
+   * 一条消息最多带几个附件（2026-12 上传功能；3.14.2 从 8 调到 15）。api 提交时校验，web 输入框按同一个数限制。
+   * 放 shared 是为了两边不会各写一个数然后漂移。
    */
-  maxUploadsPerMessage: 8,
+  maxUploadsPerMessage: 15,
+  /** 一条消息所有附件加起来的大小上限（3.14.2）。单个文件仍是 uploadMaxBytes。 */
+  uploadsTotalMaxBytes: 200 * 1024 * 1024,
+  /**
+   * 一个任务最多交付 / 逐个验收几个文件（3.14.2）。提示词告诉 agent 不超过这个数；
+   * 万一超过，多出来的照常给用户下载，但验收报告里会写明「没有逐个验收」。
+   */
+  maxDeliverableFiles: 8,
   /**
    * `turn-active:<conversationId>` 的 TTL（秒）：2 小时。
    * 正常结束会主动删除；这只是 api 崩溃 / Redis 连接中断时的兜底，
