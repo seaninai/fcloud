@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 3.12.0 — 2026-12-15
+
+### 中文
+- **长任务不再「白跑」**：线上一份长计算书（Word）跑满 15 分钟，产物目录里 0 个文件，收尾请求被跳过，16 分钟的活全丢了。排查发现每轮先思考 2–4 分钟、只发一个小探查命令，而这一轮的思考不会带到下一轮，下一轮又重新构思整本文档。现在：
+  - **按已用时长提醒**：用掉 40% 还没有产物，要求下一轮先生成第一版（未写完的章节标「待补充」）；用掉 75% 时要求收尾，没产物就必须马上生成。
+  - **抢救阶段**：到了时长或轮数上限、产物还不存在时，再给 4 分钟（最多 4 轮、带工具），只做一件事：把已有内容生成成文件。
+  - **单次请求硬截止**：模型请求超过时长上限 2 分钟仍没返回就中止，不会再无限拖长。
+  - **断了能接着做**：没有产物、验收没过时也保存工作区并写交接摘要（停止原因、已有文件、最后几步操作、最后一轮思路），失败提示改成「进度已保存，回复『继续』会从断点接着做」；下一次任务从已有文件继续，不从头开始。
+  - **执行中定期保存检查点**（每 3 分钟、有改动时）：worker 重启或 Pod 丢失后，broker 重投接管会从最近的检查点恢复，并提示 agent 在已有文件上接着做。
+- Word 提示词增加「长文档先出第一版、再分节补充」的写法，不再用一串 `node -e` 探查 docx 库的 API。
+- 修正 package-lock.json 里 std-env 被版本替换误改的版本号。
+
+### English
+- **Long tasks no longer end with nothing to show**: in production, a long calculation report (Word) ran for the full 15 minutes and ended with 0 files in the output folder; the wrap-up request was skipped and 16 minutes of work were lost. Each turn spent 2–4 minutes thinking and then sent one small probing command, and since a turn's reasoning is not carried into the next turn, the next turn planned the whole document again. Now:
+  - **Time-based reminders**: if nothing has been produced after 40% of the time budget, the agent is told to generate a first version on the next turn (unfinished sections marked "to be completed"); at 75% it is told to wrap up, or to generate the file right away if there is still none.
+  - **Rescue phase**: when the time or turn limit is reached and there is still no deliverable, the agent gets 4 more minutes (up to 4 turns, with tools) to do one thing only: turn what it already has into the file.
+  - **Hard deadline per request**: a model request that is still running 2 minutes past the time limit is aborted, so a task can no longer overrun indefinitely.
+  - **Resume after an interruption**: when there is no deliverable, or verification fails, the workspace is still saved and a handoff note is written (stop reason, existing files, last steps, last reasoning). The failure message now says the progress was saved and that replying "继续" (continue) resumes from where it stopped; the next task continues from the existing files instead of starting over.
+  - **Periodic checkpoints during a task** (every 3 minutes when files changed): after a worker restart or pod loss, the broker redelivery resumes from the latest checkpoint and tells the agent to continue from the existing files.
+- The Word prompt now describes how to build long documents: first version early, then section by section, without probing the docx library's API with a series of `node -e` commands.
+- Fixed the std-env version in package-lock.json that an earlier version bump had overwritten by mistake.
+
 ## 3.11.1 — 2026-12-15
 
 ### 中文

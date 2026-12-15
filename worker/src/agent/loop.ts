@@ -8,7 +8,7 @@ import type { ProgressEvent, Sandbox, SandboxProfile, TaskType } from '@fcloud/s
 import { findTool, TOOL_SCHEMAS, type AgentTool, type ToolContext } from '../tools/index.js';
 import type { ChatMessage, LLMClient, TokenUsage, ToolCall, UserContentPart } from '../llm/types.js';
 import { compactThreshold, compactZone, estimateMessagesTokens, microcompact } from './compact.js';
-import { extractHandoff, renderHandoffContext, renderNotesContext } from './notes.js';
+import { clampHandoff, extractHandoff, renderHandoffContext, renderNotesContext } from './notes.js';
 import { BUDGET_STOP_TEXT, FINAL_TURN_INSTRUCTION, systemPromptForTask } from './prompts.js';
 
 /**
@@ -75,6 +75,32 @@ export interface RunAgentOptions {
   softTurnLimit?: number;
   /** 单任务总时长上限（毫秒），0 = 不限；超时以 duration-budget 收尾。 */
   maxDurationMs?: number;
+  /**
+   * 3.12.0：判断产物目录里有没有「该交付的东西」（docx 要 .docx、site 要 index.html…）。
+   * 由 lifecycle 按任务类型传入；不传时下面三项时间相关的保护（先出第一版提醒、到点收尾提醒、
+   * 抢救阶段）都不生效，行为与 3.11 一致。
+   */
+  hasDeliverable?: (files: string[]) => boolean;
+  /**
+   * 3.12.0 抢救阶段（毫秒，0 = 关闭）：到了时长 / 轮数上限、产物目录里却还没有可交付的文件时，
+   * 再给这么长时间（最多 RESCUE_MAX_TURNS 轮、带工具），只做一件事：把已有内容生成成文件交付。
+   */
+  rescueMs?: number;
+  /**
+   * 3.12.0：进行中的单次模型请求最多可以超出时长上限多久（毫秒），超过就中止这次请求、按超时收尾。
+   * 以前没有这层保护：最后一轮开始时还没到 15 分钟，模型思考了 4 分钟，整体拖到 16 分钟。
+   */
+  callGraceMs?: number;
+  /**
+   * 3.12.0 检查点：工作区有改动且距上次检查点超过 checkpointEveryMs 时，在两轮之间调用一次
+   * （lifecycle 用它把工作区源码归档到 src 桶）。worker 崩溃 / Pod 被删后由 broker 重投接管时，
+   * 恢复出来的就是最近一次检查点，而不是任务开始前的样子。实现方保证不抛（抛了也只记日志）。
+   */
+  onCheckpoint?: () => Promise<void>;
+  /** 检查点最小间隔（毫秒），默认 CHECKPOINT_EVERY_MS。 */
+  checkpointEveryMs?: number;
+  /** 时钟（单测注入），默认 Date.now。 */
+  now?: () => number;
   /** 上下文窗口（估算压缩阈值用），默认 200000。 */
   contextWindow?: number;
   /** 模型单次输出上限（决定压缩阈值里的输出预留），默认 8192。 */
@@ -107,6 +133,8 @@ export interface RunAgentResult {
   handoff?: string;
   /** 保留字段（当前总为空）：基础设施异常按审查意见 #6 直接抛出，不在这里吞。 */
   error?: string;
+  /** 3.12.0：是否进过抢救阶段（到点时还没有可交付的产物）。 */
+  rescued?: boolean;
 }
 
 const DEFAULT_MAX_TURNS = 60;
@@ -150,6 +178,49 @@ export const SOFT_LIMIT_INSTRUCTION =
   '不要再做版式微调 / 不要反复数页数，直接输出最终结论（纯文字，不再调用工具）。' +
   '如果产物还不存在，只用 1 轮把文件生成出来，然后立即收尾。';
 const DEFAULT_MAX_TOKENS = 1_000_000;
+
+/**
+ * 3.12.0 时间感知（2026-12-15 线上事故：一份长计算书 docx 跑满 15 分钟，dist 里 0 个文件）。
+ *
+ * 事故任务的 9 轮里，第 5–9 轮每轮都先**思考 129–233 秒**，然后只发一个很小的探查命令
+ * （查字体、查 docx 的 API）；思考内容不会带到下一轮，于是下一轮又从头构思整本文档。
+ * 思考合计 916 秒，占 967 秒墙钟的 95%，生成脚本一次都没写出来。
+ *
+ * 所以按「已用时长」给模型两次提醒（只在传了 hasDeliverable、且设了时长上限时生效）：
+ *   - 用掉 FIRST_DRAFT_AT（40%）还没有产物 → 要求下一轮就生成第一版（内容不全也行）；
+ *   - 用掉 WRAP_UP_AT（75%）→ 有产物就收尾；没有就必须马上生成。
+ */
+export const FIRST_DRAFT_AT = 0.4;
+export const WRAP_UP_AT = 0.75;
+/** 抢救阶段最多几轮。 */
+export const RESCUE_MAX_TURNS = 4;
+/** 单次模型请求超出时长上限的宽限（见 RunAgentOptions.callGraceMs）。 */
+export const CALL_GRACE_MS = 2 * 60_000;
+/** 检查点最小间隔。 */
+export const CHECKPOINT_EVERY_MS = 3 * 60_000;
+
+const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
+
+/** 用掉 40% 时长还没有产物时追加的指令。 */
+export function firstDraftInstruction(elapsedMs: number, totalMs: number): string {
+  return (
+    `[系统] 本任务已用约 ${minutes(elapsedMs)} 分钟（上限约 ${minutes(totalMs)} 分钟），产物目录里还没有可交付的文件。` +
+    '**下一轮就把生成脚本写出来并生成第一版文件**：章节结构写全，没写完的部分先标「待补充」，' +
+    '之后每轮补一两节再重新生成。不要再做探查、不要在一轮里构思全部内容——这一轮的思考不会保留到下一轮。'
+  );
+}
+
+/** 用掉 75% 时长、产物还不存在时追加的指令。 */
+export const TIME_UP_NO_ARTIFACT_INSTRUCTION =
+  '[系统] 时间快到了，产物目录里还没有可交付的文件。**这一轮必须把文件生成出来**：' +
+  '用已经写好的脚本 / 数据直接生成，没完成的章节标「待补充」；生成后用一句话收尾。' +
+  '同时在 `.fcloud/NOTES.md` 的「已知问题与下一步」里写清还缺哪些部分，用户回复「继续」时会接着做。';
+
+/** 抢救阶段的指令（已经到点、产物还不存在）。 */
+export const RESCUE_INSTRUCTION =
+  '[系统] 已到本任务的执行上限，但产物目录里还没有可交付的文件。现在额外给你几分钟、最多 ' +
+  `${RESCUE_MAX_TURNS} 轮，**只做一件事**：把已有的内容生成成文件放进产物目录（不完整也可以，未完成的部分标「待补充」）。` +
+  '不要再扩写、不要做任何检查或美化；生成成功后在 `.fcloud/NOTES.md` 写清还缺什么，然后用一句话收尾。';
 /** 命中前缀缓存的 prompt token 按 0.1 计（比未命中的便宜一个数量级）。 */
 export const CACHED_COST_RATIO = 0.1;
 
@@ -204,6 +275,34 @@ export async function listArtifactFiles(sandbox: Sandbox, dir: string): Promise<
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');
+}
+
+/** 不改动工作区的工具：只跑过这些的一轮不触发检查点。 */
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_dir', 'grep', 'web_search', 'web_fetch', 'view_image', 'review_diff']);
+
+/** 被时限打断时写进交接摘要的那段（3.12.0）：「继续」时下一个任务从这里接上。 */
+export function interruptNote(opts: {
+  stopReason: StopReason;
+  workspaceFiles: string;
+  recentActions: string[];
+  lastThought: string;
+  hasDeliverable: boolean | null;
+}): string {
+  const why = opts.stopReason === 'duration-budget' ? '已到总时长上限'
+    : opts.stopReason === 'max-turns' ? '已到轮数上限' : '已到 token 预算上限';
+  const lines = [
+    '## 上一次执行被时限打断（未完成）',
+    `- 停止原因：${why}；产物目录里${opts.hasDeliverable === true ? '已有可交付文件（可能不完整）' : opts.hasDeliverable === false ? '还没有可交付文件' : '的情况未知'}。`,
+    '- 接着做时：先看下面这些已有文件，在它们的基础上继续，**不要从头重写**；先尽快生成一版产物，再补未完成的部分。',
+  ];
+  if (opts.workspaceFiles.trim()) lines.push('', '### 当时工作区的文件（字节数 路径）', opts.workspaceFiles.trim());
+  if (opts.recentActions.length) lines.push('', '### 最后几步操作', ...opts.recentActions.map((a) => `- ${a}`));
+  const thought = opts.lastThought.trim();
+  if (thought) {
+    const clipped = thought.length > 1500 ? `…${thought.slice(-1500)}` : thought;
+    lines.push('', '### 最后一轮的思路（节选）', clipped);
+  }
+  return lines.join('\n');
 }
 
 /** 思考正文最多带多少字给前端（Redis 进度日志里每条都存着，不能太长）。 */
@@ -323,10 +422,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     contextWindow = 200_000,
     maxOutputTokens = 8_192,
     artifactDir = '/workspace/dist',
+    rescueMs = 0,
+    callGraceMs = CALL_GRACE_MS,
+    checkpointEveryMs = CHECKPOINT_EVERY_MS,
     recordOp,
     withOp,
     log,
   } = options;
+  const now = options.now ?? Date.now;
   // 默认工具清单保持 6 个（issue #114 审查意见：render_video 由调用方按任务类型传，
   // 视频任务用 toolsForTask('video')；不传 tools 的调用方不应该白拿一个视频专用工具）。
   const toolList = tools.length > 0 ? tools : [findTool('read_file')!, findTool('write_file')!, findTool('edit_file')!, findTool('list_dir')!, findTool('grep')!, findTool('exec')!];
@@ -365,7 +468,18 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
 
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
   const threshold = compactThreshold(contextWindow, maxOutputTokens);
-  const startedAt = Date.now();
+  const startedAt = now();
+  /** 时长截止点：抢救阶段会把它往后挪一次。 */
+  let deadlineAt = maxDurationMs > 0 ? startedAt + maxDurationMs : Number.POSITIVE_INFINITY;
+  /** 轮数上限：抢救阶段同样会放宽一次。 */
+  let turnLimit = maxTurns;
+  let rescued = false;
+  let firstDraftNoticeSent = false;
+  /** 交接用：最后一轮的思考全文、最近几步操作。 */
+  let lastThought = '';
+  const recentActions: string[] = [];
+  let lastCheckpointAt = startedAt;
+  let dirtySinceCheckpoint = false;
   let turns = 0;
   let summary = '';
   let stopReason: StopReason = 'max-turns';
@@ -391,12 +505,64 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
 
   /** 预算检查：时长优先（挂死比烧 token 更常见），其次按「成本」而非裸 token。 */
   const budgetStop = (): StopReason | null => {
-    if (maxDurationMs > 0 && Date.now() - startedAt >= maxDurationMs) return 'duration-budget';
+    if (now() >= deadlineAt) return 'duration-budget';
     if (usageCost(usage) >= maxTokens) return 'token-budget';
     return null;
   };
 
-  for (let turn = 1; turn <= maxTurns; turn++) {
+  /** 产物目录里有没有可交付的文件；没传 hasDeliverable 或列目录失败时返回 null（未知）。 */
+  const deliverableNow = async (): Promise<boolean | null> => {
+    if (!options.hasDeliverable) return null;
+    try {
+      return options.hasDeliverable(await listArtifactFiles(sandbox, artifactDir));
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * 3.12.0 抢救：到了时长 / 轮数上限、产物却还不存在 → 再给 rescueMs、最多 RESCUE_MAX_TURNS 轮，
+   * 只要求把已有内容生成成文件。每个任务最多一次；token 超预算不抢救（那是费用闸）。
+   */
+  const tryRescue = async (): Promise<boolean> => {
+    if (rescued || rescueMs <= 0 || !options.hasDeliverable) return false;
+    if (aborted() || canceledNow()) return false;
+    if ((await deliverableNow()) !== false) return false;
+    rescued = true;
+    deadlineAt = now() + rescueMs;
+    turnLimit = turns + RESCUE_MAX_TURNS;
+    messages.push({ role: 'user', content: RESCUE_INSTRUCTION });
+    emit('step', { title: '已到执行上限但还没有产物：抢救一次，先把已有内容生成出来' });
+    log?.(`任务 ${taskId} 到上限时产物目录为空，进入抢救阶段（${Math.round(rescueMs / 1000)}s / ${RESCUE_MAX_TURNS} 轮）`);
+    return true;
+  };
+
+  /**
+   * 带硬截止的模型请求：超过 deadlineAt + callGraceMs 还没返回就中止这次请求。
+   * 返回 null 表示被截止打断（不是基础设施异常，不往上抛）。
+   */
+  const completeWithDeadline = async (
+    req: Parameters<LLMClient['complete']>[0],
+  ): Promise<Awaited<ReturnType<LLMClient['complete']>> | null> => {
+    const hardAt = deadlineAt + callGraceMs;
+    if (!Number.isFinite(hardAt)) return await llm.complete(req);
+    const ctl = new AbortController();
+    let hit = false;
+    const timer = setTimeout(() => {
+      hit = true;
+      ctl.abort(new Error('已超过时长上限'));
+    }, Math.max(0, hardAt - now()));
+    try {
+      return await llm.complete({ ...req, signal: req.signal ? AbortSignal.any([req.signal, ctl.signal]) : ctl.signal });
+    } catch (error) {
+      if (hit && !aborted() && !canceledNow()) return null;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  for (let turn = 1; ; turn++) {
     // 中止优先判定：断线/退出时不写任何终端状态，直接返回 'aborted'
     if (aborted()) {
       stopReason = 'aborted';
@@ -408,10 +574,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       summary = '任务已取消。';
       break;
     }
-    const budget = budgetStop();
+    const budget = turn > turnLimit ? 'max-turns' : budgetStop();
     if (budget) {
-      stopReason = budget;
-      break;
+      if (budget === 'token-budget' || !(await tryRescue())) {
+        stopReason = budget;
+        break;
+      }
     }
     turns = turn;
 
@@ -455,6 +623,23 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       messages.push({ role: 'user', content: SOFT_LIMIT_INSTRUCTION });
       emit('step', { title: `已到建议轮数（${softTurnLimit} 轮），要求收尾` });
     }
+    // 3.12.0：按已用时长提醒（见 FIRST_DRAFT_AT / WRAP_UP_AT 的注释）。抢救阶段有自己的指令，不再叠加。
+    if (maxDurationMs > 0 && options.hasDeliverable && !rescued) {
+      const elapsed = now() - startedAt;
+      if (!firstDraftNoticeSent && elapsed >= maxDurationMs * FIRST_DRAFT_AT) {
+        firstDraftNoticeSent = true;
+        if ((await deliverableNow()) === false) {
+          messages.push({ role: 'user', content: firstDraftInstruction(elapsed, maxDurationMs) });
+          emit('step', { title: '已用时过半仍没有产物，要求先生成第一版' });
+        }
+      }
+      if (!softLimitNoticeSent && elapsed >= maxDurationMs * WRAP_UP_AT) {
+        softLimitNoticeSent = true;
+        const has = await deliverableNow();
+        messages.push({ role: 'user', content: has === false ? TIME_UP_NO_ARTIFACT_INSTRUCTION : SOFT_LIMIT_INSTRUCTION });
+        emit('step', { title: has === false ? '时间快到了，要求马上生成产物' : '时间快到了，要求收尾' });
+      }
+    }
     const thinkStarted = Date.now();
     let reasoning = '';
     let thoughtSent = false;
@@ -478,8 +663,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     };
     let res!: Awaited<ReturnType<typeof llm.complete>>;
     let canceledRequest = false;
+    let overDeadline = false;
     try {
-      res = await llm.complete({
+      const got = await completeWithDeadline({
         messages,
         tools: schemas,
         signal: toolSignal,
@@ -495,16 +681,26 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         onQueueWait: () => emit('step', { title: '等待模型空闲…' }),
         tag: taskId,
       });
+      if (got) res = got;
+      else overDeadline = true;
     } catch (error) {
       // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。
       if (!canceledNow()) throw error;
       canceledRequest = true;
     } finally {
       if (reasoning) sendThought();
+      if (reasoning.trim()) lastThought = reasoning;
     }
     if (canceledRequest) {
       stopReason = 'canceled';
       summary = '任务已取消。';
+      break;
+    }
+    if (overDeadline) {
+      // 这一次请求拖过了时长上限 + 宽限：中止它，按超时处理（能抢救就进抢救阶段）。
+      emit('log', { text: `这一轮模型请求超过时长上限 ${Math.round(callGraceMs / 1000)} 秒仍未返回，已中止` });
+      if (await tryRescue()) continue;
+      stopReason = 'duration-budget';
       break;
     }
     if (reasoning) sendThought();
@@ -542,6 +738,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       }
       const out = await runToolCall(call, { sandbox, tools: toolList, emit, signal: toolSignal, recordOp: options.recordOp, withOp: options.withOp, log: options.log, webSearch: options.webSearch, taskType: options.taskType });
       if (out.ok) allFailed = false;
+      if (!READ_ONLY_TOOLS.has(call.function.name)) dirtySinceCheckpoint = true;
+      const parsed = parseToolArgs(call.function.arguments);
+      recentActions.push(`${call.function.name} ${parsed.ok ? toolTarget(parsed.value).target ?? '' : ''}${out.ok ? '' : '（失败）'}`.trim().slice(0, 200));
+      if (recentActions.length > 8) recentActions.shift();
       messages.push({ role: 'tool', tool_call_id: call.id, content: out.content });
       if (out.images) roundImages.push(...out.images);
       handled += 1;
@@ -569,6 +769,16 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     if (allFailed && res.toolCalls.length > 0) {
       emit('log', { text: `这一轮 ${res.toolCalls.length} 个工具调用全部失败，继续让模型修正` });
     }
+    // 3.12.0 检查点：工作区有改动、且距上次超过间隔 → 归档一次（崩溃重投时从这里恢复）。
+    if (options.onCheckpoint && dirtySinceCheckpoint && now() - lastCheckpointAt >= checkpointEveryMs) {
+      dirtySinceCheckpoint = false;
+      lastCheckpointAt = now();
+      try {
+        await options.onCheckpoint();
+      } catch (e) {
+        log?.(`任务 ${taskId} 检查点失败（继续执行）：${(e as Error).message}`);
+      }
+    }
   }
 
   // 收尾：不给 tools，让模型只输出结论（不用 tool_choice:"none"，避免破坏前缀缓存）。
@@ -581,15 +791,19 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     messages.push({ role: 'user', content: `${FINAL_TURN_INSTRUCTION}\n${BUDGET_STOP_TEXT}` });
     try {
       // 收尾请求也受时长约束：已经超时就不再等一次可能很慢的收尾。
-      const overDeadline = maxDurationMs > 0 && Date.now() - startedAt >= maxDurationMs;
+      const overDeadline = now() >= deadlineAt;
       if (overDeadline) {
         summary = `${BUDGET_STOP_TEXT}（已到总时长上限，跳过收尾请求）`;
       } else {
-        const res = await llm.complete({ messages, signal: toolSignal, maxOutputTokens });
-        usage.promptTokens += res.usage.promptTokens;
-        usage.cachedTokens = (usage.cachedTokens ?? 0) + (res.usage.cachedTokens ?? 0);
-        usage.completionTokens += res.usage.completionTokens;
-        summary = res.content.trim() || BUDGET_STOP_TEXT;
+        const res = await completeWithDeadline({ messages, signal: toolSignal, maxOutputTokens });
+        if (res) {
+          usage.promptTokens += res.usage.promptTokens;
+          usage.cachedTokens = (usage.cachedTokens ?? 0) + (res.usage.cachedTokens ?? 0);
+          usage.completionTokens += res.usage.completionTokens;
+          summary = res.content.trim() || BUDGET_STOP_TEXT;
+        } else {
+          summary = `${BUDGET_STOP_TEXT}（收尾请求超时）`;
+        }
       }
     } catch (e) {
       summary = `${BUDGET_STOP_TEXT}（收尾请求失败：${(e as Error).message.slice(0, 200)}）`;
@@ -597,7 +811,26 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   }
 
   const files = await listArtifactFiles(sandbox, artifactDir);
-  return { summary, stopReason, turns, usage, files, artifactDir, ...(handoff ? { handoff } : {}) };
+  // 3.12.0：被时限打断时，把「做到哪了」确定性地写进交接摘要（不依赖模型配合，收尾请求被跳过时也有）。
+  // 同会话下一个任务（用户回复「继续」）会带上它，从已有文件接着做而不是从头来。
+  if (stopReason === 'max-turns' || stopReason === 'token-budget' || stopReason === 'duration-budget') {
+    const listing = await sandbox
+      .exec(
+        "cd /workspace 2>/dev/null && find . \\( -name node_modules -o -name .git -o -name uploads \\) -prune -o -type f -printf '%s\\t%P\\n' 2>/dev/null | head -40",
+        { timeoutMs: 30_000 },
+      )
+      .then((r) => (r.exitCode === 0 ? r.stdout : ''))
+      .catch(() => '');
+    const note = interruptNote({
+      stopReason,
+      workspaceFiles: listing,
+      recentActions,
+      lastThought,
+      hasDeliverable: options.hasDeliverable ? options.hasDeliverable(files) : null,
+    });
+    handoff = clampHandoff(handoff ? `${note}\n\n${handoff}` : note);
+  }
+  return { summary, stopReason, turns, usage, files, artifactDir, ...(handoff ? { handoff } : {}), ...(rescued ? { rescued } : {}) };
 }
 
 /** 便捷封装：建沙箱 → 跑 → 一定销毁（issue #4 验收「成功、失败、超时都被删除」）。 */

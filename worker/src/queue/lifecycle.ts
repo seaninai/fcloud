@@ -79,6 +79,44 @@ export function takeoverExceedsAttempts(attemptAfterBump: number): boolean {
   return attemptAfterBump > MAX_TASK_ATTEMPTS;
 }
 
+/**
+ * 3.12.0：broker 重投接管、并且从检查点恢复出了工作区时，追加在任务需求后面的一段说明。
+ * 没有它，接管的 agent 会把恢复出来的半成品当成「上一轮的成果」，从头再做一遍。
+ */
+export const TAKEOVER_PROMPT_NOTE =
+  '\n\n[系统] 这个任务上一次执行到一半被中断了（worker 重启），工作区已经从中断前的检查点恢复。' +
+  '先用 list_dir 看一下已有文件，在它们的基础上接着做，不要从头重写。';
+
+/** 是否因为时长 / 轮数 / 预算上限停下（而不是模型自己说完了）。 */
+export function isInterrupted(stopReason: RunAgentResult['stopReason']): boolean {
+  return stopReason === 'max-turns' || stopReason === 'duration-budget' || stopReason === 'token-budget';
+}
+
+/**
+ * 3.12.0：产物不存在时给用户 / 对话模型看的话。
+ *   error   —— 前端「任务失败：…」那一行，要能看懂下一步怎么办；
+ *   summary —— 写进 task_result.summary，对话模型下一轮能看到（它看不到 error），
+ *              用户回复「继续」时它据此发起接着做的任务。
+ */
+export function describeMissingArtifact(opts: {
+  reason: string;
+  label: string;
+  stopReason: RunAgentResult['stopReason'];
+  saved: boolean;
+}): { error: string; summary: string } {
+  const resume = opts.saved ? '进度已保存，回复「继续」会从断点接着做。' : '';
+  if (isInterrupted(opts.stopReason)) {
+    const why = opts.stopReason === 'max-turns' ? '轮数上限' : opts.stopReason === 'token-budget' ? '用量上限' : '时长上限';
+    return {
+      error: `到了本次执行的${why}，${opts.label}还没生成出来。${resume}`.trim(),
+      summary: `本次执行到了${why}，${opts.label}还没生成出来。${
+        opts.saved ? '工作区文件和进度说明已保存；用户回复「继续」时，发起一个接着做的任务即可（会从已有文件继续，不会从头开始）。' : ''
+      }`,
+    };
+  }
+  return { error: opts.saved ? `${opts.reason}。${resume}` : opts.reason, summary: '' };
+}
+
 /** 崩溃重投达到上限时给用户看的同一句话（人话，不含内部细节）。 */
 export const REDELIVERY_EXCEEDED_TEXT =
   '任务多次中断、自动重做了几次仍未完成，已停止重试。可以重新发起任务。';
@@ -91,7 +129,15 @@ export interface LifecycleDeps {
   queue: QueueClient;
   llm: LLMClient;
   filesBaseUrl: string;
-  agent: { maxTurns: number; maxTokens: number; maxDurationMs: number; contextWindow: number; maxOutputTokens: number };
+  agent: {
+    maxTurns: number;
+    maxTokens: number;
+    maxDurationMs: number;
+    contextWindow: number;
+    maxOutputTokens: number;
+    /** 3.12.0：到上限时产物还不存在，再给多久抢救（毫秒）；不传 = 0（关闭）。 */
+    rescueMs?: number;
+  };
   /**
    * web_search 后端策略（WEB_SEARCH_360 / WEB_SEARCH_TOTAL_TIMEOUT_MS）。
    * 不传就走安全默认：360 关闭、40s 硬上限（单测 / 老调用方）。
@@ -367,6 +413,22 @@ export function createLifecycle(deps: LifecycleDeps) {
         });
       }, 1000);
     };
+    /**
+     * 3.12.0 检查点：把当前工作区归档到 src/<会话ID>.tar.gz（与成功结束时同一个对象）。
+     * 用在三处：执行中定期保存（worker 崩溃 / Pod 被删后重投接管能从这里恢复）、
+     * 没有产物时、验收没过时（用户回复「继续」能接着做）。失败只记 warn，绝不影响任务结局。
+     */
+    const checkpoint = async (why: string): Promise<boolean> => {
+      if (!sandbox || cancelCtl.signal.aborted) return false;
+      try {
+        const src = await deps.store.uploadSourceArchive(sandbox, { conversationId: task.conversationId });
+        logger.info(`任务 ${taskId} 已保存检查点（${why}，${src.size} 字节）`);
+        return true;
+      } catch (e) {
+        logger.warn(`任务 ${taskId} 保存检查点失败（${why}）：${(e as Error).message}`);
+        return false;
+      }
+    };
     let result: RunAgentResult | null = null;
     /** issue #110：三个采样点（agent 前 / 验收前 / 结束前），读不到就是 null。 */
     let usageStart: SandboxSample | null = null;
@@ -513,7 +575,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         startedAt = Date.now();
       }
       const restored = await deps.store.restoreSourceArchive(sandbox, { conversationId: task.conversationId });
-      if (restored) await progress.log('已从 src 恢复上一轮的源码');
+      if (restored) await progress.log(takeover ? '已从检查点恢复中断前的工作区' : '已从 src 恢复上一轮的源码');
 
       // issue #32：给 review_diff 准备一个基线快照（在 /tmp，不进 /workspace）。
       //
@@ -568,12 +630,13 @@ export function createLifecycle(deps: LifecycleDeps) {
       const canViewUploads = hasImageUpload(staged) || hasTemplatePages(templates);
 
       const history = historyToChatMessages(await deps.db.getHistory(taskId));
+      const required = requiredArtifactFor(task.type);
       result = await runAgent({
         taskId,
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
         tools: toolsForTask(task.type, { viewImage: canViewUploads }),
-        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}`,
+        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}${takeover && restored ? TAKEOVER_PROMPT_NOTE : ''}`,
         history,
         notes,
         handoff: handoff ?? undefined,
@@ -584,6 +647,10 @@ export function createLifecycle(deps: LifecycleDeps) {
         maxTurns: deps.agent.maxTurns,
         maxTokens: deps.agent.maxTokens,
         maxDurationMs: deps.agent.maxDurationMs,
+        // 3.12.0：时间感知 + 抢救 + 检查点（见 loop.ts FIRST_DRAFT_AT / RESCUE_INSTRUCTION / onCheckpoint）
+        hasDeliverable: required.test,
+        rescueMs: deps.agent.rescueMs ?? 0,
+        onCheckpoint: () => checkpoint('定期检查点').then(() => undefined),
         contextWindow: deps.agent.contextWindow,
         maxOutputTokens: deps.agent.maxOutputTokens,
         webSearch: deps.webSearch,
@@ -624,7 +691,6 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 这一点的累计值减去 t0 = agent 阶段的 CPU（写代码、等模型）。
       usageVerifyStart = await sampleUsageSafely(sandbox, taskId, logger);
 
-      const required = requiredArtifactFor(task.type);
       let verifyReport: BrowserVerifyReport | null = null;
       let fixRounds = 0;
       // slides 只允许一轮版式修复；其他类型的验收修复上限保持 2 轮。
@@ -644,9 +710,18 @@ export function createLifecycle(deps: LifecycleDeps) {
         if (!hasRequired) {
           // 产物压根没有：算基础设施级的失败，不喂回修（没东西可改）
           const reason = `产物目录 ${ARTIFACT_DIR} 里没有 ${required.label}（实际 ${result.files.length} 个文件）`;
-          await progress.error(reason);
-          await progress.log(`实际文件：${result.files.slice(0, 20).join(', ') || '（空）'}`);
-          await finishWithUsage(task, 'failed', { summary: result.summary, error: reason, url: null, tokens: usage });
+          // 3.12.0：失败也保存进度（工作区归档 + 交接摘要），用户回复「继续」时从断点接着做，而不是从头再来。
+          const saved = await checkpoint('没有产物，保存进度');
+          const failure = describeMissingArtifact({ reason, label: required.label, stopReason: result.stopReason, saved });
+          await progress.error(failure.error);
+          await progress.log(`${reason}；实际文件：${result.files.slice(0, 20).join(', ') || '（空）'}`);
+          await finishWithUsage(task, 'failed', {
+            summary: failure.summary || result.summary,
+            error: failure.error,
+            url: null,
+            tokens: usage,
+            ...(result.handoff ? { handoff: result.handoff } : {}),
+          });
           await progress.done('failed', null);
           ack();
           return { outcome: 'failed', reason };
@@ -726,6 +801,9 @@ export function createLifecycle(deps: LifecycleDeps) {
           maxTurns: Math.min(deps.agent.maxTurns, 12),
           maxTokens: deps.agent.maxTokens,
           maxDurationMs: deps.agent.maxDurationMs,
+          hasDeliverable: required.test,
+          rescueMs: deps.agent.rescueMs ?? 0,
+          onCheckpoint: () => checkpoint('定期检查点').then(() => undefined),
           contextWindow: deps.agent.contextWindow,
           maxOutputTokens: deps.agent.maxOutputTokens,
           artifactDir: ARTIFACT_DIR,
@@ -758,8 +836,11 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 验收仍不通过：写 failed，原因用人话（不整段原始输出）
       if (verifyReport && !verifyReport.ok) {
         await progress.error(verifyReport.summary);
+        // 3.12.0：验收没过也保存工作区，用户说「继续修」时在这份上面改。
+        const saved = await checkpoint('验收未通过，保存进度');
         await finishWithUsage(task, 'failed', {
-          summary: result.summary,
+          summary: saved ? `${result.summary}\n\n（验收没通过，进度已保存：回复「继续」会在现有文件上接着修。）` : result.summary,
+          ...(result.handoff ? { handoff: result.handoff } : {}),
           error: verifyReport.summary,
           url: null,
           checks: verifyReport.checks,
@@ -889,7 +970,9 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 6. 写终态 + token + assistant 消息（issue #40：验收结果与截图一起写进 task_result）
       //    issue #81：把本轮 agent 最后一份交接摘要存进 tasks.handoff，同会话下一个任务会带上它。
       await finishWithUsage(task, 'done', {
-        summary: result.summary,
+        summary: isInterrupted(result.stopReason)
+          ? `${result.summary}\n\n（本次到了执行时限，已交付当前版本，可能还有没完成的部分；回复「继续」会接着完善。）`
+          : result.summary,
         url: siteUrl,
         tokens: usage,
         checks: verifyReport?.checks,

@@ -27,6 +27,8 @@ export interface WorkerConfig {
     maxTokens: number;
     /** 单任务总时长上限（毫秒），0 = 不限。 */
     maxDurationMs: number;
+    /** 3.12.0：到上限时产物还不存在，再给多久抢救（毫秒），0 = 关闭。 */
+    rescueMs: number;
   };
   context: {
     contextWindow: number;
@@ -230,6 +232,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       maxTurns: num(env.WORKER_MAX_TURNS, 60),
       maxTokens: num(env.WORKER_MAX_TOKENS, 1_000_000),
       maxDurationMs: numAllowZero(env.WORKER_MAX_DURATION_MS, 15 * 60_000),
+      rescueMs: numAllowZero(env.WORKER_RESCUE_MS, 4 * 60_000),
     },
     context: {
       contextWindow: num(env.LLM_CONTEXT_WINDOW, 200_000),
