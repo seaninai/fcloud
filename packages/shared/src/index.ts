@@ -221,6 +221,8 @@ export interface TaskResultFile {
   url: string;
   /** FinalCheck 渲染的首屏预览图 URL（只有验收过且渲染成功的文件才有）。 */
   preview?: string;
+  /** 3.15.0：整份文件导出的 PDF（预览面板翻页看全部内容；最多 60 页）。 */
+  pdf?: string;
   /** 字节数（可选，前端显示用）。 */
   size?: number;
 }

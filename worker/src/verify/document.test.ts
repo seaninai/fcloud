@@ -10,8 +10,7 @@ import {
   checksForDocx,
   checksForXlsx,
   parseProbeOutput,
-  resolveDocumentPath,
-} from './document.js';
+  resolveDocumentPath, isPdf, PREVIEW_PDF_MAX_BYTES, PREVIEW_PDF_MAX_PAGES } from './document.js';
 
 describe('parseProbeOutput', () => {
   it('docx：正常输出解析出段落与表格数', () => {
@@ -138,5 +137,17 @@ describe('resolveDocumentPath（安全边界）', () => {
 
   it('绝对路径越界被拒绝', () => {
     expect(() => resolveDocumentPath('/workspace/dist', '/etc/passwd')).toThrow();
+  });
+});
+
+describe('整份 PDF 预览（3.15.0）', () => {
+  it('isPdf 只认 %PDF- 文件头', () => {
+    expect(isPdf(new TextEncoder().encode('%PDF-1.7\n...'))).toBe(true);
+    expect(isPdf(new TextEncoder().encode('<html>'))).toBe(false);
+    expect(isPdf(new Uint8Array(0))).toBe(false);
+  });
+  it('预览 PDF 的页数和大小有上限', () => {
+    expect(PREVIEW_PDF_MAX_PAGES).toBe(60);
+    expect(PREVIEW_PDF_MAX_BYTES).toBe(25 * 1024 * 1024);
   });
 });

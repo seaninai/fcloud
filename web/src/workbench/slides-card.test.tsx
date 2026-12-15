@@ -131,28 +131,46 @@ describe('slides 成果卡', () => {
 });
 
 describe('slides 预览面板', () => {
-  it('新 slides 显示图片而不是 iframe，不显示网页外链', () => {
+  it('新 slides 有 PDF 时用 PDF 查看器显示全部页，不再用网页 iframe（3.15.0）', () => {
     const item: PreviewItem = {
       id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', imageUrl: PREVIEW, files: verification.files,
     };
     const { container } = render(
       <PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} />,
     );
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(container.querySelector('.wb-office-preview img')?.getAttribute('src')).toBe(PREVIEW);
+    const pdf = verification.files!.find((file) => file.kind === "pdf")!.url;
+    expect(container.querySelector('iframe.wb-pv-pdf')?.getAttribute('src')).toBe(`${pdf}#view=FitH`);
+    expect(container.querySelector('iframe:not(.wb-pv-pdf)')).toBeNull();
     expect(container.querySelector('a[aria-label="新窗口打开"]')).toBeNull();
+    expect(container.querySelector('a[aria-label="在新窗口打开完整 PDF"]')?.getAttribute('href')).toBe(pdf);
     expect(container.textContent).toContain('季度复盘.pptx');
   });
 
-  it('新 slides 没有预览图时给出下载提示，不回落到 iframe', () => {
+  it('新 slides 没有 PDF、也没有预览图时给出下载提示，不回落到网页 iframe', () => {
+    const files = verification.files!.filter((file) => file.kind !== 'pdf');
     const item: PreviewItem = {
-      id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', files: verification.files,
+      id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', files,
     };
     const { container } = render(
       <PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} />,
     );
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.textContent).toContain('可下载 PPTX / PDF 查看');
+  });
+
+  it('多文件 Word：当前 tab 有 PDF 就显示 PDF，切到没有 PDF 的文件回到首页图（3.15.0）', () => {
+    const files = [
+      { kind: 'docx' as const, name: '实验一.docx', url: 'https://files.test/p/t/a.docx', preview: 'https://files.test/p/t/__checks/preview.png', pdf: 'https://files.test/p/t/__checks/preview.pdf' },
+      { kind: 'docx' as const, name: '实验二.docx', url: 'https://files.test/p/t/b.docx', preview: 'https://files.test/p/t/__checks/preview-2.png' },
+    ];
+    const item: PreviewItem = { id: TASK_ID, type: 'docx', url: files[0]!.url, title: '实验', imageUrl: files[0]!.preview, files };
+    const first = render(<PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} selectedFile="实验一.docx" />);
+    expect(first.container.querySelector('iframe.wb-pv-pdf')?.getAttribute('src')).toBe(`${files[0]!.pdf}#view=FitH`);
+    expect(first.container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+    first.unmount();
+    const second = render(<PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} selectedFile="实验二.docx" />);
+    expect(second.container.querySelector('iframe')).toBeNull();
+    expect(second.container.querySelector('.wb-office-preview img')?.getAttribute('src')).toBe(files[1]!.preview);
   });
 });
 

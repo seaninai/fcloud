@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.15.0 — 2026-12-15
+
+### 中文
+- **预览能翻全部页了**：以前 Word / Excel 的预览只有第 1 页的截图。现在 FinalCheck 验收时把整份文件导出成 PDF（最多 60 页、25MB），预览面板用浏览器自带的 PDF 查看器显示：能翻页、缩放、看全部内容。
+  - 多文件任务：面板顶部是文件 tab，点哪个看哪个，每个 tab 都能单独下载。
+  - PPT：直接显示 agent 交付的那份 PDF。
+  - 手机浏览器大多不能在页面里内嵌 PDF：仍显示首页图，页头有「在新窗口打开完整 PDF」。
+  - 老任务没有 PDF，照旧显示首页图。
+
+### English
+- **Previews show every page.** Word / Excel previews used to be a screenshot of page 1. FinalCheck now exports the whole file to PDF (up to 60 pages / 25 MB) and the preview panel shows it in the browser's PDF viewer — scroll, zoom, every page.
+  - Multi-file tasks get file tabs at the top of the panel; each tab can be downloaded on its own.
+  - Slides show the PDF the agent already delivers.
+  - Most mobile browsers can't embed PDFs, so phones keep the first-page image plus an "open the full PDF" link.
+  - Older tasks without a PDF keep the first-page image.
+
 ## 3.14.2 — 2026-12-15
 
 ### 中文

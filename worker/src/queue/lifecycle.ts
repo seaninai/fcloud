@@ -968,6 +968,19 @@ export function createLifecycle(deps: LifecycleDeps) {
           if (v.file) {
             const entry = files.find((f) => f.name === v.file);
             if (entry) entry.preview = shotUrl;
+            // 3.15.0：整份 PDF 一起传，预览面板按文件 tab 翻页看全部内容（失败只是没有翻页预览）
+            if (entry && v.pdf && v.pdf.byteLength > 0) {
+              const pdfKey = `${taskId}/__checks/${screenshotName}.pdf`;
+              try {
+                await deps.store.put({ bucket: 'sites', objectKey: pdfKey, body: v.pdf, contentType: 'application/pdf' });
+                await deps.db.insertArtifact({
+                  taskId, kind: 'screenshot', bucket: 'sites', objectKey: pdfKey, size: v.pdf.byteLength, contentType: 'application/pdf',
+                });
+                entry.pdf = `${deps.filesBaseUrl}/${pdfKey}`;
+              } catch (e) {
+                logger.warn(`任务 ${taskId} 预览 PDF 上传失败（${v.file}）：${(e as Error).message}`);
+              }
+            }
           }
           await progress.fromAgent({
             v: 1,

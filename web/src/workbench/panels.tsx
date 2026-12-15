@@ -1873,6 +1873,26 @@ export function Composer({ disabled, running, stopping, onSend, onStop, pickerRe
 // ---------- 预览 ----------
 export interface PreviewItem { id: string; type: TaskType; url: string; title: string; imageUrl?: string; posterUrl?: string; files?: TaskResultFile[] }
 
+/**
+ * 预览面板该显示的整份 PDF（3.15.0）：
+ *   - 多文件：当前 tab 的文件的 pdf；
+ *   - 单个 Word / Excel：唯一那个文件的 pdf；
+ *   - PPT：agent 本来就交付了一份 .pdf，直接用它。
+ */
+export function previewPdfUrl(item: PreviewItem | undefined, activeFile?: TaskResultFile): string | undefined {
+  if (!item) return undefined;
+  if (activeFile) return activeFile.pdf;
+  const files = (item.files ?? []).filter((file) => file.kind !== 'zip');
+  if (item.type === 'slides') return files.find((file) => file.kind === 'pdf')?.url;
+  if (isOfficeTaskType(item.type) && files.length === 1) return files[0]!.pdf;
+  return undefined;
+}
+
+/** 触屏为主的设备（手机、平板）：页面里内嵌 PDF 基本显示不出来。 */
+function coarsePointer(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+}
+
 export function PreviewPanel({ items, selected: selectedItem, onSelect, onClose, selectedFile, onSelectFile }: {
   items: PreviewItem[];
   selected: PreviewItem | undefined;
@@ -1899,6 +1919,10 @@ export function PreviewPanel({ items, selected: selectedItem, onSelect, onClose,
   const officeFileName = activeFile ? baseName(activeFile.name)
     : selected?.imageUrl && !isSlidesFile ? artifactFileName(selected.url, selected.title) : undefined;
   const slideFileName = slideFiles?.find((file) => file.kind === 'pptx')?.name;
+  // 3.15.0：有整份 PDF 时，用浏览器自带的 PDF 查看器显示（能翻全部页、缩放）。
+  // 手机浏览器大多不能在页面里内嵌 PDF，仍显示首页图，页头给「打开完整 PDF」。
+  const pdfUrl = previewPdfUrl(selectedItem, activeFile);
+  const showPdf = Boolean(pdfUrl) && !coarsePointer();
   const header = slideFileName ?? officeFileName ?? selected?.url.replace(/^https?:\/\//, '') ?? t('preview.title');
   return (
     <>
@@ -1915,7 +1939,11 @@ export function PreviewPanel({ items, selected: selectedItem, onSelect, onClose,
             <Download size={14} aria-hidden />
           </a>
         )}
-        {selected && !imageUnavailable && !isSlidesFile && !(activeFile && !activeFile.preview) && (
+        {pdfUrl ? (
+          <a className="icon-btn" href={pdfUrl} target="_blank" rel="noopener noreferrer" aria-label={t('preview.openPdf')} title={t('preview.openPdf')}>
+            <ExternalLink size={14} aria-hidden />
+          </a>
+        ) : selected && !imageUnavailable && !isSlidesFile && !(activeFile && !activeFile.preview) && (
           <a className="icon-btn" href={selected.imageUrl ?? selected.url} target="_blank" rel="noopener noreferrer" aria-label={t('preview.newWindow')}>
             <ExternalLink size={14} aria-hidden />
           </a>
@@ -1940,6 +1968,8 @@ export function PreviewPanel({ items, selected: selectedItem, onSelect, onClose,
       )}
       <div className="wb-pv-b">
         {!selected ? <p className="wb-pv-empty">{t('preview.empty')}</p>
+          : showPdf && pdfUrl
+            ? <iframe key={pdfUrl} className="wb-pv-pdf" src={`${pdfUrl}#view=FitH`} title={t('preview.pdfTitle', { name: slideFileName ?? officeFileName ?? '' })} />
           : activeFile && !activeFile.preview
             ? <p className="wb-pv-empty" role="status">{t('preview.noFilePreview')}</p>
           : selected.imageUrl
