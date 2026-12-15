@@ -200,7 +200,7 @@ type MessageContent =
       screenshots?: string[]                                           // 桌面/手机截图 URL
       // 2026-12 slides 新增（可选，向后兼容）：
       files?: Array<{ kind: 'pptx' | 'pdf'; name: string; url: string }> // 可直接下载的产物文件
-      // 3.12 多文件交付：kind 扩展为 'pptx'|'pdf'|'docx'|'xlsx'|'csv'|'zip'，可带 preview（预览图 URL）与 size
+      // 3.13 多文件交付：kind 扩展为 'pptx'|'pdf'|'docx'|'xlsx'|'csv'|'zip'，可带 preview（预览图 URL）与 size
   }
   | { type: 'uploads'; uploadIds: string[] };
 ```
@@ -220,7 +220,7 @@ type MessageContent =
 （LibreOffice 转 PDF、再转首屏 PNG）。`checks` 里分别有 `verify.docx.*` / `verify.xlsx.*` / `verify.slides.*`。
 `slides` 新任务的 `task_result.files` 同时给出 `.pptx` 与 `.pdf`；老任务没有 `files`，前端保留旧的网页预览回退。
 
-`docx` / `xlsx` 多文件交付（3.12）：`task.url` 仍指向第一个文件（兼容老前端）；`task_result.files` 列出 dist 里
+`docx` / `xlsx` 多文件交付（3.13）：`task.url` 仍指向第一个文件（兼容老前端）；`task_result.files` 列出 dist 里
 **全部**可下载文件（docx / xlsx / pptx / pdf / csv），FinalCheck 逐个验收（最多 8 个），渲染成功的带 `preview`
 （对象 key `<taskId>/__checks/preview.png`、`preview-2.png`…）。文件 ≥ 2 个时另有一条 `kind: 'zip'`
 （`<taskId>/__checks/all-files.zip`），即「全部下载」。只有一个文件的任务不写 `files`，行为与之前相同。

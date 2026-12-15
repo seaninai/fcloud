@@ -181,7 +181,7 @@ async function readMarker(sandbox: Pick<Sandbox, 'readFile'>, want: TemplateKind
 }
 
 /**
- * 3.12 多文件：给每个成品挑模板。
+ * 3.13 多文件：给每个成品挑模板。
  *   - 只有一个成品：与 pickTemplateForCheck 完全一致；
  *   - 多个成品：标记里记的那个成品 → 标记的模板；其余按文件名配对（预习报告 ↔ 预习报告模板），
  *     配不上时同类型模板唯一就用它，否则退回标记的模板；
@@ -264,7 +264,7 @@ export async function runTemplateCheck(opts: {
 }
 
 /**
- * 3.12：每个成品都和它对应的模板对比（以前只比第一个成品）。
+ * 3.13：每个成品都和它对应的模板对比（以前只比第一个成品）。
  * 多个成品时 detail 前注明是哪个文件。工具出错的那个跳过。
  */
 export async function runTemplateChecks(opts: {

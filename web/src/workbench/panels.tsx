@@ -1007,7 +1007,7 @@ export interface Verification {
 }
 
 /**
- * 3.12 多文件交付：docx / xlsx 任务的全部交付文件（不含 zip 打包）。
+ * 3.13 多文件交付：docx / xlsx 任务的全部交付文件（不含 zip 打包）。
  * 只有 ≥ 2 个时返回列表；单文件 / 老任务返回 undefined，卡片保持原样。
  */
 export function deliveredFiles(type: TaskType, verification?: Verification): TaskResultFile[] | undefined {
@@ -1144,7 +1144,7 @@ function FileKindIcon({ kind, size = 15 }: { kind: TaskResultFile['kind']; size?
 }
 
 /**
- * 3.12：一个任务交付了多个文件（例如 3 份实验报告）。以前卡片只显示 / 下载第一个；
+ * 3.13：一个任务交付了多个文件（例如 3 份实验报告）。以前卡片只显示 / 下载第一个；
  * 现在列出全部：点一行切换上方预览图，眼睛按钮在右侧面板放大，下载按钮单独下载；另有「全部下载」zip。
  */
 function MultiFileCard({ type, title, files, bundle, verification, onPreview }: {
@@ -1863,7 +1863,7 @@ export function PreviewPanel({ items, selected: selectedItem, onSelect, onClose,
   selected: PreviewItem | undefined;
   onSelect: (id: string) => void;
   onClose: () => void;
-  /** 3.12 多文件：当前预览的文件名（task_result.files[].name）。 */
+  /** 3.13 多文件：当前预览的文件名（task_result.files[].name）。 */
   selectedFile?: string;
   onSelectFile?: (name: string) => void;
 }): React.JSX.Element {

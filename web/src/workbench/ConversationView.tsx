@@ -101,7 +101,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const [uploadInfo, setUploadInfo] = useState<Record<string, UploadInfo | 'error'>>({});
   const [sendError, setSendError] = useState<string>();
   const [previewId, setPreviewId] = useState<string>();
-  // 3.12 多文件：右侧面板当前预览的是哪个文件（按任务记，切换任务不串）
+  // 3.13 多文件：右侧面板当前预览的是哪个文件（按任务记，切换任务不串）
   const [previewFiles, setPreviewFiles] = useState<Record<string, string>>({});
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
   const [showJump, setShowJump] = useState(false);

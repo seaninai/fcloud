@@ -748,7 +748,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         }
         // 3.11.0 模板格式对比：用户给了模板时，成品的纸张 / 页边距 / 默认字体 / 样式 / 母版要和模板一致
         if (templates.length && !verifyReport.infra && (task.type === 'docx' || task.type === 'xlsx' || task.type === 'slides')) {
-          // 3.12：每个成品都和对应的模板比（以前只比第一个），上限与逐个验收一致
+          // 3.13：每个成品都和对应的模板比（以前只比第一个），上限与逐个验收一致
           const outFiles = task.type === 'slides'
             ? [findPptxFile(result.files)].filter((f): f is string => Boolean(f))
             : findFilesOfKind(result.files, task.type).slice(0, MAX_VERIFY_FILES);
@@ -871,7 +871,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       const officeFile = task.type === 'docx' || task.type === 'xlsx'
         ? findOfficeFile(result.files, task.type)
         : undefined;
-      // 3.12 多文件交付：docx / xlsx 任务把 dist 里所有可下载文件都列给前端（以前只有第一个）。
+      // 3.13 多文件交付：docx / xlsx 任务把 dist 里所有可下载文件都列给前端（以前只有第一个）。
       const deliverables = task.type === 'docx' || task.type === 'xlsx'
         ? listDeliverables(result.files, task.type)
         : [];
@@ -1166,7 +1166,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
       if (task.type === 'docx' || task.type === 'xlsx') {
         const kind: 'docx' | 'xlsx' = task.type;
-        // 3.12：dist 里的每个 .docx / .xlsx 都验（以前只验第一个），上限 MAX_VERIFY_FILES。
+        // 3.13：dist 里的每个 .docx / .xlsx 都验（以前只验第一个），上限 MAX_VERIFY_FILES。
         // 每个文件单独排一次重活队列：别的任务不会被一个多文件任务整段堵住。
         const all = findFilesOfKind(result.files, kind);
         if (!all.length) {
@@ -1375,7 +1375,7 @@ export function fileUrl(filesBaseUrl: string, taskId: string, file: string): str
   return `${filesBaseUrl}/${taskId}/${file.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-/** 主文件（task.url 指向它）：自然顺序的第一个；3.12 起验收 / 列表用 findFilesOfKind 取全部。 */
+/** 主文件（task.url 指向它）：自然顺序的第一个；3.13 起验收 / 列表用 findFilesOfKind 取全部。 */
 export function findOfficeFile(files: string[], kind: 'docx' | 'xlsx'): string | undefined {
   return findFilesOfKind(files, kind)[0] ?? files.find((f) => f.toLowerCase().endsWith(`.${kind}`));
 }

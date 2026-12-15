@@ -287,7 +287,7 @@ describe('Office 预览发布（issue #68）', () => {
   });
 });
 
-describe('多文件交付（3.12）', () => {
+describe('多文件交付（3.13）', () => {
   it('dist 里 3 个 docx：逐个验收、各自预览、files 列全 + zip，task.url 仍是第一个', async () => {
     const names = ['实验二_预习报告.docx', '实验一_预习报告.docx', '实验三_预习报告.docx'];
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0isAAAAASUVORK5CYII=', 'base64');

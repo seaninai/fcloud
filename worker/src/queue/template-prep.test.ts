@@ -82,7 +82,7 @@ describe('照模板做（3.11.0）', () => {
   });
 });
 
-describe('多个成品逐个对比模板（3.12）', () => {
+describe('多个成品逐个对比模板（3.13）', () => {
   const prep = (name: string) => ({ path: `.fcloud/uploads/${name}`, kind: 'docx' as const, pages: [], totalPages: 1, formatPath: null });
   const preps = [prep('预习报告.docx'), prep('实验报告.docx')];
   const outputs = ['/workspace/dist/实验一_预习报告.docx', '/workspace/dist/实验一_实验报告.docx', '/workspace/dist/实验二_预习报告.docx'];
