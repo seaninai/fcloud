@@ -63,6 +63,29 @@ describe('时间感知提醒（3.12.0）', () => {
     expect(texts(llm.requests[3]!)).toContain(SOFT_LIMIT_INSTRUCTION);
   });
 
+  it('轮数软上限已经发过、但到 75% 时仍没有产物 → 时间提醒照样发', async () => {
+    const clock = { t: 0 };
+    const sandbox = createFakeSandbox();
+    const llm = slowLLM([probe('echo 1'), probe('echo 2'), probe('echo 3'), { content: 'x' }], clock, 30_000);
+    await runAgent({
+      taskId: 't', taskType: 'docx', prompt: 'p', sandbox, llm, softTurnLimit: 1,
+      maxDurationMs: 100_000, hasDeliverable: hasDocx, now: () => clock.t,
+    });
+    expect(texts(llm.requests[1]!)).toContain(SOFT_LIMIT_INSTRUCTION);
+    expect(texts(llm.requests[3]!)).toContain(TIME_UP_NO_ARTIFACT_INSTRUCTION);
+  });
+
+  it('轮数软上限已经发过、且已有产物 → 75% 时不重复发收尾指令', async () => {
+    const clock = { t: 0 };
+    const sandbox = createFakeSandbox({ 'dist/a.docx': 'x' });
+    const llm = slowLLM([probe('echo 1'), probe('echo 2'), probe('echo 3'), { content: 'x' }], clock, 30_000);
+    await runAgent({
+      taskId: 't', taskType: 'docx', prompt: 'p', sandbox, llm, softTurnLimit: 1,
+      maxDurationMs: 100_000, hasDeliverable: hasDocx, now: () => clock.t,
+    });
+    expect(texts(llm.requests[3]!).filter((t) => t === SOFT_LIMIT_INSTRUCTION)).toHaveLength(1);
+  });
+
   it('不传 hasDeliverable 时行为与以前一致（不发时间提醒）', async () => {
     const clock = { t: 0 };
     const sandbox = createFakeSandbox();
