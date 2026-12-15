@@ -128,18 +128,31 @@ const RENDER_SCRIPT = [
   '    print (limit < 1200 ? limit : 1200)',
   '  }\')',
   'pdftoppm -png -scale-to-x "$width" -scale-to-y -1 -f 1 -l 1 -singlefile "$pdf" "$out/preview"',
+  // 3.15.0：整份 PDF 留给预览面板（文件名固定，TS 侧不用拼原文件名）
+  'cp "$pdf" "$out/full.pdf"',
   // 供 xlsx 检查「公式计算后」的错误值（exceljs 写出的公式没有缓存值，
   // 静态 XML 里看不到 #DIV/0!；LibreOffice 导出 PDF 时会算出来）。
   'pdftotext "$pdf" "$out/text.txt"',
 ].join('\n');
 
+/** 预览 PDF 最多导出几页（长文档只给前面这些页预览，原文件照常完整下载）。 */
+export const PREVIEW_PDF_MAX_PAGES = 60;
+/** 预览 PDF 超过这个大小就不上传（只留首页图）。 */
+export const PREVIEW_PDF_MAX_BYTES = 25 * 1024 * 1024;
+
 const PDF_FILTER = {
-  docx: 'pdf:writer_pdf_Export:{"PageRange":{"type":"string","value":"1"}}',
+  // 3.15.0：导出全文（以前只导第 1 页）——预览面板要能翻看全部页。上限 PREVIEW_PDF_MAX_PAGES 页。
+  docx: `pdf:writer_pdf_Export:{"PageRange":{"type":"string","value":"1-${PREVIEW_PDF_MAX_PAGES}"}}`,
   // xlsx 导出全部工作表（每表一页）：预览仍只取第 1 页，但 pdftotext 能扫描所有表的计算错误。
   xlsx: 'pdf:calc_pdf_Export:{"SinglePageSheets":{"type":"boolean","value":"true"}}',
 };
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/** 文件头是不是 `%PDF-`。 */
+export function isPdf(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 5 && Buffer.from(bytes.buffer, bytes.byteOffset, 5).toString('latin1') === '%PDF-';
+}
 
 /** 把脚本输出解析成结构化结果；坏 JSON 当成解析失败。 */
 export function parseProbeOutput(stdout: string, kind: 'docx' | 'xlsx'): ParseResult {
@@ -235,7 +248,7 @@ async function renderDocumentPreview(opts: {
   file: string;
   kind: OfficeVerifyOptions['kind'];
   timeoutMs?: number;
-}): Promise<{ png: Uint8Array; width: number; height: number; text: string } | { error: string }> {
+}): Promise<{ png: Uint8Array; width: number; height: number; text: string; pdf?: Uint8Array } | { error: string }> {
   const dir = `/tmp/fcloud-office-preview-${randomUUID()}`;
   try {
     const res = await runScript(opts.sandbox, `${dir}/render.sh`, RENDER_SCRIPT, {
@@ -259,7 +272,15 @@ async function renderDocumentPreview(opts: {
     } catch {
       text = '';
     }
-    return { png: bytes, width, height, text };
+    // 整份 PDF：读不到 / 太大 / 不像 PDF 都只是少了翻页预览，不影响验收。
+    let pdf: Uint8Array | undefined;
+    try {
+      const raw = await opts.sandbox.readFile(`${dir}/full.pdf`);
+      if (raw.byteLength > 0 && raw.byteLength <= PREVIEW_PDF_MAX_BYTES && isPdf(raw)) pdf = raw;
+    } catch {
+      pdf = undefined;
+    }
+    return { png: bytes, width, height, text, ...(pdf ? { pdf } : {}) };
   } catch {
     return { error: '沙箱未能完成预览图导出' };
   } finally {
@@ -335,6 +356,7 @@ export async function runDocumentVerify(opts: OfficeVerifyOptions): Promise<Brow
     failedRequests: [],
     overflowPx: 0,
     screenshot: rendered.png,
+    ...(rendered.pdf ? { pdf: rendered.pdf } : {}),
   };
   const previewCheck: VerifyCheck = { name: `${prefix}.preview`, ok: true, detail: '已生成首屏预览图' };
   checks.push(previewCheck);

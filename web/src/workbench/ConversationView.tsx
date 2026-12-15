@@ -340,11 +340,13 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
           const url = artifactUrl(file.url);
           if (!url) return [];
           const preview = typeof file.preview === 'string' ? artifactUrl(file.preview) : null;
+          const pdf = typeof (file as { pdf?: unknown }).pdf === 'string' ? artifactUrl((file as { pdf: string }).pdf) : null;
           return [{
             kind: file.kind as TaskResultFile['kind'],
             name: file.name,
             url,
             ...(preview ? { preview } : {}),
+            ...(pdf ? { pdf } : {}),
             ...(typeof file.size === 'number' ? { size: file.size } : {}),
           }];
         })

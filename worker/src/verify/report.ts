@@ -34,6 +34,8 @@ export interface ViewportReport {
   /** 横向溢出像素数（scrollWidth - clientWidth），<=0 表示没溢出。 */
   overflowPx: number;
   screenshot?: Uint8Array;
+  /** 3.15.0：文档类产物整份导出的 PDF（预览面板用浏览器自带的 PDF 查看器翻页看全部内容）。 */
+  pdf?: Uint8Array;
 }
 
 export interface LinkReport {
