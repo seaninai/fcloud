@@ -598,6 +598,84 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 - Re-run the same real tasks after every change. The v3.10.2 "fix" made things worse, and it took the re-test data plus a local reproduction to find out why.
 - The sample is small (9 websites per run) and the tasks themselves are noisy. The conclusion is "back to around the baseline", not "faster than the baseline".
 
+## 14. Following templates: letting the agent see uploaded files as they really look (v3.11.0 → v3.11.1)
+
+**Symptom**
+- One of the most common requests is "write it using this template": a university lab-report Word file or a company PowerPoint template, with the format kept exactly.
+- Before v3.11 the original file was in the sandbox, but the prompt only explained how to extract text (`soffice --convert-to txt`, `unzip -p word/document.xml`), and `view_image` was only offered when images were uploaded. The agent could not see what the template looked like, so it generated a new file from scratch with docx or pptxgenjs, losing margins, headers and footers, the style sheet and the slide masters.
+
+**Investigation**
+- I itemised a real "lab preview report" template:
+  - A4 paper, with 2.5 cm top and bottom margins and 3.2 cm left and right margins;
+  - a footer with hard-coded text;
+  - a 3-row table with merged cells and 6 cells to fill in;
+  - a title in Chinese "small size 1" (24 pt);
+  - 43 empty paragraphs left under the "Principles" heading.
+- That information comes in two kinds:
+  - layout you understand at a glance, such as the table structure and where the title sits;
+  - format that has to be exact, such as font sizes, margins and style names.
+
+  Images alone leave the exact values to guesswork, and a text description alone leaves the layout to imagination. The agent needs both.
+- The most reliable way to "follow" a template is not to imitate it but to edit the original file. The style sheet, headers and footers, numbering and theme do not need to be copied, because they are already there.
+
+**Fix (v3.11.0)**
+- A new sandbox tool, `/opt/office/template.mjs`, depending only on jszip and xmldom:
+  - `prepare` runs automatically after uploads are placed in the sandbox. It renders each file into page images (up to 6 pages) and writes a format sheet covering page setup, fonts and sizes, the styles in use, per-paragraph or per-slide structure, and table cells.
+  - `edit` changes a copy of the template in place, following a JSON list of operations.
+    - docx: replace paragraphs, insert paragraphs (copying the format of a model paragraph), fill tables, set cells, replace placeholders and delete paragraphs.
+    - pptx: duplicate, delete and move slides, and replace text-box text while keeping bullet levels.
+  - `compare` checks the result against the template: paper size, orientation, margins, headers and footers, default font, paragraph styles, slide size and theme fonts.
+- When there is a template, `view_image` is offered. The prompt tells the agent to look at page 1 of the template, read the format sheet, then use `edit` on the original file. This takes priority over the usual "generate with the docx library" instruction.
+- FinalCheck gained `verify.template`, which picks the template in one of two ways:
+  - from a marker left by `edit`;
+  - otherwise, when there is exactly one upload of the matching type and the request mentions a template or format.
+
+  If the format does not match, the task goes back to the agent for a fix.
+- The sandbox image runs a self-test at build time (including LibreOffice rendering), so a broken tool fails the build.
+
+**What the production test found (v3.11.0)**
+- I ran a task with the same real template. The agent followed the design exactly: it looked at 2 template pages, read the format sheet, edited the original file with `edit`, and FinalCheck passed all 3 checks. When I downloaded and rendered the result, though:
+  - none of the 6 table cells were filled, even though the agent's summary said they were;
+  - all body text was bold;
+  - line spacing was far too large, because the agent had written its own script to patch the XML.
+- Causes:
+  - The model paragraph for `insertAfter` was taken from a node that the previous `setText` had **already made bold**, so every new paragraph became bold.
+  - The format sheet did not list the cells to fill, and it counted table columns from the first row only. The merged table showed up as 3×2, so the agent went digging through the XML.
+  - `edit` had no paragraph formatting options. The agent read the tool's source and wrote a post-processing script, hit the 12-turn wrap-up and never checked its own result.
+  - `compare` checked format, not content, so it let the result through.
+
+**Fix (v3.11.1)**
+- Model paragraphs and tables are always copies of the template's **original** nodes.
+- The format sheet now has a "fields to fill" section. Each empty cell gets a label (the text to its left in the row, or the column header) and a ready-to-use `setCell` call. Table columns are counted from the widest row.
+- `compare` now checks content too. If none of the template's empty cells are filled, or the body text is identical to the template, the check fails.
+- `edit` supports paragraph formatting (alignment, first-line indent, line spacing, space before and after, left indent, page break) and text formatting (bold, font, size, colour). OOXML elements are inserted in the order the spec requires.
+- The prompt now tells the agent:
+  - not to read `template.mjs`;
+  - not to patch the XML itself;
+  - to fill every table field first;
+  - to report only what it actually did.
+- I replayed the real operation list from the v3.11.0 run against the new tool. The bold and spacing problems were gone, and `compare` failed the empty table.
+
+**Results** (same template and same request, production, real model)
+
+| | Before v3.11 | v3.11.0 | **v3.11.1** |
+|---|---|---|---|
+| Agent can see the template | No (extracted text only) | Yes (2 page images) | **Yes** |
+| How the file is produced | Generated from scratch with docx | Edited in place | **Edited in place** |
+| Page setup / footer / style sheet | Lost | Kept | **Kept** |
+| 6 table fields | — | 0 / 6 | **6 / 6** |
+| Body formatting | — | All bold, broken spacing | **Matches the template (bold headings, monospace code)** |
+| Does FinalCheck catch a bad result? | — | No (3/3 passed) | **Yes (empty table fails)** |
+| Task time | — | 4 min 16 s (told to wrap up at turn 12) | **4 min 21 s (rendered pages 1 and 3 to check its own work)** |
+| Template preparation cost | — | about 4 s per file | about 4 s per file |
+
+**Lessons**
+- The best way to "follow" a template is to edit the original, not to look at it and imitate it. Anything that can be inherited should not be rebuilt by the model.
+- Give the model both a picture (the overall layout) and exact values (font sizes, margins), then list the things it is most likely to miss, such as the fields to fill, separately.
+- A tool's defaults have to guard against misuse. A detail like "always copy the original node" is easy to miss in unit tests, and a real task exposed it straight away.
+- Checks must cover "right process, wrong result". This time the agent followed every step as designed and still delivered a broken file. A check that looks at format but not content gives a false pass.
+- After shipping, run a real task, download the result and look at it yourself. Passing FinalCheck does not mean the work is right.
+
 ---
 
 ## Mapping to standard practice
@@ -617,3 +695,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Send extracted text and the original file | Redundant multimodal input (text plus image grounding) |
 | A model reviewer reports only serious issues and never fails a task alone | Conservative LLM-as-judge thresholds with a human fallback |
 | Look once at verification time, offer tools on demand, fix the page state before the screenshot | Human-in-the-loop review patterns / least-privilege tool access / deterministic evaluation inputs |
+| Edit the original template in place, give images plus exact format, check content at verification | Inherit, don't regenerate / multimodal plus structured context / outcome-based checks |
