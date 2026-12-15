@@ -86,6 +86,19 @@ RUN cd /opt/xlsx \
  && npm cache clean --force \
  && chown -R 10001:10001 /opt/xlsx
 COPY xlsx/build.mjs /opt/xlsx/build.mjs
+# 3.11.0 照模板做：读格式 / 渲染页面图 / 在原文件上原地修改 / 和模板对比（docx、pptx、xlsx、pdf）。
+# worker 放入上传文件后调用 prepare；构建时跑自检（含渲染），工具坏了直接构建失败。
+COPY office/package.json /opt/office/package.json
+RUN cd /opt/office \
+ && npm install --no-audit --no-fund \
+ && test -f node_modules/jszip/package.json \
+ && test -f node_modules/@xmldom/xmldom/package.json \
+ && npm cache clean --force
+COPY office/template.mjs office/selftest.mjs /opt/office/
+COPY office/fixtures/ /opt/office/fixtures/
+RUN node /opt/office/selftest.mjs --render \
+ && rm -rf /tmp/fc-office-* \
+ && chown -R 10001:10001 /opt/office
 
 USER 10001:10001
 WORKDIR /workspace

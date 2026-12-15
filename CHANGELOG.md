@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.11.0 — 2026-12-15
+
+### 中文
+- **照模板做：agent 能看到上传文件的原样**。上传 Word / PPT / Excel / PDF 后，沙箱里会先把每个文件渲染成页面图（最多 6 页），并写一份格式说明：纸张、页边距、页眉页脚、字体字号、样式、逐段 / 逐页结构、表格单元格。这时 agent 会拿到 `view_image`，可以先看模板长什么样。
+- **在模板原文件上原地修改**：新增沙箱工具 `/opt/office/template.mjs`（`outline` / `edit` / `render` / `compare`）。docx 可以换段落、插段落、填表格、改单元格、批量替换占位符；pptx 可以复制、删除、移动页面，替换文本框文字（保留项目符号层级）；xlsx 用 exceljs 读模板再填值。样式表、页眉页脚、编号、母版、主题配色、列宽都原样保留，不再用 docx / pptxgenjs 从零生成。
+- **FinalCheck 增加模板格式对比**：成品和模板的纸张、方向、页边距、页眉页脚、默认字体、段落样式、幻灯片尺寸、主题字体如果不一致，就判为不通过，退回 agent 修复。修了仍有差异只提示，不判任务失败。
+
+### English
+- **Template-following: the agent can see uploaded files as they really look**. When Word, PowerPoint, Excel or PDF files are uploaded, the sandbox renders each one into page images (up to 6 pages) and writes a format sheet covering paper size, margins, headers and footers, fonts and sizes, styles, per-paragraph or per-slide structure, and table cells. The agent then gets `view_image`, so it can look at the template first.
+- **Edits are made in place on the original template**: a new sandbox tool, `/opt/office/template.mjs` (`outline` / `edit` / `render` / `compare`), handles this. For docx it can replace or insert paragraphs, fill tables, set cells and replace placeholders. For pptx it can duplicate, delete and move slides, and replace text-box text while keeping bullet levels. For xlsx it reads the template with exceljs and fills in values. The style sheet, headers and footers, numbering, slide masters, theme colours and column widths are kept as they are, instead of being regenerated from scratch with docx or pptxgenjs.
+- **FinalCheck now compares the result against the template**: if paper size, orientation, margins, headers and footers, default font, paragraph styles, slide size or theme fonts differ from the template, the check fails and the task goes back to the agent for a fix. Differences that remain after fixing are reported but do not fail the task.
+
 ## 3.10.3 — 2026-12-13
 
 ### 中文
