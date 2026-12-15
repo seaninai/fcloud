@@ -171,7 +171,9 @@ jobs:
           kubectl -n fcloud-sandbox get networkpolicy sandbox-isolation
           # worker 的权限：能在沙箱命名空间建 Pod，不能读 Secret
           kubectl auth can-i create pods -n fcloud-sandbox --as=system:serviceaccount:fcloud:fcloud-worker | grep -qx yes
-          kubectl auth can-i get secrets -n fcloud --as=system:serviceaccount:fcloud:fcloud-worker | grep -qx no
+          # can-i 回答 no 时退出码是 1，所以先取输出再比
+          ans=$(kubectl auth can-i get secrets -n fcloud --as=system:serviceaccount:fcloud:fcloud-worker || true)
+          test "$ans" = no
       - name: 失败时打印现场
         if: failure()
         run: |
