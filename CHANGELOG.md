@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.15.2 — 2026-12-15
+
+### 中文
+- **单个 Word / Excel 也能翻页预览**：3.15.0 的整份 PDF 只接到了多文件任务上——单文件任务的结果里没有文件列表，PDF 生成了却没写进去，预览面板只能显示首页图。现在单文件也记进文件列表，预览面板用 PDF 查看器显示全部页。
+
+### English
+- **Single Word / Excel files get the full-PDF preview too.** 3.15.0 only wired the PDF into multi-file results; single-file results had no file list, so the PDF was saved but never referenced. Single files are now listed and the preview panel shows every page.
+
 ## 3.15.1 — 2026-12-15
 
 ### 中文
