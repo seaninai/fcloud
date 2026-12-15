@@ -1,0 +1,120 @@
+name: release
+# 每次版本号变了（package.json 的 version），在 main 上的镜像构建成功后自动发布：
+#   1. 镜像加一个版本标签：fcloud-api / worker / web 的 :<commit sha> → 再打一个 :<版本号>
+#   2. Helm chart 打包（镜像版本钉死成这个版本号）推到 GHCR：oci://ghcr.io/<owner>/charts/fcloud
+#   3. GitHub Release：标签 v<版本号>，说明取自 CHANGELOG.md 里这个版本的那一段，附上 chart 压缩包
+# 同一个版本只发布一次（标签已存在就跳过），所以只改代码不升版本号时什么都不做。
+on:
+  workflow_run:
+    workflows: [images]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  HELM_VERSION: v3.22.2
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # workflow_run 时发布的是「镜像对应的那个提交」，而不是此刻 main 的最新提交
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      - name: 读版本号，判断要不要发布
+        id: v
+        run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          SHA=$(git rev-parse HEAD)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null; then
+            echo "v$V 已经发布过，跳过"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          # chart 版本必须和应用版本一致（单测也会查）
+          grep -qx "version: $V" charts/fcloud/Chart.yaml
+      - uses: docker/login-action@v3
+        if: steps.v.outputs.skip == 'false'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 镜像打版本标签
+        if: steps.v.outputs.skip == 'false'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          SHA: ${{ steps.v.outputs.sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          for s in api worker web; do
+            # 这个提交没改到 api / worker / web 时没有对应 sha 的镜像，用 latest（就是上一次构建的）
+            src="ghcr.io/$OWNER/fcloud-$s:$SHA"
+            docker buildx imagetools inspect "$src" >/dev/null 2>&1 || src="ghcr.io/$OWNER/fcloud-$s:latest"
+            docker buildx imagetools create -t "ghcr.io/$OWNER/fcloud-$s:$V" "$src"
+            echo "fcloud-$s:$V ← $src"
+          done
+      - uses: azure/setup-helm@v4
+        if: steps.v.outputs.skip == 'false'
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: 打包 chart 并推到 GHCR
+        if: steps.v.outputs.skip == 'false'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          # 发布出去的 chart 默认就用这个版本的镜像，而不是 latest
+          sed -i "s/^  tag: latest$/  tag: \"$V\"/" charts/fcloud/values.yaml
+          grep -q "^  tag: \"$V\"$" charts/fcloud/values.yaml
+          helm lint charts/fcloud
+          helm package charts/fcloud -d dist
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "dist/fcloud-$V.tgz" "oci://ghcr.io/$OWNER/charts"
+      - name: 生成发布说明（取 CHANGELOG 里这个版本的段落）
+        if: steps.v.outputs.skip == 'false'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          awk -v v="## $V " 'index($0, v)==1 {p=1; next} /^## [0-9]/ {if (p) exit} p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "见 CHANGELOG.md" > notes.md
+          cat >> notes.md <<EOF
+
+          ---
+
+          **安装 / Install**
+
+          \`\`\`bash
+          helm install fcloud oci://ghcr.io/$OWNER/charts/fcloud --version $V -n fcloud --create-namespace -f my-values.yaml
+          \`\`\`
+
+          镜像 / Images: \`ghcr.io/$OWNER/fcloud-{api,worker,web}:$V\` · 部署说明 / Guide: [docs/SELF-HOSTING.md](https://github.com/${{ github.repository }}/blob/v$V/docs/SELF-HOSTING.md)
+          EOF
+          sed -i 's/^          //' notes.md
+      - name: 创建 GitHub Release
+        if: steps.v.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ steps.v.outputs.version }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          gh release create "v$V" "dist/fcloud-$V.tgz" \
+            --target "$SHA" --title "v$V" --notes-file notes.md --latest
