@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildZip, crc32, findFilesOfKind, listDeliverables, matchTemplateByName, mergeDocumentReports, naturalCompare, normalizeChineseNumerals,
+  buildZip, crc32, findFilesOfKind, listDeliverables, matchTemplateByName, MAX_VERIFY_FILES, mergeDocumentReports, naturalCompare, normalizeChineseNumerals,
+  unverifiedFilesCheck,
 } from './deliverables.js';
+import { LIMITS } from '@fcloud/shared';
 import type { BrowserVerifyReport } from '../verify/report.js';
 
 describe('多文件交付：排序与筛选', () => {
@@ -92,5 +94,22 @@ describe('多文件交付：zip', () => {
     expect(new TextDecoder().decode(zip.subarray(30, 30 + nameLen))).toBe('实验一.docx');
     expect(new TextDecoder().decode(zip.subarray(30 + nameLen, 30 + nameLen + 5))).toBe('hello');
     expect(view.getUint32(14, true)).toBe(crc32(a));
+  });
+});
+
+describe('unverifiedFilesCheck（3.14.2）', () => {
+  it('没有超出时不加说明', () => {
+    expect(unverifiedFilesCheck(['a.docx', 'b.docx'], 2)).toBeUndefined();
+  });
+  it('超出时是一条通过项，写明多少个没验、是哪些', () => {
+    const files = Array.from({ length: 12 }, (_, i) => `报告${i + 1}.docx`);
+    const check = unverifiedFilesCheck(files, MAX_VERIFY_FILES);
+    expect(check?.ok).toBe(true);
+    expect(check?.name).toBe('verify.files.unverified');
+    expect(check?.detail).toBe(`另有 4 个文件没有逐个验收（每个任务最多验收 ${MAX_VERIFY_FILES} 个）：报告9.docx、报告10.docx、报告11.docx 等 4 个`);
+  });
+  it('上限和「一个任务最多交付几个文件」是同一个数', () => {
+    expect(MAX_VERIFY_FILES).toBe(LIMITS.maxDeliverableFiles);
+    expect(LIMITS.maxDeliverableFiles).toBe(8);
   });
 });

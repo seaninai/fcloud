@@ -27,7 +27,7 @@ import { loadTaskUserProfile } from '../agent/user-profile.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
 import { hasTemplatePages, prepareTemplates, runTemplateChecks, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
 import type { TaskUpload } from '../db/mysql.js';
-import { buildZip, findFilesOfKind, listDeliverables, MAX_VERIFY_FILES, MAX_ZIP_BYTES, mergeDocumentReports, ZIP_NAME, type FileViewport } from './deliverables.js';
+import { buildZip, findFilesOfKind, listDeliverables, MAX_VERIFY_FILES, MAX_ZIP_BYTES, mergeDocumentReports, unverifiedFilesCheck, ZIP_NAME, type FileViewport } from './deliverables.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
@@ -1207,6 +1207,8 @@ export function createLifecycle(deps: LifecycleDeps) {
           entries.push({ file, report });
         }
         const merged = mergeDocumentReports(entries);
+        const unverified = unverifiedFilesCheck(all, targets.length);
+        if (unverified) merged.checks.push(unverified);
         logger.info(`文档验收 ${task.id}：${entries.length}/${all.length} 个 .${kind}，ok=${merged.ok}${merged.infra ? ' infra' : ''}，预览 ${merged.viewports.filter((v) => v.screenshot?.byteLength).length} 张`);
         return merged;
       }

@@ -108,6 +108,7 @@ const CJK = /[一-鿿]/;
 
 /** 全部验收清单原话（变量填具体值；嵌套句也在里面）。 */
 const SAMPLES: readonly string[] = [
+  '另有 2 个文件没有逐个验收（每个任务最多验收 8 个）：report-9.docx、report-10.docx',
   // report.ts：视口
   '手机宽度（390px）页面打开正常',
   '桌面宽度（1440px）页面打开正常',

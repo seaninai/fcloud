@@ -73,6 +73,10 @@ const RULES: readonly Rule[] = [
   [/^任务已取消。$/, 'Task canceled.'],
   [/^今天的额度用完了，明天再来吧。$/, "You've used up today's allowance. Please come back tomorrow."],
   // 对话回合（api/src/chat-llm.ts、chat-turn.ts、chat-turn-runner.ts）
+  [/^已记住 1 条（可在设置 → 记忆里查看）$/, 'Saved 1 item (see Settings → Memory)'],
+  [/^没有记录$/, 'Not saved'],
+  [/^已删除$/, 'Deleted'],
+  [/^没有找到要删的记忆$/, 'No matching memory to delete'],
   [/^大模型返回 (\d+)$/, (code) => `The model returned an error (${code})`],
   [/^大模型没有返回内容$/, 'The model returned nothing'],
   [/^对话回合等待模型响应超过 (\d+) 秒（网关无数据）$/, (s2) => `No response from the model for ${s2}s`],

@@ -283,10 +283,15 @@ export async function assertUploadsOwned(
   if (!unique.length) return;
   const placeholders = unique.map(() => '?').join(', ');
   const [rows] = await mysql.execute<RowDataPacket[]>(`
-    SELECT id FROM uploads WHERE user_id = ? AND id IN (${placeholders})
+    SELECT id, size FROM uploads WHERE user_id = ? AND id IN (${placeholders})
   `, [userId, ...unique]);
   if (rows.length !== unique.length) {
     throw new HttpError(400, 'BAD_REQUEST', '附件不存在或不属于当前用户');
+  }
+  // 3.14.2：一条消息的附件加起来不超过 uploadsTotalMaxBytes（web 端也先拦一次，这里是兜底）。
+  const total = rows.reduce((sum, row) => sum + Number(row.size ?? 0), 0);
+  if (total > LIMITS.uploadsTotalMaxBytes) {
+    throw new HttpError(400, 'UPLOADS_TOO_LARGE', `附件加起来太大，一次最多 ${LIMITS.uploadsTotalMaxBytes / 1024 / 1024}MB`);
   }
 }
 

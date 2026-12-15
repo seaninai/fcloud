@@ -172,7 +172,7 @@ function readSubmission(body: unknown): Submission {
   if (!Array.isArray(uploadIds) || !uploadIds.every(isUploadId)) {
     throw new HttpError(400, 'BAD_REQUEST', '上传文件 ID 无效');
   }
-  // 一次最多 8 个附件（产品要求）；web 输入框按 LIMITS.maxUploadsPerMessage 限制，这里是兜底。
+  // 一次最多 LIMITS.maxUploadsPerMessage 个附件（产品要求）；web 输入框按 LIMITS.maxUploadsPerMessage 限制，这里是兜底。
   if (uploadIds.length > LIMITS.maxUploadsPerMessage) {
     throw new HttpError(400, 'TOO_MANY_UPLOADS', `最多 ${LIMITS.maxUploadsPerMessage} 个附件`);
   }

@@ -10,7 +10,7 @@ import { REDIS_KEYS, type MessageContent, type TurnToolEvent } from '@fcloud/sha
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildApp } from './app.js';
 import { registerAuthRoutes } from './auth.js';
-import { executeTurn, type TurnJob, type TurnRunnerOptions } from './chat-turn-runner.js';
+import { executeTurn, MEMORY_TOOL_OUTCOME, type TurnJob, type TurnRunnerOptions } from './chat-turn-runner.js';
 import { startFakeLlm, type FakeLlm } from './fake-llm.js';
 import * as taskPublisher from './task-publisher.js';
 import { registerTurnRoutes, turnOwnerKey } from './turn-events.js';
@@ -334,8 +334,8 @@ describe('executeTurn：工具事件直播、回放与消息历史', () => {
     expect(publish).toHaveBeenCalledTimes(1);
     const events = toolEvents(redis.replay);
     expect(events.map(({ data }) => [data.name, data.ok, data.target])).toEqual([
-      ['remember', false, undefined],
-      ['forget', true, undefined],
+      ['remember', false, MEMORY_TOOL_OUTCOME.remember.fail],
+      ['forget', true, MEMORY_TOOL_OUTCOME.forget.ok],
       ['search_past_chats', true, '公开项目介绍'],
       ...credentialUrls.map(() => ['web_fetch', true, undefined]),
       ['build', false, `site · ${brief}`.slice(0, 60)],

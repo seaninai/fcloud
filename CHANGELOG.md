@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.14.2 — 2026-12-15
+
+### 中文
+- **文件个数统一成一个标准**：一个任务最多交付 8 个文件，FinalCheck 也逐个验收 8 个（同一个数 `LIMITS.maxDeliverableFiles`）。提示词告诉 agent 超过 8 份先做前 8 份、剩下的请用户继续要；万一还是超了，多出来的照常能下载，但验收里会写明「另有 N 个文件没有逐个验收」，不让人以为全部验过。
+- **上传放宽**：一条消息最多 15 个附件（原来 8 个），所有附件加起来不超过 200MB（单个仍是 50MB）。网页端和 api 都会拦。聊天时直接给模型看的图片仍最多 8 张。
+- **对话里的「记住」步骤看得懂了**：以前只显示 `remember remember`，展开也是同样两个词。现在显示「记住 · 已记住 1 条（可在设置 → 记忆里查看）」或「没有记录」；为了隐私，事件里不写记忆的主题和内容。展开内容和这一行完全一样的步骤不再给展开按钮。
+
+### English
+- **One file limit everywhere**: a task delivers at most 8 files, and FinalCheck checks up to 8 one by one (same constant, `LIMITS.maxDeliverableFiles`). The prompt tells the agent to make the first 8 and ask the user to continue; if it still makes more, the extras stay downloadable but the report says "N more files were not checked one by one".
+- **Bigger uploads**: up to 15 attachments per message (was 8), at most 200 MB in total (still 50 MB per file), enforced in the web app and the API. Images sent straight to the chat model stay capped at 8.
+- **Readable "remember" step**: it used to show `remember remember`. It now reads "Remembered · saved 1 item (see Settings → Memory)" or "not saved"; memory topics and content stay out of the event log for privacy. Rows whose expanded text would just repeat the row no longer expand.
+
 ## 3.14.1 — 2026-12-15
 
 ### 中文

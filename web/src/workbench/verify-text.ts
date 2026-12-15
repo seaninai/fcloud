@@ -48,6 +48,8 @@ export const VERIFY_RULES: Array<[RegExp, string | ((...m: string[]) => string)]
   [/^手机宽度（(\d+)px）页面打开正常$/, (w) => `Page opens normally at mobile width (${w}px)`],
   [/^桌面宽度（(\d+)px）页面打开正常$/, (w) => `Page opens normally at desktop width (${w}px)`],
   [/^控制台没有报错$/, 'No console errors'],
+  // 3.14.2 交付文件超过逐个验收上限（worker/src/queue/deliverables.ts unverifiedFilesCheck）
+  [/^另有 (\d+) 个文件没有逐个验收（每个任务最多验收 (\d+) 个）：([\s\S]*)$/, (n, max, names) => `${n} more file(s) were not checked one by one (at most ${max} per task): ${names}`],
   // 3.10.0 视觉检查（问题描述由模型按用户需求的语言写，这里只翻前缀）
   [/^视觉检查通过：截图里没有看到严重的显示问题$/, 'Visual check passed: no serious display problems in the screenshots'],
   [/^视觉检查发现：([\s\S]+)$/, (issues) => `Visual check found: ${issues}`],
