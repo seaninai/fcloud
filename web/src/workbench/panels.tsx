@@ -289,7 +289,7 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
             return (
               <Fragment key={conversation.id}>
               {header && <li className="wb-grp" role="presentation">{t(GROUP_KEYS[group])}</li>}
-              <li className={`wb-row ${on ? 'on' : ''}`}>
+              <li className={`wb-row ${on ? 'on' : ''}${runningId === conversation.id ? ' running' : ''}`}>
                 <button
                   type="button" aria-current={on ? 'page' : undefined}
                   onClick={() => onSelect(conversation.id)}
