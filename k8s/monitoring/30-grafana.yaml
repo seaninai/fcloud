@@ -1,4 +1,4 @@
-# 看板：Grafana，挂在 https://fcloud.cncloud.uk/grafana/ 下（经 web 容器的 nginx 转发，见 web/deploy/nginx.conf）。
+# 看板：Grafana，挂在 https://fcloud.finalcheck.app/grafana/ 下（经 web 容器的 nginx 转发，见 web/deploy/nginx.conf）。
 # 登录账号密码来自 Secret grafana-admin（**用户本人在服务器上创建**，不进 git）；
 # 没建这个 Secret 时 Pod 不会启动 —— 宁可打不开，也不能用默认的 admin/admin 暴露在公网上。
 apiVersion: v1
@@ -69,7 +69,7 @@ spec:
           ports:
             - { name: http, containerPort: 3000 }
           env:
-            - { name: GF_SERVER_ROOT_URL, value: "https://fcloud.cncloud.uk/grafana/" }
+            - { name: GF_SERVER_ROOT_URL, value: "https://fcloud.finalcheck.app/grafana/" }
             - { name: GF_SERVER_SERVE_FROM_SUB_PATH, value: "true" }
             - name: GF_SECURITY_ADMIN_USER
               valueFrom: { secretKeyRef: { name: grafana-admin, key: user } }

@@ -9,4 +9,4 @@ Disallow: /admin
 Disallow: /api/
 Disallow: /grafana/
 
-Sitemap: https://fcloud.cncloud.uk/sitemap.xml
+Sitemap: https://fcloud.finalcheck.app/sitemap.xml

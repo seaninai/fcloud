@@ -53,7 +53,7 @@ describe('首页渲染', () => {
     expect(hrefs).toContain('/register');
     expect(hrefs).toContain('/login');
     // 原型里的绝对地址必须全部换掉
-    expect(hrefs.some((h) => h?.startsWith('https://fcloud.cncloud.uk'))).toBe(false);
+    expect(hrefs.some((h) => /^https:\/\/fcloud\.(cncloud\.uk|finalcheck\.app)/.test(h ?? ''))).toBe(false);
   });
 
   it('删掉了「设计原型」字样（issue #25 第 8 条）', () => {

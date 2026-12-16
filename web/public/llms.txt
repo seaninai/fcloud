@@ -5,37 +5,37 @@
 fcloud is a cloud AI workbench: describe what you want in one sentence, and it builds it in an isolated sandbox, verifies it itself (FinalCheck), and delivers it. Websites are its strength — hosted on a shareable URL as soon as they are done — and it also makes slides (.pptx + PDF), Word documents, Excel sheets and explainer videos. Invite-only beta.
 
 ## 链接 / Links
-- [首页 / Home](https://fcloud.cncloud.uk/)
-- [用邀请码注册 / Register with an invite code](https://fcloud.cncloud.uk/register)
+- [首页 / Home](https://fcloud.finalcheck.app/)
+- [用邀请码注册 / Register with an invite code](https://fcloud.finalcheck.app/register)
 - [FinalCheck（本地验收客户端 / desktop verification client）](https://finalcheck.app/)
 - [源代码 / Source code (Apache-2.0)](https://github.com/seaninai/fcloud)
 
 ## 作品示例 / Examples
-- https://fcloud.cncloud.uk/templates/3d-cathedral-light-tour/
-- https://fcloud.cncloud.uk/templates/3d-photo-gallery/
-- https://fcloud.cncloud.uk/templates/ai-launch/
-- https://fcloud.cncloud.uk/templates/app-glass/
-- https://fcloud.cncloud.uk/templates/blog-glass/
-- https://fcloud.cncloud.uk/templates/cafe-warm/
-- https://fcloud.cncloud.uk/templates/dashboard-data/
-- https://fcloud.cncloud.uk/templates/deck-brand/
-- https://fcloud.cncloud.uk/templates/deck-data-review/
-- https://fcloud.cncloud.uk/templates/deck-launch/
-- https://fcloud.cncloud.uk/templates/deck-lesson/
-- https://fcloud.cncloud.uk/templates/deck-onboarding/
-- https://fcloud.cncloud.uk/templates/deck-pitch/
-- https://fcloud.cncloud.uk/templates/deck-quarterly-plan/
-- https://fcloud.cncloud.uk/templates/deck-report/
-- https://fcloud.cncloud.uk/templates/devtool-terminal/
-- https://fcloud.cncloud.uk/templates/event-playful/
-- https://fcloud.cncloud.uk/templates/explainer-cinema/
-- https://fcloud.cncloud.uk/templates/firm-paper/
-- https://fcloud.cncloud.uk/templates/hot-air-balloon-rides-website/
-- https://fcloud.cncloud.uk/templates/perfume-product-page/
-- https://fcloud.cncloud.uk/templates/portfolio-brutal/
-- https://fcloud.cncloud.uk/templates/saas-swiss/
-- https://fcloud.cncloud.uk/templates/shop-swiss/
-- https://fcloud.cncloud.uk/templates/snow-globe-toy/
-- https://fcloud.cncloud.uk/templates/sushi-omakase-restaurant-website/
-- https://fcloud.cncloud.uk/templates/techno-club-night-event-page/
-- https://fcloud.cncloud.uk/templates/y2k-chrome-fashion-drop-page/
+- https://fcloud.finalcheck.app/templates/3d-cathedral-light-tour/
+- https://fcloud.finalcheck.app/templates/3d-photo-gallery/
+- https://fcloud.finalcheck.app/templates/ai-launch/
+- https://fcloud.finalcheck.app/templates/app-glass/
+- https://fcloud.finalcheck.app/templates/blog-glass/
+- https://fcloud.finalcheck.app/templates/cafe-warm/
+- https://fcloud.finalcheck.app/templates/dashboard-data/
+- https://fcloud.finalcheck.app/templates/deck-brand/
+- https://fcloud.finalcheck.app/templates/deck-data-review/
+- https://fcloud.finalcheck.app/templates/deck-launch/
+- https://fcloud.finalcheck.app/templates/deck-lesson/
+- https://fcloud.finalcheck.app/templates/deck-onboarding/
+- https://fcloud.finalcheck.app/templates/deck-pitch/
+- https://fcloud.finalcheck.app/templates/deck-quarterly-plan/
+- https://fcloud.finalcheck.app/templates/deck-report/
+- https://fcloud.finalcheck.app/templates/devtool-terminal/
+- https://fcloud.finalcheck.app/templates/event-playful/
+- https://fcloud.finalcheck.app/templates/explainer-cinema/
+- https://fcloud.finalcheck.app/templates/firm-paper/
+- https://fcloud.finalcheck.app/templates/hot-air-balloon-rides-website/
+- https://fcloud.finalcheck.app/templates/perfume-product-page/
+- https://fcloud.finalcheck.app/templates/portfolio-brutal/
+- https://fcloud.finalcheck.app/templates/saas-swiss/
+- https://fcloud.finalcheck.app/templates/shop-swiss/
+- https://fcloud.finalcheck.app/templates/snow-globe-toy/
+- https://fcloud.finalcheck.app/templates/sushi-omakase-restaurant-website/
+- https://fcloud.finalcheck.app/templates/techno-club-night-event-page/
+- https://fcloud.finalcheck.app/templates/y2k-chrome-fashion-drop-page/

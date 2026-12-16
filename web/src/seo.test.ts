@@ -12,17 +12,17 @@ describe('SEO 文件', () => {
     expect(robots).toContain('Allow: /');
     expect(robots).toContain('Disallow: /app');
     expect(robots).toContain('Disallow: /api/');
-    expect(robots).toContain('Sitemap: https://fcloud.cncloud.uk/sitemap.xml');
+    expect(robots).toContain('Sitemap: https://fcloud.finalcheck.app/sitemap.xml');
   });
   it('sitemap.xml 列出首页和模板演示页', () => {
     const sitemap = read('sitemap.xml');
-    expect(sitemap).toContain('<loc>https://fcloud.cncloud.uk/</loc>');
-    expect(sitemap).toMatch(/<loc>https:\/\/fcloud\.cncloud\.uk\/templates\/[a-z0-9-]+\/<\/loc>/);
+    expect(sitemap).toContain('<loc>https://fcloud.finalcheck.app/</loc>');
+    expect(sitemap).toMatch(/<loc>https:\/\/fcloud\.finalcheck\.app\/templates\/[a-z0-9-]+\/<\/loc>/);
   });
   it('index.html 有 canonical、分享卡片和结构化数据，favicon 是能抓取的文件', () => {
     const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
-    expect(html).toContain('<link rel="canonical" href="https://fcloud.cncloud.uk/" />');
-    expect(html).toContain('property="og:image" content="https://fcloud.cncloud.uk/og.png"');
+    expect(html).toContain('<link rel="canonical" href="https://fcloud.finalcheck.app/" />');
+    expect(html).toContain('property="og:image" content="https://fcloud.finalcheck.app/og.png"');
     expect(html).toContain('application/ld+json');
     expect(html).toContain('href="/favicon.svg"');
     expect(html).not.toContain('href="data:image/svg');

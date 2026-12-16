@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.15.8 — 2026-12-17
+
+### 中文
+- **fcloud 搬到 fcloud.finalcheck.app**，和 FinalCheck 同一个品牌域名。
+  - canonical、分享卡片、结构化数据、`sitemap.xml`、`robots.txt`、`llms.txt` 和 Grafana 的根地址都改成新域名。
+  - 旧地址 `fcloud.cncloud.uk` 逐页 301 到新地址。登录状态跟着域名走（Cookie 只属于发它的网站），所以搬家后需要重新登录一次；账号和数据都不变。
+  - 用户做的网站仍在 `fcloud-files.cncloud.uk`：主站和用户内容从此分属两个不同的域名，用户内容出了问题不会连累主站。
+  - 新增宿主机 nginx 配置 `nginx/fcloud-app.conf`。
+
+### English
+- **fcloud moved to fcloud.finalcheck.app**, the same brand domain as FinalCheck.
+  - Canonical, share cards, structured data, `sitemap.xml`, `robots.txt`, `llms.txt` and the Grafana root URL now use the new domain.
+  - The old `fcloud.cncloud.uk` address 301-redirects page by page. Sign-in is tied to the domain (a cookie belongs to the site that set it), so users sign in once more after the move; accounts and data are unchanged.
+  - Sites that users build stay on `fcloud-files.cncloud.uk`. The main site and user content now live on different domains, so a problem with user content can't take the main site down with it.
+  - Adds the host nginx config `nginx/fcloud-app.conf`.
+
 ## 3.15.7 — 2026-12-17
 
 ### 中文
