@@ -131,7 +131,24 @@ describe('slides 成果卡', () => {
 });
 
 describe('slides 预览面板', () => {
-  it('新 slides 显示首页图，不内嵌交付的 PDF（它带下载响应头，内嵌会触发下载）', () => {
+  it('新 slides 有预览 PDF（3.15.6）：内嵌 __checks/slides.pdf 翻页看全部，绝不内嵌带下载头的交付 PDF', () => {
+    const SLIDES_PDF = `${BASE}/__checks/slides.pdf`;
+    const files = verification.files!.map((file) => file.kind === 'pptx' ? { ...file, pdf: SLIDES_PDF } : file);
+    const item: PreviewItem = { id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', imageUrl: PREVIEW, files };
+    const { container } = render(
+      <PreviewPanel items={[item]} selected={item} onSelect={vi.fn()} onClose={vi.fn()} />,
+    );
+    const frame = container.querySelector('iframe.wb-pv-pdf');
+    expect(frame?.getAttribute('src')).toBe(`${SLIDES_PDF}#view=FitH`);
+    expect(container.querySelector(`iframe[src^="${PDF}"]`)).toBeNull();
+    expect(container.querySelector('.wb-office-preview img')).toBeNull();
+    // 「打开完整 PDF」也指向预览副本；没有文件 tab
+    expect(container.querySelector('a[aria-label="在新窗口打开完整 PDF"]')?.getAttribute('href')).toBe(SLIDES_PDF);
+    expect(container.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(container.textContent).toContain('季度复盘.pptx');
+  });
+
+  it('老 slides（没有预览 PDF）仍显示首页图，不内嵌交付的 PDF（它带下载响应头，内嵌会触发下载）', () => {
     const item: PreviewItem = {
       id: TASK_ID, type: 'slides', url: PPTX, title: '季度复盘', imageUrl: PREVIEW, files: verification.files,
     };

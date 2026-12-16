@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.15.6 — 2026-12-16
+
+### 中文
+- **PPT 也能在预览面板里翻看全部页**：和 Word / Excel 一样，点开预览就是整份 PDF，可以上下滚动、缩放。worker 另存一份不带「下载」响应头的副本（`__checks/slides.pdf`）专门给预览用；「下载 PDF」「下载 PPTX」仍指向原文件，点了照样是下载。手机上和以前一样显示首页图，页头给「在新窗口打开完整 PDF」。老 PPT 任务没有这份副本，继续显示首页图。
+
+### English
+- **Page through the whole deck in the preview panel.** Like Word and Excel, slides now open as the full PDF — scroll through every page and zoom. The worker saves an inline copy without the download header (`__checks/slides.pdf`) just for the preview; "Download PDF" and "Download PPTX" still point at the original files and still download. Phones keep the first-page image with an "Open the full PDF" link in the header. Older slide tasks don't have the copy and keep showing the first-page image.
+
 ## 3.15.5 — 2026-12-16
 
 ### 中文

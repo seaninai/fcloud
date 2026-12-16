@@ -24,6 +24,7 @@ import { createSandboxTracked } from '../alerts/tracked-create.js';
 import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.js';
 import { systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
+import { attachSlidesPreviewPdf } from './slides-preview.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
 import { hasTemplatePages, prepareTemplates, runTemplateChecks, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
 import type { TaskUpload } from '../db/mysql.js';
@@ -920,6 +921,10 @@ export function createLifecycle(deps: LifecycleDeps) {
         if (isPdf) {
           files.push({ kind: 'pdf', name: pdfFile, url: fileUrl(deps.filesBaseUrl, taskId, pdfFile) });
         }
+      }
+      // 3.15.6：PPT 的整份 PDF 预览（不带下载头的副本，挂在 pptx 那条的 pdf 上；失败只是没有翻页预览）
+      if (pptxFile) {
+        await attachSlidesPreviewPdf({ store: deps.store, db: deps.db, filesBaseUrl: deps.filesBaseUrl, taskId, files, pptxFile, pdfFile, logger });
       }
       // 3.15.2：单个 Word / Excel 也写进 files，预览面板才拿得到它的整份 PDF（以前只有多文件才有 files）。
       if (!multiFile && officeFile) {

@@ -221,7 +221,10 @@ export interface TaskResultFile {
   url: string;
   /** FinalCheck 渲染的首屏预览图 URL（只有验收过且渲染成功的文件才有）。 */
   preview?: string;
-  /** 3.15.0：整份文件导出的 PDF（预览面板翻页看全部内容；最多 60 页）。 */
+  /**
+   * 3.15.0：整份文件导出的 PDF（预览面板翻页看全部内容；最多 60 页）。
+   * 3.15.6：slides 挂在 pptx 那条上，指向不带下载头的副本 __checks/slides.pdf（下载仍用 pdf 那条的 url）。
+   */
   pdf?: string;
   /** 字节数（可选，前端显示用）。 */
   size?: number;
