@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.15.7 — 2026-12-17
+
+### 中文
+- FinalCheck 官网搬到 **finalcheck.app**：首页结构化数据（sameAs）和 `llms.txt` 里的链接改成新域名。旧地址 `finalcheck.cncloud.uk` 逐页 301 到新地址，老链接照常可用。
+
+### English
+- The FinalCheck website moved to **finalcheck.app**: the homepage structured data (sameAs) and `llms.txt` now link to the new domain. The old `finalcheck.cncloud.uk` address 301-redirects page by page, so old links keep working.
+
 ## 3.15.6 — 2026-12-16
 
 ### 中文
