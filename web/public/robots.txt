@@ -1,0 +1,12 @@
+# fcloud — robots.txt
+# 首页和模板演示页欢迎抓取；工作台、管理后台、接口是登录后的私人页面，不抓。
+# 主流 AI 爬虫（GPTBot、ClaudeBot、PerplexityBot 等）同样按这条规则放行。
+
+User-agent: *
+Allow: /
+Disallow: /app
+Disallow: /admin
+Disallow: /api/
+Disallow: /grafana/
+
+Sitemap: https://fcloud.cncloud.uk/sitemap.xml

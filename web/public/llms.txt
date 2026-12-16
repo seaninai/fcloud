@@ -1,0 +1,41 @@
+# fcloud
+
+> fcloud 是一个云端 AI 工作台：用一句话描述你想要的东西，它会在隔离沙箱里做出来、自己验收（FinalCheck），再交付给你。最拿手的是网页——做完直接托管上线，给你一个能分享的网址；也能做 PPT（.pptx + PDF）、Word（.docx）、Excel（.xlsx）和讲解视频（.mp4）。目前是邀请制内测。
+
+fcloud is a cloud AI workbench: describe what you want in one sentence, and it builds it in an isolated sandbox, verifies it itself (FinalCheck), and delivers it. Websites are its strength — hosted on a shareable URL as soon as they are done — and it also makes slides (.pptx + PDF), Word documents, Excel sheets and explainer videos. Invite-only beta.
+
+## 链接 / Links
+- [首页 / Home](https://fcloud.cncloud.uk/)
+- [用邀请码注册 / Register with an invite code](https://fcloud.cncloud.uk/register)
+- [FinalCheck（本地验收客户端 / desktop verification client）](https://finalcheck.cncloud.uk/)
+- [源代码 / Source code (Apache-2.0)](https://github.com/seaninai/fcloud)
+
+## 作品示例 / Examples
+- https://fcloud.cncloud.uk/templates/3d-cathedral-light-tour/
+- https://fcloud.cncloud.uk/templates/3d-photo-gallery/
+- https://fcloud.cncloud.uk/templates/ai-launch/
+- https://fcloud.cncloud.uk/templates/app-glass/
+- https://fcloud.cncloud.uk/templates/blog-glass/
+- https://fcloud.cncloud.uk/templates/cafe-warm/
+- https://fcloud.cncloud.uk/templates/dashboard-data/
+- https://fcloud.cncloud.uk/templates/deck-brand/
+- https://fcloud.cncloud.uk/templates/deck-data-review/
+- https://fcloud.cncloud.uk/templates/deck-launch/
+- https://fcloud.cncloud.uk/templates/deck-lesson/
+- https://fcloud.cncloud.uk/templates/deck-onboarding/
+- https://fcloud.cncloud.uk/templates/deck-pitch/
+- https://fcloud.cncloud.uk/templates/deck-quarterly-plan/
+- https://fcloud.cncloud.uk/templates/deck-report/
+- https://fcloud.cncloud.uk/templates/devtool-terminal/
+- https://fcloud.cncloud.uk/templates/event-playful/
+- https://fcloud.cncloud.uk/templates/explainer-cinema/
+- https://fcloud.cncloud.uk/templates/firm-paper/
+- https://fcloud.cncloud.uk/templates/hot-air-balloon-rides-website/
+- https://fcloud.cncloud.uk/templates/perfume-product-page/
+- https://fcloud.cncloud.uk/templates/portfolio-brutal/
+- https://fcloud.cncloud.uk/templates/saas-swiss/
+- https://fcloud.cncloud.uk/templates/shop-swiss/
+- https://fcloud.cncloud.uk/templates/snow-globe-toy/
+- https://fcloud.cncloud.uk/templates/sushi-omakase-restaurant-website/
+- https://fcloud.cncloud.uk/templates/techno-club-night-event-page/
+- https://fcloud.cncloud.uk/templates/y2k-chrome-fashion-drop-page/

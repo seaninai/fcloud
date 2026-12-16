@@ -5,12 +5,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>fcloud — 说一句话，网站就上线了</title>
     <meta name="description" content="fcloud：说一句话，做好看的网页并直接给你一个能分享的网址；也能做 PPT、Word、Excel 和讲解视频。" />
-    <!-- favicon：F✓C 标志（与 FinalCheck 客户端图标一致的几何）。内联 SVG，省一个请求；与 SiteHeader 用同一份路径数据 -->
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%20width%3D%22512%22%20height%3D%22512%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%232a2a30%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23151518%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22au%22%20gradientUnits%3D%22userSpaceOnUse%22%20x1%3D%22130%22%20y1%3D%22130%22%20x2%3D%22440%22%20y2%3D%22390%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f0d29c%22%2F%3E%3Cstop%20offset%3D%220.55%22%20stop-color%3D%22%23d9a95c%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23b8843e%22%2F%3E%3C%2FlinearGradient%3E%3CradialGradient%20id%3D%22glow%22%20cx%3D%220.3%22%20cy%3D%220.15%22%20r%3D%220.9%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220.10%22%2F%3E%3Cstop%20offset%3D%220.6%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22480%22%20height%3D%22480%22%20rx%3D%22112%22%20fill%3D%22url(%23bg)%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22480%22%20height%3D%22480%22%20rx%3D%22112%22%20fill%3D%22url(%23glow)%22%2F%3E%3Crect%20x%3D%2217.5%22%20y%3D%2217.5%22%20width%3D%22477%22%20height%3D%22477%22%20rx%3D%22110.5%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-opacity%3D%220.09%22%20stroke-width%3D%223%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22url(%23au)%22%20stroke-width%3D%2230%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20transform%3D%22translate(-14%200)%22%3E%3Cpath%20d%3D%22M140%20362%20V196%20q0%20-44%2044%20-44%20H226%22%2F%3E%3Cpath%20d%3D%22M140%20258%20H208%22%2F%3E%3Cpath%20d%3D%22M392%20200%20A88%2088%200%201%200%20374%20338%22%2F%3E%3Cpath%20d%3D%22M356%20272%20L384%20300%20L436%20240%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E"
-    />
+    <!-- favicon：F✓C 标志（与 FinalCheck 客户端图标一致的几何）。3.15.5 起放成独立文件：搜索结果里的站点图标只认能抓取的 URL，内联 data: 不算 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="canonical" href="https://fcloud.cncloud.uk/" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="keywords" content="AI 做网站,一句话生成网页,AI 网页生成,AI 做PPT,AI 写Word,AI 做Excel,AI 视频,网站托管,fcloud,FinalCheck" />
+    <meta name="theme-color" content="#121214" />
+    <!-- 分享卡片（微信 / X / Slack / Discord 等抓这几个） -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="fcloud" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:url" content="https://fcloud.cncloud.uk/" />
+    <meta property="og:title" content="fcloud — 说一句话，网站就上线了" />
+    <meta property="og:description" content="描述你想要的，fcloud 做好、自己验收，给你一个能直接分享的网址。也能做 PPT、Word、Excel 和讲解视频。" />
+    <meta property="og:image" content="https://fcloud.cncloud.uk/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="fcloud — 说一句话，网站就上线了" />
+    <meta name="twitter:description" content="One sentence in, a live website out — built, self-verified and hosted. Also slides, Word, Excel and videos." />
+    <meta name="twitter:image" content="https://fcloud.cncloud.uk/og.png" />
+    <link rel="alternate" type="text/plain" href="https://fcloud.cncloud.uk/llms.txt" title="llms.txt" />
+    <!-- 结构化数据：告诉搜索引擎「这是一个什么网站 / 什么产品」 -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://fcloud.cncloud.uk/#website",
+            "url": "https://fcloud.cncloud.uk/",
+            "name": "fcloud",
+            "inLanguage": ["zh-CN", "en"],
+            "description": "说一句话，fcloud 做好网页、自己验收，并给你一个能分享的网址。"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "fcloud",
+            "url": "https://fcloud.cncloud.uk/",
+            "applicationCategory": "DesignApplication",
+            "operatingSystem": "Web",
+            "description": "云端 AI 工作台：一句话生成并托管网页，也能做 PPT、Word、Excel 和讲解视频；每份交付前都经过 FinalCheck 自动验收。",
+            "image": "https://fcloud.cncloud.uk/og.png",
+            "sameAs": ["https://github.com/seaninai/fcloud", "https://finalcheck.cncloud.uk/"]
+          }
+        ]
+      }
+    </script>
     <!-- 默认浅色：只有用户明确存过 dark 才在第一帧加 .dark，避免首屏先黑再白。
          旧版本 key 会被首屏自动写进系统深色，这里一并忽略并清掉，升级后先回到浅色。 -->
     <script>
