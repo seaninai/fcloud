@@ -895,6 +895,59 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 19. Edits replace in place, a redesigned home screen, and a site search engines can find (v3.15.3 → v3.15.5)
+
+**Symptom**
+- After editing the last message and pressing "Resend", the old message and its reply stayed and a new turn appeared below; the model saw both versions.
+- New-chat home screen: five cards in two columns, the last one alone; the card text touched the edges.
+- The sidebar showed only three small dots for "working", easy to miss.
+- The user could not find the fcloud site in search, while the finalcheck site on the same server could be found.
+
+**Investigation**
+- Editing: the front end just called "send" again with the new text; the back end never knew it was an edit.
+- Cramped cards: the browser's computed style showed `padding: 0`. The generic rule `.wb button { padding: 0 }` (a class plus a tag) beats `.wb-cap` (one class) on specificity, so the card's own padding never applied.
+- SEO: fetching both sites' home page, `/robots.txt` and `/sitemap.xml` with `curl`:
+  - finalcheck's home HTML has about 7,500 characters of readable text; fcloud's has an empty `<div id="root">` that only JavaScript fills in.
+  - fcloud's `/robots.txt` and `/sitemap.xml` returned the home page HTML — swallowed by nginx's SPA fallback (`try_files $uri /index.html`).
+  - No canonical, share cards or structured data; the favicon was an inline `data:` URI that search results can't fetch.
+
+**Root cause**
+- There was no "replace" operation, so the front end could only send a new message.
+- CSS specificity: a generic reset rule was more specific than the component rule and silently overrode it.
+- A single-page app is crawler-unfriendly by default: content is built in the browser, and Baidu, Bing and most AI crawlers don't run JavaScript; the fallback rule also turned every crawler file into the home page.
+
+**Fix**
+- **v3.15.3 edit-replace**:
+  - The send endpoint takes an optional `replaceMessageId`. Only the last user message can be replaced; a running reply or task returns 409.
+  - In one database transaction, delete that message and everything after it, then insert the new one.
+  - Tasks from the replaced turn keep their rows (billing, artifacts), but the conversation detail only shows tasks still referenced by a message or still running; the worker's previous-handoff lookup applies the same filter.
+  - The front end hides the old turn while sending and removes it locally on success.
+- **v3.15.3 home screen**: logo glow and a larger heading; five cards in one row, 3 + 2 on narrower screens, two columns plus one full-width row on phones; the selector became `.wb .wb-cap` to beat the generic rule.
+- **v3.15.4**: a gold shine sweeps the title of the working conversation (`background-clip: text` plus an animated background position); plain gold with reduced motion.
+- **v3.15.5 SEO**:
+  - Prerender the home page at build time (`vite build --ssr` plus `renderToString`) into `dist/index.html`; keep the empty shell as `app.html` for other routes.
+  - nginx serves the prerendered page for `/`, serves `robots.txt`, `sitemap.xml` and `llms.txt` as files, and falls back to `app.html` for everything else.
+  - Added robots (blocking /app, /admin, /api), a sitemap (home + 28 template demos), llms.txt, canonical, Open Graph / Twitter cards (1200×630), JSON-LD and a crawlable favicon.
+- **Deploys** now wait until no task is running on the server before `helm upgrade`, so user tasks aren't interrupted.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| Editing a message | old turn kept, new turn added | replaced in place; the model sees only the new one (integration test) |
+| Home cards | two columns + one alone; zero padding | five in a row / 3+2 / two columns on phones; 16px padding |
+| Home text visible to crawlers | ≈ 0 | ~18.5k characters of HTML (heading, products, 28 work links) |
+| `/robots.txt`, `/sitemap.xml` | returned the home page HTML | 200 with the right content type |
+| Share cards / structured data | none | Open Graph + Twitter + JSON-LD |
+
+**Lessons**
+- When a style doesn't apply, read the browser's computed value first, then find what overrides it. Keep generic reset rules as unspecific as possible.
+- Editing history needs a real back-end operation ("replace"), not a front-end imitation — and a decision about what happens to data linked to the deleted part.
+- Before shipping an SPA, look at it as a crawler: `curl` the raw HTML and check that robots and sitemap are real files. Prerendering (SSG) is the cheapest fix.
+- Getting indexed also needs a webmaster console (Google Search Console and the like) to verify the site and submit the sitemap — only the site owner can do that.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -917,3 +970,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Multi-file delivery: trace the data path to find where a list collapsed to its first item, cap per-file checks and queue each separately, add only optional fields | End-to-end data-path tracing / bounded fan-out / backward-compatible (additive) schema change |
 | Turn hard-coded values into a values form, diff before adopting production, auto-publish images / chart / Release on version change | Infrastructure as Code / Helm packaging and OCI artifacts / adopt existing resources instead of recreating / immutable versioned artifacts and release automation |
 | One shared limits constant and say what was skipped; keep the PDF verification already makes for the preview; teach the parser invisible structure like page breaks; run a real task down every path after release | Single source of truth / reuse intermediate artifacts / complete agent context (context engineering) / verify in production |
+| Make edits a real back-end "replace" and handle linked data; debug CSS specificity; prerender the SPA plus robots / sitemap / structured data; deploy only when idle | Explicit domain operations / CSS specificity / static site generation (SSG) and technical SEO / drain before deploy |
