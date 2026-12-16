@@ -52,6 +52,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   UNAUTHORIZED: '登录已过期，请重新登录',
   FORBIDDEN: '没有权限执行这个操作',
   RATE_LIMITED: '请求太频繁，请稍后再试',
+  EDIT_NOT_LAST: '只能修改最后一条消息',
+  EDIT_TASK_RUNNING: '这一轮的任务还在进行，结束后再修改',
+  EDIT_TURN_RUNNING: '回复还在生成，结束后再修改',
   VALIDATION_FAILED: '填写的内容不符合要求',
   NOT_FOUND: '请求的资源不存在',
 };
@@ -66,6 +69,9 @@ const ERROR_MESSAGES_EN: Record<string, string> = {
   UNAUTHORIZED: 'Your session has expired. Please log in again',
   FORBIDDEN: 'You do not have permission to do this',
   RATE_LIMITED: 'Too many requests. Please try again shortly',
+  EDIT_NOT_LAST: 'Only the last message can be edited',
+  EDIT_TASK_RUNNING: 'This turn\'s task is still running. Edit it when it finishes',
+  EDIT_TURN_RUNNING: 'The reply is still being written. Edit it when it finishes',
   VALIDATION_FAILED: 'Some of the details you entered are not valid',
   NOT_FOUND: 'The requested item does not exist',
   NETWORK: 'Cannot reach the server. Check your connection and try again',
@@ -262,13 +268,15 @@ export const api = {
     request<void>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // taskType 可选：不传 = 普通对话，由模型决定要不要动手（#43）；传了 = 用户明确要这类产物。
   // uploadIds（2026-12）：先经 POST /api/uploads 预签名直传，发送时只带 id；没有附件时不带这个字段。
-  submitMessage: (id: string, text: string, taskType?: TaskType, uploadIds?: string[]) =>
+  // replaceMessageId（3.15.3）：编辑最后一条消息时带上，服务端删掉它和之后的回复，用新内容取代。
+  submitMessage: (id: string, text: string, taskType?: TaskType, uploadIds?: string[], replaceMessageId?: number) =>
     request<{ message: Message; task?: Task; turn?: ChatTurnRef }>(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
       body: {
         text,
         ...(taskType ? { taskType } : {}),
         ...(uploadIds && uploadIds.length ? { uploadIds } : {}),
+        ...(replaceMessageId !== undefined ? { replaceMessageId: String(replaceMessageId) } : {}),
       },
     }),
   task: (id: string, signal?: AbortSignal) =>

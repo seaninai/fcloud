@@ -162,11 +162,13 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     return api.conversation(id, signal);
   }, []);
 
-  const submit = useCallback((id: string, text: string, type?: TaskType, uploadIds?: string[]): Promise<Submission> => {
+  const submit = useCallback((id: string, text: string, type?: TaskType, uploadIds?: string[], replaceMessageId?: number): Promise<Submission> => {
     // 没有附件时保持老调用形状（id, text, type），避免多传一个 undefined
-    const pending = uploadIds?.length
-      ? api.submitMessage(id, text, type, uploadIds)
-      : api.submitMessage(id, text, type);
+    const pending = replaceMessageId !== undefined
+      ? api.submitMessage(id, text, type, uploadIds, replaceMessageId)
+      : uploadIds?.length
+        ? api.submitMessage(id, text, type, uploadIds)
+        : api.submitMessage(id, text, type);
     const submission = pending.then((result) => {
       if (result.turn) turns.current.set(id, result.turn);
       setConversations((current) => {

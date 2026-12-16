@@ -426,6 +426,46 @@ it('「你好」只回文字：不建 task、不起沙箱、不占 running 配�
   expect(assistant?.content).toEqual({ type: 'text', text: '你好！有什么可以帮你？' });
 });
 
+it('3.15.3 编辑取代：改最后一条消息会删掉原消息和回复，用新内容重新回复；不是最后一条就 409', async () => {
+  setScript([
+    { deltas: ['第一版回复'] },
+    { deltas: ['第二版回复'] },
+  ]);
+  const owner = await seedUser();
+  const { id } = await createConversation(owner);
+  const first = await submit(owner, id, { text: '弄好' });
+  expect(first.statusCode).toBe(202);
+  const firstBody = first.json<{ message: Message; turn: { id: string } }>();
+  await waitTurnDone(firstBody.turn.id);
+  // 回合结束后活动指针会清掉；等它清掉再改（还在生成时改会 409）
+  for (let i = 0; i < 100; i += 1) {
+    const d = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+    if (d.json<{ activeTurnId: string | null }>().activeTurnId === null) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+
+  const edited = await app.inject({
+    method: 'POST', url: `/api/conversations/${id}/messages`, cookies: cookies(owner),
+    payload: { text: '你好', replaceMessageId: String(firstBody.message.id) },
+  });
+  expect(edited.statusCode).toBe(202);
+  const editedBody = edited.json<{ message: Message; turn: { id: string } }>();
+  await waitTurnDone(editedBody.turn.id);
+
+  const detail = await app.inject({ url: `/api/conversations/${id}`, cookies: cookies(owner) });
+  const messages = detail.json<{ messages: Message[] }>().messages;
+  const texts = messages.map((m) => `${m.role}:${m.content.type === 'text' ? m.content.text : m.content.type}`);
+  expect(texts).toEqual(['user:你好', 'assistant:第二版回复']);
+
+  // 旧消息 ID 已经不是最后一条（也不存在了）：再拿它改 → 409
+  const stale = await app.inject({
+    method: 'POST', url: `/api/conversations/${id}/messages`, cookies: cookies(owner),
+    payload: { text: '再改', replaceMessageId: String(firstBody.message.id) },
+  });
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json<{ error: { code: string } }>().error.code).toBe('EDIT_NOT_LAST');
+});
+
 it('刷新续接：详情返回 activeTurnId，回合结束后自动清掉', async () => {
   // 假网关晚 1s 回包，保证「回合仍在跑」的窗口足够稳定地读到指针（不是靠运气抢跑）
   setScript([{ deltas: ['好的'], delayMs: 1000 }]);

@@ -78,6 +78,8 @@ interface Submission {
   /** issue #43：可选。不带 = 普通对话回合；带了 = 用户明确要这类产物（仍由模型决定是否调用 build）。 */
   taskType?: TaskType;
   uploadIds: string[];
+  /** 3.15.3：编辑最后一条消息——删掉它和它之后的回复，用新内容取代（不再另起一条）。 */
+  replaceMessageId?: number;
 }
 
 const conversationColumns = 'id, title, incognito, created_at, updated_at';
@@ -164,7 +166,10 @@ function isUploadId(id: unknown): id is string {
 }
 
 function readSubmission(body: unknown): Submission {
-  const { text, taskType, uploadIds = [] } = readBody(body);
+  const { text, taskType, uploadIds = [], replaceMessageId } = readBody(body);
+  if (replaceMessageId !== undefined && (typeof replaceMessageId !== 'string' || !/^\d{1,18}$/.test(replaceMessageId))) {
+    throw new HttpError(400, 'BAD_REQUEST', '要替换的消息 ID 无效');
+  }
   if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'BAD_REQUEST', '消息不能为空');
   // issue #43：taskType 现在是**可选**的。不传 = 普通对话（由模型决定要不要动手）；
   // 传了就必须是合法类型（用户明确要这类产物）。
@@ -176,7 +181,12 @@ function readSubmission(body: unknown): Submission {
   if (uploadIds.length > LIMITS.maxUploadsPerMessage) {
     throw new HttpError(400, 'TOO_MANY_UPLOADS', `最多 ${LIMITS.maxUploadsPerMessage} 个附件`);
   }
-  return { text, ...(taskType !== undefined ? { taskType: taskType as TaskType } : {}), uploadIds };
+  return {
+    text,
+    ...(taskType !== undefined ? { taskType: taskType as TaskType } : {}),
+    uploadIds,
+    ...(replaceMessageId !== undefined ? { replaceMessageId: Number(replaceMessageId) } : {}),
+  };
 }
 
 async function inTransaction<T>(mysql: Pool, action: (connection: PoolConnection) => Promise<T>): Promise<T> {
@@ -259,6 +269,28 @@ async function insertMessage(
 }
 
 /**
+ * 3.15.3 编辑取代：删掉会话里最后一条用户文字消息，以及它之后的所有消息（附件消息、回复、任务结果），
+ * 新内容随后作为新的一条写入——界面上看就是「原地改掉」，模型的上下文里也不再有旧的那一轮。
+ * 只允许改**最后一条**用户消息，而且这一轮的任务必须已经结束（还在跑的不能改）。
+ * 被删那一轮建的任务行保留（计费 / 产物记录），但没有消息再指向它，会话详情里就不再显示。
+ */
+async function removeLastExchange(connection: PoolConnection, conversationId: string, messageId: number): Promise<void> {
+  const [rows] = await connection.execute<RowDataPacket[]>(`
+    SELECT id, role, JSON_UNQUOTE(JSON_EXTRACT(content, '$.type')) AS type FROM messages
+    WHERE conversation_id = ? AND role = 'user' AND JSON_UNQUOTE(JSON_EXTRACT(content, '$.type')) = 'text'
+    ORDER BY id DESC LIMIT 1
+  `, [conversationId]);
+  const last = rows[0] as { id: number | string } | undefined;
+  if (!last || Number(last.id) !== messageId) throw new HttpError(409, 'EDIT_NOT_LAST', '只能修改最后一条消息');
+  const [active] = await connection.execute<RowDataPacket[]>(`
+    SELECT 1 FROM messages m JOIN tasks t ON t.id = m.task_id
+    WHERE m.conversation_id = ? AND m.id >= ? AND t.status IN ('queued', 'running', 'verifying') LIMIT 1
+  `, [conversationId, messageId]);
+  if (active.length) throw new HttpError(409, 'EDIT_TASK_RUNNING', '这一轮的任务还在进行，结束后再修改');
+  await connection.execute('DELETE FROM messages WHERE conversation_id = ? AND id >= ?', [conversationId, messageId]);
+}
+
+/**
  * 提交一条「对话回合」消息（issue #43）：**不建任务、不起沙箱**。
  * 只把用户消息落库 + 创建一个 turn 记录（turn 的状态与流式输出走 Redis），
  * 后续由 chat-turn-runner 异步跑 LLM 并在模型调用 build 时再建任务。
@@ -288,6 +320,7 @@ async function submitChatMessage(
     // 附件归属必须在写消息前校验：否则 A 可以把 B 的 uploadId 写进自己的消息，
     // 后续 worker 按 uploadId 下载附件时就会跨用户读取。
     if (data.uploadIds.length) await assertUploadsOwned(connection, userId, data.uploadIds);
+    if (data.replaceMessageId !== undefined) await removeLastExchange(connection, conversationId, data.replaceMessageId);
     // 对话回合没有任务：这条用户消息先以 task_id = NULL 落库；
     // 如果后面模型决定动手，runner 会把它 UPDATE 到新建的 task 上（review 意见 3）。
     const messageId = await insertMessage(connection, conversationId, null, { type: 'text', text: data.text });
@@ -463,7 +496,9 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
         FROM messages WHERE conversation_id = ? ORDER BY id
       `, [id]);
       const [tasks] = await connection.execute<TaskRow[]>(`
-        SELECT ${taskColumns} FROM tasks WHERE conversation_id = ? AND user_id = ? ORDER BY created_at, id
+        SELECT ${taskColumns} FROM tasks t WHERE conversation_id = ? AND user_id = ?
+          AND (status IN ('queued', 'running', 'verifying') OR EXISTS (SELECT 1 FROM messages m WHERE m.task_id = t.id))
+        ORDER BY created_at, id
       `, [id, userId]);
       return { conversation: toConversation(conversations[0]), messages: messages.map(toMessage), tasks: tasks.map(toTask) };
     });
@@ -502,11 +537,15 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
     //   - 传了 taskType → 用户明确要这类产物：直接建任务（同步，202 里带 task），
     //     走现有的 agent + 验收流程（这条路径的语义在 #43 之前就存在，保持不变）
     if (data.taskType !== undefined) {
+      if (data.replaceMessageId !== undefined) throw new HttpError(400, 'BAD_REQUEST', '指定任务类型时不能替换消息');
       const result = await submitMessage(options, userId, id, { ...data, taskType: data.taskType }, request.log);
       autoTitle(options, request.log, id, userId, data.text);
       return reply.code(202).send(result);
     }
 
+    if (data.replaceMessageId !== undefined && await readActiveTurnId(redis, id)) {
+      throw new HttpError(409, 'EDIT_TURN_RUNNING', '回复还在生成，结束后再修改');
+    }
     const { message, turn } = await submitChatMessage(options, userId, id, data, request.log);
     autoTitle(options, request.log, id, userId, data.text);
     // 回合在后台跑：先返回 202，前端拿 turn.id 订阅 SSE

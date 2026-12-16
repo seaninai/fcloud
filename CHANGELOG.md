@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.15.3 — 2026-12-16
+
+### 中文
+- **改消息是原地替换，不再另发一条**：编辑最后一条消息后点「保存」，原消息和它下面的回复一起被替换，模型也看不到旧的那一轮。只能改最后一条，回复还在生成或任务还在跑时不能改。被替换那一轮建的任务记录保留（计费、产物），但不再显示在会话里。
+- **首页重做**：Logo 带金色光晕、标题更大；五张卡片一行排开（窄屏 3+2、手机两列 + 最后一张横排），不再剩一张落单。修了一个老问题：通用按钮样式把卡片内边距清零，卡片里的字一直贴着边。
+
+### English
+- **Editing a message replaces it in place.** After editing the last message and pressing Save, the original message and its reply are replaced, and the model no longer sees the old turn. Only the last message can be edited, and not while a reply or task is still running. Tasks created in the replaced turn keep their records (billing, artifacts) but no longer show in the conversation.
+- **Redesigned home screen.** The logo gets a soft gold glow and the heading is larger; the five cards sit in one row (3 + 2 on narrower screens, two columns plus one full-width row on phones), so none is left alone. Also fixed an old bug: a generic button style reset the cards' padding, so their text touched the edges.
+
 ## 3.15.2 — 2026-12-15
 
 ### 中文

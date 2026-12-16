@@ -1311,23 +1311,23 @@ export function EmptyState({ onPick }: { onPick: (kind: TemplateKind) => void })
   const { lang, t } = useI18n();
   return (
     <div className="wb-empty msg-in">
-      <LogoMark size={52} />
+      {/* 3.15.3：首页重做——Logo 带金色光晕，五张卡一行排开（窄屏 3+2 / 两列），不再剩一张落单 */}
+      <div className="wb-empty-mark"><LogoMark size={56} /></div>
       <h2>{t('empty.title')}</h2>
       <p>{t('empty.desc')}</p>
       <div className="wb-caps">
         {(Object.keys(KIND_META) as TemplateKind[]).map((kind) => {
           const meta = kindText(kind, lang);
           return (
-            <button key={kind} type="button" className="wb-cap glass-row" onClick={() => onPick(kind)}>
-              <span className="ci"><KindIcon kind={kind} /></span>
-              <span>
-                <b>{meta.action}</b>
-                <small>{KIND_META[kind].ready ? t('empty.fromTemplate', { hint: meta.hint }) : meta.hint}</small>
-              </span>
+            <button key={kind} type="button" className="wb-cap glass-row" data-kind={kind} onClick={() => onPick(kind)}>
+              <span className="ci"><KindIcon kind={kind} size={18} /></span>
+              <b>{meta.action}</b>
+              <small>{meta.hint}</small>
             </button>
           );
         })}
       </div>
+      <p className="wb-caps-note">{t('empty.pickNote')}</p>
     </div>
   );
 }

@@ -119,7 +119,7 @@ function fakeMysql() {
       return [([conversationRow] as unknown as RowDataPacket[])];
     }
     if (/FROM messages WHERE conversation_id/.test(sql)) return [[]];
-    if (/FROM tasks WHERE conversation_id/.test(sql)) return [[]];
+    if (/FROM tasks t WHERE conversation_id/.test(sql)) return [[]];
     if (/UPDATE conversations SET deleted_at/.test(sql)) return [{ affectedRows: 1 }];
     throw new Error(`unexpected SQL: ${sql}`);
   }
