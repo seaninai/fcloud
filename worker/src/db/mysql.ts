@@ -330,6 +330,7 @@ export function createDb(url: string): Db {
             AND t.id <> me.id
             AND t.status IN (${terminalList})
             AND t.handoff IS NOT NULL AND t.handoff <> ''
+            AND EXISTS (SELECT 1 FROM messages m WHERE m.task_id = t.id)
             AND (t.created_at < me.created_at OR (t.created_at = me.created_at AND t.id < me.id))
           ORDER BY t.created_at DESC, t.id DESC
           LIMIT 1`,

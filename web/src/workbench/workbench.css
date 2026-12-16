@@ -274,16 +274,21 @@ html:not(.dark) .wb-hdr .wb-incog { color: rgb(var(--gold)); background: rgb(var
 .wb-pv-files button[aria-selected='true'] { color: rgb(var(--ink)); background: rgb(var(--lift) / .1); box-shadow: inset 0 0 0 1px rgb(var(--gold) / .35); }
 
 /* 空态（FC EmptyState） */
-.wb-empty { margin: auto; width: 100%; display: flex; flex-direction: column; align-items: center; padding: 40px 8px; text-align: center; }
-.wb-empty h2 { font-size: 30px; font-weight: 600; letter-spacing: -.01em; margin: 22px 0 10px; }
+.wb-empty { position: relative; margin: auto; width: 100%; display: flex; flex-direction: column; align-items: center; padding: 48px 8px 32px; text-align: center; isolation: isolate; }
+/* 背后一团很淡的金色光，让首页不再是一整片死黑 */
+.wb-empty::before { content: ''; position: absolute; z-index: -1; top: -40px; left: 50%; width: min(760px, 100%); height: 420px; transform: translateX(-50%); background: radial-gradient(ellipse at 50% 30%, rgb(var(--gold) / .13), rgb(var(--gold) / .04) 42%, transparent 70%); pointer-events: none; }
+.wb-empty-mark { position: relative; display: grid; place-items: center; width: 84px; height: 84px; border-radius: 24px; background: linear-gradient(180deg, rgb(var(--lift) / .07), rgb(var(--lift) / .02)); box-shadow: inset 0 1px 0 rgb(var(--lift) / .1), inset 0 0 0 1px rgb(var(--lift) / .07), 0 12px 40px rgb(var(--gold) / .18); }
+.wb-empty h2 { font-size: 34px; font-weight: 650; letter-spacing: -.02em; margin: 26px 0 10px; background: linear-gradient(180deg, rgb(var(--ink)), rgb(var(--ink) / .72)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .wb-empty h2 span { color: rgb(var(--mute)); }
-.wb-empty p { font-size: 14px; line-height: 1.7; color: rgb(var(--mute)); margin: 0 0 34px; max-width: 520px; }
-.wb-caps { width: 100%; max-width: 660px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.wb-cap { display: flex; align-items: flex-start; gap: 13px; border-radius: 16px; padding: 14px 16px; text-align: left; min-height: 66px; }
-.wb-cap .ci { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; background: rgb(var(--lift) / .06); color: rgb(var(--mute)); transition: color var(--d2), background-color var(--d2); }
-.wb-cap:hover .ci { color: rgb(var(--gold-soft)); background: rgb(var(--gold) / .1); }
-.wb-cap b { display: block; font-size: 14px; font-weight: 550; color: rgb(var(--ink) / .9); }
-.wb-cap small { display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.6; color: rgb(var(--mute) / .8); }
+.wb-empty p { font-size: 15px; line-height: 1.7; color: rgb(var(--mute)); margin: 0 0 36px; max-width: 560px; }
+.wb-caps { width: 100%; max-width: 880px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.wb .wb-cap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; border-radius: 18px; padding: 16px 16px 15px; text-align: left; min-height: 128px; }
+.wb-cap .ci { width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0; display: grid; place-items: center; margin-bottom: 8px; background: rgb(var(--lift) / .06); color: rgb(var(--gold-soft) / .85); transition: color var(--d2), background-color var(--d2), transform var(--d2); }
+.wb-cap:hover .ci { color: rgb(var(--gold-soft)); background: rgb(var(--gold) / .14); transform: scale(1.06); }
+.wb-cap b { display: block; font-size: 14.5px; font-weight: 600; color: rgb(var(--ink) / .92); }
+.wb-cap small { display: block; font-size: 12.5px; line-height: 1.55; color: rgb(var(--mute) / .85); }
+.wb .wb-caps-note { margin: 22px 0 0; font-size: 12.5px; color: rgb(var(--mute) / .7); }
+@media (max-width: 1100px) { .wb-caps { grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 640px; } .wb .wb-cap { grid-column: span 2; } .wb .wb-cap:nth-child(4) { grid-column: 2 / span 2; } }
 .wb-sk { border-radius: 6px; height: 14px; background: linear-gradient(90deg, rgb(var(--lift) / .04), rgb(var(--lift) / .09), rgb(var(--lift) / .04)); background-size: 200% 100%; animation: wb-sk 1.4s linear infinite; }
 @keyframes wb-sk { to { background-position: -200% 0; } }
 
@@ -367,8 +372,15 @@ html:not(.dark) .wb .wb-send.is-stop, html:not(.dark) .wb .wb-send.is-stop:disab
   .wb-dock { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
   .wb-composer textarea { font-size: 16px; }
   .wb-hint { display: none; }
-  .wb-caps { grid-template-columns: 1fr; }
-  .wb-empty h2 { font-size: 25px; }
+  .wb-caps { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .wb .wb-cap, .wb .wb-cap:nth-child(4) { grid-column: auto; min-height: 0; padding: 13px 14px; gap: 4px; }
+  .wb-cap .ci { width: 32px; height: 32px; margin-bottom: 4px; }
+  .wb .wb-cap:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 10px; }
+  .wb .wb-cap:last-child .ci { margin: 0; }
+  .wb-empty { padding-top: 28px; }
+  .wb-empty-mark { width: 68px; height: 68px; border-radius: 20px; }
+  .wb-empty p { margin-bottom: 24px; }
+  .wb-empty h2 { font-size: 26px; }
   .wb-empty p { font-size: 13.5px; }
   .wb-picker-h [role='tab'] { height: 44px; }
   .wb-tdemo { min-height: 44px; }

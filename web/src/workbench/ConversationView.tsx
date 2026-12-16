@@ -26,7 +26,7 @@ interface ConversationProps {
   onActive: (id: string, active: boolean) => void;
   load: (id: string, signal: AbortSignal) => Promise<ConversationDetail>;
   /** 2026-12：第四个参数是附件 uploadIds（先由 Composer 预签名直传，发消息时只带 id）。 */
-  submit: (id: string, text: string, taskType?: TaskType, uploadIds?: string[]) => Promise<Submission>;
+  submit: (id: string, text: string, taskType?: TaskType, uploadIds?: string[], replaceMessageId?: number) => Promise<Submission>;
   /** 取走新建会话时第一条消息产生的对话回合（#43），没有则 undefined。 */
   claimTurn?: (id: string) => ChatTurnRef | undefined;
   /** issue #82：从「已用记忆」小标里删掉一条记忆（reject 由 MemorySources 显示提示）。 */
@@ -55,6 +55,14 @@ function TaskProgress({ id, status, force, onEvent, onConnection, onSettled, onU
     unauthorized: onUnauthorized,
   }) : undefined, [id, onEvent, onConnection, onSettled, onUnauthorized, subscribe]);
   return null;
+}
+
+/** 3.15.3：编辑取代后，本地也删掉被替换的那条消息及之后的消息，以及只挂在它们上面的任务。 */
+export function dropFrom(detail: ConversationDetail, fromId: number): ConversationDetail {
+  const messages = detail.messages.filter((message) => message.id < fromId);
+  const kept = new Set(messages.map((message) => message.taskId).filter(Boolean));
+  const removed = new Set(detail.messages.filter((message) => message.id >= fromId).map((message) => message.taskId).filter(Boolean));
+  return { ...detail, messages, tasks: detail.tasks.filter((task) => kept.has(task.id) || !removed.has(task.id)) };
 }
 
 function mergeDetail(current: ConversationDetail | null, incoming: ConversationDetail): ConversationDetail {
@@ -96,6 +104,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
   const [canceledLocally, setCanceledLocally] = useState<string[]>([]);
   const [replay, setReplay] = useState<string[]>([]);
   const [pending, setPending] = useState<{ text: string; attachments: PendingAttachment[] } | null>(null);
+  const [replacingFrom, setReplacingFrom] = useState<number>();
   // 附件元数据（2026-12）：消息内容里只有 uploadIds，文件名 / 大小 / 预签名 URL 按 id 批量取，
   // 取到后缓存；'error' 表示这条 id 取不到（只在显示上降级，不影响发消息）。
   const [uploadInfo, setUploadInfo] = useState<Record<string, UploadInfo | 'error'>>({});
@@ -220,7 +229,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     });
   }, [handleError, refresh, updateTask]);
 
-  const send = useCallback(async (text: string, options?: { uploadIds?: string[]; files?: PendingAttachment[] }): Promise<boolean> => {
+  const send = useCallback(async (text: string, options?: { uploadIds?: string[]; files?: PendingAttachment[]; replaceMessageId?: number }): Promise<boolean> => {
     const signal = lifetime.current?.signal;
     if (!detail || sendingRef.current || !signal || signal.aborted) return false;
     sendingRef.current = true;
@@ -228,15 +237,21 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
     pinnedToBottom.current = true;
     // 乐观更新：消息立刻出现（附件先用本地摘要，落库后由 metadata 接管）
     setPending({ text, attachments: options?.files ?? [] });
+    // 3.15.3 编辑取代：发出去的同时先把旧的那一轮藏起来，成功后从本地数据里删掉
+    const replaceFrom = options?.replaceMessageId;
+    if (replaceFrom !== undefined) setReplacingFrom(replaceFrom);
     try {
-      const result = options?.uploadIds?.length
-        ? await submit(id, text, undefined, options.uploadIds)
-        : await submit(id, text);
+      const result = replaceFrom !== undefined
+        ? await submit(id, text, undefined, undefined, replaceFrom)
+        : options?.uploadIds?.length
+          ? await submit(id, text, undefined, options.uploadIds)
+          : await submit(id, text);
       const { message, task, turn: started } = result;
       claimTurn?.(id); // 这条回合由这里直接接管，别让重新挂载时再订阅一次
       if (signal.aborted) return true;
       setDetail((current) => current &&
-        mergeDetail(current, { conversation: current.conversation, messages: [message], tasks: task ? [task] : [] }));
+        mergeDetail(replaceFrom !== undefined ? dropFrom(current, replaceFrom) : current,
+          { conversation: current.conversation, messages: [message], tasks: task ? [task] : [] }));
       if (started) setTurn({ id: started.id, text: '' });
       // 附件消息（{type:'uploads'}）是服务端在同一个事务里**另起一条**消息，submit 的返回值里没有；
       // 立刻拉一次会话，让气泡里的缩略图 / 文件名接上，而不是等回合结束才出现。
@@ -255,7 +270,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
       return false;
     } finally {
       sendingRef.current = false;
-      if (!signal.aborted) setPending(null);
+      if (!signal.aborted) { setPending(null); setReplacingFrom(undefined); }
     }
   }, [claimTurn, detail, handleError, id, lang, refresh, submit]);
 
@@ -536,6 +551,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     deferred = undefined;
                   };
                   for (const message of detail.messages) {
+                    if (replacingFrom !== undefined && message.id >= replacingFrom) continue;
                     if (message.role === 'user' && message.content.type === 'uploads') {
                       // 已经并进上一条文字消息了；没并进去的（老数据 / 顺序异常）单独一个气泡
                       if (consumedUploadMessages.has(message.id)) continue;
@@ -549,7 +565,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                       const view = ids ? attachmentView(ids) : undefined;
                       nodes.push(<UserBubble
                         key={message.id} text={textOf(message, t)}
-                        {...(!busy && message.id === lastUser?.id ? { onEdit: (next: string) => send(next) } : {})}
+                        {...(!busy && message.id === lastUser?.id ? { onEdit: (next: string) => send(next, { replaceMessageId: message.id }) } : {})}
                         {...(view ? { attachments: view.items, ...(view.status ? { attachmentsStatus: view.status } : {}) } : {})}
                       />);
                       deferred = taskOfMessage.get(message.id);
