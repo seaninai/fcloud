@@ -1877,13 +1877,16 @@ export interface PreviewItem { id: string; type: TaskType; url: string; title: s
  * 预览面板该显示的整份 PDF（3.15.0）：
  *   - 多文件：当前 tab 的文件的 pdf；
  *   - 单个 Word / Excel：唯一那个文件的 pdf；
- *   - PPT：暂时没有——agent 交付的 .pdf 带「下载」响应头，内嵌会直接触发下载（3.15.1），仍显示首页图。
+ *   - PPT（3.15.6）：pptx 那条记录的 pdf——worker 另存的不带下载头的副本（__checks/slides.pdf）。
+ *     绝不用 kind='pdf' 那条交付文件的 url：它带「下载」响应头，内嵌会直接触发下载（3.15.1）。
+ *     老 PPT 任务没有这份副本，仍显示首页图。
  */
 export function previewPdfUrl(item: PreviewItem | undefined, activeFile?: TaskResultFile): string | undefined {
   if (!item) return undefined;
   if (activeFile) return activeFile.pdf;
   const files = (item.files ?? []).filter((file) => file.kind !== 'zip');
   if (isOfficeTaskType(item.type) && files.length === 1) return files[0]!.pdf;
+  if (item.type === 'slides') return files.find((file) => file.kind === 'pptx')?.pdf;
   return undefined;
 }
 
