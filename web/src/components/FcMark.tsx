@@ -1,4 +1,4 @@
-// F✓C 标志 —— 直接采用 FinalCheck 官网（https://finalcheck.cncloud.uk/）的官方矢量源
+// F✓C 标志 —— 直接采用 FinalCheck 官网（https://finalcheck.app/）的官方矢量源
 // （/favicon.svg 与 /logo.svg 内容相同，512×512 画布）。
 //
 // 关键几何：F 在左侧；C 是「开口朝右」的弧，对勾落在开口里（= Final Check）。

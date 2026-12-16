@@ -7,7 +7,7 @@ fcloud is a cloud AI workbench: describe what you want in one sentence, and it b
 ## 链接 / Links
 - [首页 / Home](https://fcloud.cncloud.uk/)
 - [用邀请码注册 / Register with an invite code](https://fcloud.cncloud.uk/register)
-- [FinalCheck（本地验收客户端 / desktop verification client）](https://finalcheck.cncloud.uk/)
+- [FinalCheck（本地验收客户端 / desktop verification client）](https://finalcheck.app/)
 - [源代码 / Source code (Apache-2.0)](https://github.com/seaninai/fcloud)
 
 ## 作品示例 / Examples
