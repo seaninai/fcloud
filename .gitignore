@@ -27,3 +27,4 @@ web/e2e/.runtime/
 
 # 本地工具状态（安全扫描插件 / agent 自用），不是仓库内容
 .mimosa/
+web/dist-ssr/

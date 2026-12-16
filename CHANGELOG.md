@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.15.5 — 2026-12-16
+
+### 中文
+- **官网能被搜索到了（SEO）**：
+  - 首页在构建时**预渲染**成完整 HTML：以前发给爬虫的是一个空的 `<div id="root">`，内容全靠 JS 画出来，百度、Bing 和大多数 AI 爬虫什么都看不到。其它路由（/app、/login）给不含首页内容的空壳，不会先闪一下首页。
+  - 补上 `robots.txt`、`sitemap.xml`、`llms.txt`：以前这几个地址被单页兜底吞成了首页 HTML，等于没有。sitemap 列出首页和 28 个模板演示页；robots 挡住登录后的 /app、/admin、/api。
+  - 页面头部加 canonical、robots、分享卡片（Open Graph / Twitter，1200×630 的 og.png）、结构化数据（JSON-LD：WebSite + SoftwareApplication）。
+  - favicon 从内联 data: 改成 `/favicon.svg` 文件（搜索结果里的站点图标只认能抓取的地址），加 apple-touch-icon。
+
+### English
+- **The site can now be found by search engines (SEO).**
+  - The homepage is **prerendered** to full HTML at build time. Crawlers used to get an empty `<div id="root">` that only JavaScript filled in, so Baidu, Bing and most AI crawlers saw nothing. Other routes (/app, /login) get an empty shell, so they don't flash the homepage.
+  - Added `robots.txt`, `sitemap.xml` and `llms.txt` — these URLs used to fall through to the SPA and return the homepage HTML. The sitemap lists the homepage and 28 template demo pages; robots blocks the signed-in /app, /admin and /api.
+  - The page head gains canonical, robots, share cards (Open Graph / Twitter with a 1200×630 og.png) and structured data (JSON-LD: WebSite + SoftwareApplication).
+  - The favicon moves from an inline data: URI to `/favicon.svg` (search results only use a crawlable icon URL), plus an apple-touch-icon.
+
 ## 3.15.4 — 2026-12-16
 
 ### 中文
