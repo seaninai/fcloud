@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.15.4 — 2026-12-16
+
+### 中文
+- **侧边栏一眼看出谁在工作**：正在工作的对话，标题上会反复扫过一道金光（三个跳动的点也保留）。系统开了「减少动画」时不扫光，标题直接变成金色。
+
+### English
+- **See at a glance which chat is working.** A gold shine sweeps across the title of the conversation that's working (the three bouncing dots stay). With reduced motion turned on, the title is simply gold.
+
 ## 3.15.3 — 2026-12-16
 
 ### 中文

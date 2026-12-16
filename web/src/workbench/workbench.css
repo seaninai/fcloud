@@ -92,6 +92,14 @@ html:not(.dark) .wb .btn-primary:disabled { color: rgb(var(--mute) / .7); }
 .wb-row > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 11px 4px 11px 10px; text-align: left; font-size: 13.5px; border-radius: 10px; }
 .wb-row .tt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wb-row .tt.typing { position: relative; }
+/* 3.15.4：正在工作的对话，标题上扫过一道金光（和三个跳动的点一起），一眼看出它在干活 */
+.wb-row.running .tt:not(.typing) {
+  background: linear-gradient(100deg, rgb(var(--ink) / .62) 0%, rgb(var(--ink) / .62) 38%, rgb(var(--gold-soft)) 50%, rgb(var(--ink) / .62) 62%, rgb(var(--ink) / .62) 100%);
+  background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: wb-title-shine 2.2s linear infinite;
+}
+@keyframes wb-title-shine { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+@media (prefers-reduced-motion: reduce) { .wb-row.running .tt:not(.typing) { animation: none; background: none; color: rgb(var(--gold-soft)); } }
 .wb-row .tt.typing::after { content: "▍"; margin-left: 1px; opacity: .55; color: rgb(var(--gold)); animation: wb-caret .9s steps(2) infinite; }
 @keyframes wb-caret { 50% { opacity: 0; } }
 .wb-row .tm { flex-shrink: 0; font-size: 11.5px; color: rgb(var(--mute) / .5); font-variant-numeric: tabular-nums; transition: opacity var(--d1); }
