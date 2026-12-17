@@ -1254,6 +1254,46 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 25. Math formulas shown as raw source (v3.23.0)
+
+**Symptom**
+- A user photographed three numerical-analysis problems. fcloud solved them correctly, but the reply was full of LaTeX source like `\(l_j(x)=\prod_{i\ne j}\dfrac{x-x_i}{x_j-x_i}\)` and lone `\[` `\]` lines, which made it unreadable.
+
+**Investigation**
+- The model writes standard notation: inline `\( \)`, display `\[ \]`, and sometimes `$ $` / `$$ $$`.
+- The frontend's Markdown renderer is hand-written (for safety: escape all HTML first, then emit only a fixed set of tags). It supports headings, lists, tables, code, bold and links, and **no math at all**.
+
+**Root cause**
+- A missing capability, not a regression: it had been like this since launch; earlier test prompts just never included maths.
+
+**Fix**
+- Added KaTeX without breaking the existing safety model:
+  1. Before escaping, pull formulas out and replace them with placeholders; `$` and `\(` inside code blocks and inline code are left alone.
+  2. The rest of the text goes through "escape → recognise Markdown" exactly as before.
+  3. Finally, swap the placeholders for KaTeX output. KaTeX runs with `trust:false`, so commands that could create links or arbitrary attributes (`\href`, `\htmlClass`) are unavailable, and `maxSize` / `maxExpand` stop a hostile formula from freezing the page.
+- A single `$` follows pandoc's rule: no whitespace after the opening `$`, none before the closing `$`, and no digit right after it, so "apples $5, bananas $10" isn't taken as maths.
+- Loaded on demand: KaTeX is its own bundle (261 KB), downloaded only when a reply contains a formula; until it arrives the formula shows as source, then it re-renders.
+- A side benefit: since formulas are pulled out first, the bars in `\|x\|` inside a table cell no longer split the table.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| `\( \)` `\[ \]` `$ $` `$$ $$` | LaTeX source | Typeset (fractions, sums, binomials, Greek letters, centred display formulas) |
+| Formula inside bold | Source | Bold kept, formula rendered |
+| Replies without maths | — | KaTeX not downloaded; first-load size unchanged |
+| Security tests | — | `<img onerror>` and `\href{javascript:}` in a formula produce no tag or link |
+| Tests | — | 7 new (detection, four notations, money, code untouched, security, unfinished formula, tables) |
+
+- Checked by rendering the real reply from the screenshot in a real browser.
+
+**Lessons**
+- A hand-written renderer buys provable safety, at the cost of adding features yourself. When adding one, **keep the existing safety model** (pull out, escape, swap back) rather than switching the whole renderer to "trust the HTML" for one feature.
+- Load heavy dependencies on demand so every user doesn't pay first-load cost for a minority case.
+- Test with real user scenarios: for students doing homework this was "completely unusable", yet the test set had not a single maths problem.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1282,3 +1322,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Correct a model that used up its budget thinking with one line in the same conversation instead of re-running the task; benchmark twice to see the noise before tuning; time from a start point that never resets | Separate infrastructure failures from model behaviour (in-context correction) / repeated sampling in benchmarks (benchmark variance) / the right measurement origin (non-reset timestamps) |
 | When unsure, ask the user a multiple-choice question: only in the chat before dispatching, options + type-your-own, and the answer is an ordinary message | Human-in-the-loop / clarifying questions / reuse existing channels and validate model output on the server |
 | Verification clicks Start on games and presses keys for a few seconds before judging errors; run a new check on real failing and passing samples; ask for a minimal working version first | End-to-end smoke testing / validating true positives and false alarms / incremental delivery (walking skeleton) |
+| Pull formulas out as placeholders before escaping, KaTeX with trust:false, swap back; load the heavy dependency on demand | Extending within an existing safety model (never widening the trust boundary) / code splitting and lazy loading |

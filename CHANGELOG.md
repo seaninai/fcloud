@@ -1,5 +1,17 @@
 # 更新日志 / Changelog
 
+## 3.23.0 — 2026-12-17
+
+### 中文
+- **数学公式能正常显示了**：回复里的 `\( \)`、`\[ \]`、`$ $`、`$$ $$` 用 KaTeX 排版，不再显示成 LaTeX 源码。
+  - 「$5、$10」这类金额不会被误当成公式；代码里的不动。
+  - 公式组件只在回复里有公式时才加载，平时打开不变慢。
+
+### English
+- **Math now renders**: `\( \)`, `\[ \]`, `$ $` and `$$ $$` in replies are typeset with KaTeX instead of showing LaTeX source.
+  - Amounts like "$5, $10" aren't mistaken for maths; code is left alone.
+  - The math component loads only when a reply contains a formula, so normal page loads aren't slower.
+
 ## 3.22.0 — 2026-12-17
 
 ### 中文
