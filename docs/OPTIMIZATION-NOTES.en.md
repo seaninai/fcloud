@@ -1386,7 +1386,7 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
-## 28. Agent tool design: long tasks that never deliver, and "continue" that only talks (fix in progress, planned v3.24.1)
+## 28. Agent tool design: long tasks that never deliver, and "continue" that only talks (v3.24.1)
 
 **Symptom**
 - A Word lab-report-from-template task hit its 19 min 51 s limit and only reported "plan settled, materials checked". Nothing new landed in `dist/`; verification flagged "3 tables are 1.2–1.4 cm wide" and "uses style af that the template doesn't have".
@@ -1403,7 +1403,7 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 - Rule layer: no "deliver first, polish later" within the time budget.
 - Conversation layer: no check between "promised to act" and "actually acted".
 
-**Fix (in progress)**
+**Fix**
 - Verification message now says "delete these tables and rebuild them with template.mjs insert {table}; don't hand-write or hand-edit XML"; the style-mismatch message likewise points to tool operations.
 - Prompt rule: a working file must exist in `dist/` before half the time budget is used; on resume, abandon a previous hand-written-XML script.
 - Chat layer: when the last task failed or is unfinished and the user says "continue / redo", a text-only reply triggers one more request that must call a tool (not via `tool_choice: none`, which breaks the cache).
