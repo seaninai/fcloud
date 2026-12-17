@@ -15,7 +15,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { ulid } from 'ulid';
 import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
 import { resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
-import { buildAnnouncement, createTurnEmitter, historyEntries, runTurn, type ToolSource } from './chat-turn.js';
+import { buildAnnouncement, createTurnEmitter, historyEntries, isContinueInstruction, runTurn, type ToolSource } from './chat-turn.js';
 import { extractMemories, recentUserTexts, rememberedFooter, shouldExtractMemory } from './memory-extract.js';
 import { budgetHistory, historyBudget } from './history-budget.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
@@ -86,6 +86,35 @@ export interface TurnRunnerOptions {
   uploads?: ChatUploadsDeps | null;
   /** 兼容旧调用；线上保护由 chat-llm 的静默看门狗（CHAT_SILENCE_TIMEOUT_MS，默认 180s）负责。 */
   timeoutMs?: number;
+}
+
+/**
+ * 3.24.1：这个会话里上一个任务是不是没做完（失败 / 被取消 / 还在跑但用户拿到的成果不完整）。
+ *
+ * 用途：用户说「继续」时，如果上一轮确实没交出东西，就必须让模型真的调工具重开任务，
+ * 而不是回一句「这次直接重新生成」。查不到任务（新会话 / 从没发起过）返回 false。
+ * 查询失败不影响回合（当作没有上一个任务）。
+ */
+export async function previousTaskUnfinished(mysql: Pool, conversationId: string): Promise<boolean> {
+  try {
+    const [rows] = await mysql.execute<RowDataPacket[]>(`
+      SELECT status FROM tasks WHERE conversation_id = ? ORDER BY created_at DESC, id DESC LIMIT 1
+    `, [conversationId]);
+    const status = rows[0]?.status;
+    if (typeof status !== 'string') return false;
+    // 只认失败 / 取消：queued / running 时再强制 build 会开出重复任务（不幂等）。
+    return status === 'failed' || status === 'canceled';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 3.24.1：这一轮要不要「强制调工具」——用户这句是续做短指令，而且上一个任务没做完。
+ * 抽成函数是为了让单测直接验证生产逻辑（runner 里的真实调用与这里一致）。
+ */
+export function shouldRequireToolCall(text: string, previousUnfinished: boolean): boolean {
+  return previousUnfinished && isContinueInstruction(text);
 }
 
 /** 取会话历史（这个会话里本回合之前的消息）。 */
@@ -535,6 +564,12 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       })
       : null;
     const turnTools = chatToolsFor(memoryContext).filter((name) => !extractMemory || name !== 'remember');
+    // 3.24.1：「继续」而上一轮没做完 → 要求模型真的调工具（不能只回计划）。
+    // 放在 runTurn 之前查库：这一个查询失败只当作「没有上一个任务」，不影响回合。
+    const requireToolCall = shouldRequireToolCall(job.text, await previousTaskUnfinished(opts.mysql, job.conversationId));
+    if (requireToolCall) {
+      log.info({ turnId: job.turnId }, 'Continue instruction after an unfinished task: requiring a tool call');
+    }
     const outcome = await runTurn(
       { redis: opts.redis, llm: opts.llm, ...(opts.fakeLlm ? { fake: true } : {}) },
       {
@@ -553,6 +588,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
         tools: turnTools,
+        ...(requireToolCall ? { requireToolCall: true } : {}),
         isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(webUsage),
         executeTool: (call) => {
           if (call.name === 'web_search' || call.name === 'web_fetch') {

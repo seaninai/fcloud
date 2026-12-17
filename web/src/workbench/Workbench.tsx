@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation, TaskType } from '@fcloud/shared';
-import { LayoutDashboard, LogOut, Menu, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { LayoutDashboard, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiRequestError, type ChatTurnRef } from '../api.js';
 import { anyRunning, markAllFinishedSeen, mergeActivity, readSeen, sessionDot, writeSeen } from './session-dots.js';
@@ -23,6 +23,18 @@ interface WorkbenchProps {
 }
 
 const NEW = 'new';
+/** 折叠状态的存储键（和主题一样放 localStorage，刷新后保持）。 */
+const SIDEBAR_KEY = 'fcloud-sidebar-collapsed';
+
+/** 读折叠状态；localStorage 不可用（隐私模式）时按展开处理。 */
+function readSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** 快捷键提示里的修饰键：Mac 显示 ⌘，其它显示 Ctrl。 */
 const SHORTCUT_MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl ';
 
@@ -44,6 +56,8 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   const [seen, setSeen] = useState<Record<string, string>>(() => storedSeen.current ?? {});
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
+  /** 折叠左侧会话栏（只在宽屏生效；窄屏是抽屉，另有开关逻辑）。 */
+  const [collapsed, setCollapsed] = useState<boolean>(readSidebarCollapsed);
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
   /** 待删除的会话：确认弹窗打开后才真正调 DELETE，不再用原生确认框。 */
   const [pendingDelete, setPendingDelete] = useState<Conversation>();
@@ -64,6 +78,14 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   const selectedId = selected?.id ?? null;
 
   useEffect(() => { applyTheme(theme); }, [theme]);
+  // 折叠状态落盘，刷新 / 重开页面后保持
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
+    } catch {
+      /* 隐私模式下写不进去：折叠只在本次生效 */
+    }
+  }, [collapsed]);
   // 语言切换时同步浏览器标题（只影响 /app，落地页标题仍由 index.html 决定）
   useEffect(() => { document.title = t('app.title'); }, [t, lang]);
 
@@ -324,6 +346,10 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
       } else if (key === 'o' && event.shiftKey) {
         event.preventDefault();
         if (conversations) select(NEW);
+      } else if (key === 'b' && !event.shiftKey) {
+        // ⌘/Ctrl+B：折叠 / 展开左侧会话栏（和 FC 桌面端一致）
+        event.preventDefault();
+        setCollapsed((value) => !value);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -344,14 +370,24 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   }, [onUnauthorized]);
 
   return (
-    <div className={`wb${drawer ? ' drawer' : ''}${previewOpen ? ' pv' : ''}`}>
+    <div className={`wb${drawer ? ' drawer' : ''}${previewOpen ? ' pv' : ''}${collapsed ? ' collapsed' : ''}`}>
       <div className="wb-ambient" aria-hidden />
       <aside className="wb-side glass-side" aria-label={t('wb.sidebar')}>
-        <Link to="/" className="wb-brand">
-          <LogoMark size={20} />
-          <span>fcloud</span>
-          <small>{t('wb.brandSub')}</small>
-        </Link>
+        <div className="wb-brand">
+          <Link to="/" className="wb-brand-link">
+            <LogoMark size={20} />
+            <span>fcloud</span>
+            <small>{t('wb.brandSub')}</small>
+          </Link>
+          <button
+            type="button" className="icon-btn wb-collapse"
+            aria-label={t('wb.collapseSidebar')}
+            title={t('wb.collapseSidebarHint', { key: `${SHORTCUT_MOD}B` })}
+            onClick={() => setCollapsed(true)}
+          >
+            <PanelLeftClose size={16} aria-hidden />
+          </button>
+        </div>
         <button type="button" className="wb-new glass-row" disabled={!conversations} onClick={() => select(NEW)} title={t('wb.newChatHint', { key: `${SHORTCUT_MOD}⇧O` })}>
           <Plus size={15} aria-hidden /> {t('wb.newChat')}
         </button>
@@ -414,6 +450,14 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
           )}
         </div>
       </aside>
+      <button
+        type="button" className="icon-btn wb-expand"
+        aria-label={t('wb.expandSidebar')}
+        title={t('wb.expandSidebarHint', { key: `${SHORTCUT_MOD}B` })}
+        onClick={() => setCollapsed(false)}
+      >
+        <PanelLeftOpen size={16} aria-hidden />
+      </button>
       <button type="button" className="wb-scrim" aria-label={t('common.close')} tabIndex={-1} onClick={() => { setDrawer(false); setPreviewOpen(false); }} />
 
       {/* 设置页不卸载会话：切语言时输入草稿、ConversationView 的 SSE 都保持原样 */}

@@ -10,7 +10,7 @@ import { REDIS_KEYS, type MessageContent, type TurnToolEvent } from '@fcloud/sha
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildApp } from './app.js';
 import { registerAuthRoutes } from './auth.js';
-import { executeTurn, MEMORY_TOOL_OUTCOME, type TurnJob, type TurnRunnerOptions } from './chat-turn-runner.js';
+import { executeTurn, MEMORY_TOOL_OUTCOME, previousTaskUnfinished, shouldRequireToolCall, type TurnJob, type TurnRunnerOptions } from './chat-turn-runner.js';
 import { startFakeLlm, type FakeLlm } from './fake-llm.js';
 import * as taskPublisher from './task-publisher.js';
 import { registerTurnRoutes, turnOwnerKey } from './turn-events.js';
@@ -379,5 +379,37 @@ describe('executeTurn：工具事件直播、回放与消息历史', () => {
     expect(toolEvents(redis.replay)).toEqual([]);
     expect(JSON.parse(redis.replay.at(-1)!).kind).toBe('done');
     expect(JSON.parse(redis.replay.at(-1)!).data.status).toBe('done');
+  });
+});
+
+describe('3.24.1：「继续」必须真的干活（runner 层）', () => {
+  const fakeTaskMysql = (status: string | null) => ({
+    async execute() {
+      if (status === null) throw new Error('db down');
+      return [[{ status }]];
+    },
+  });
+
+  it('previousTaskUnfinished：只有失败 / 取消算没做完；还在跑的不算（避免开重复任务）', async () => {
+    for (const s of ['failed', 'canceled']) {
+      expect(await previousTaskUnfinished(fakeTaskMysql(s) as never, 'c1'), s).toBe(true);
+    }
+    for (const s of ['done', 'verifying', 'queued', 'running']) {
+      expect(await previousTaskUnfinished(fakeTaskMysql(s) as never, 'c1'), s).toBe(false);
+    }
+    // 从没发起过任务
+    expect(await previousTaskUnfinished({ execute: async () => [[]] } as never, 'c1')).toBe(false);
+    // 查库失败当作没有上一个任务（不能因此把回合搞挂）
+    expect(await previousTaskUnfinished(fakeTaskMysql(null) as never, 'c1')).toBe(false);
+  });
+
+  it('shouldRequireToolCall：只有「上个任务未完成 + 短续做指令」才强制调工具', () => {
+    expect(shouldRequireToolCall('继续', true)).toBe(true);
+    expect(shouldRequireToolCall('接着做', true)).toBe(true);
+    expect(shouldRequireToolCall('重做', true)).toBe(true);
+    // 上一个任务已经成功：用户说继续不必强制重开
+    expect(shouldRequireToolCall('继续', false)).toBe(false);
+    // 上一轮失败了，但这是一句新的正常需求
+    expect(shouldRequireToolCall('帮我做一个周报文档', true)).toBe(false);
   });
 });

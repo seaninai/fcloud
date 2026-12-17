@@ -116,6 +116,18 @@ describe('docx 提示词的省钱要求（issue #135）', () => {
     expect(DOCX_SYSTEM_PROMPT).toContain('没有 python3');
     expect(DOCX_SYSTEM_PROMPT).toContain('沙箱里只有 node');
   });
+
+  it('3.24.1：用掉一半时间预算前必须先交一版能打开的文件，续做时弃用手写 XML 的旧脚本', () => {
+    // 线上：一个 Word 模板任务跑满时限，最后只交了方案、dist 里没文件
+    expect(DOCX_SYSTEM_PROMPT).toContain('用掉一半时间预算之前');
+    expect(DOCX_SYSTEM_PROMPT).toContain('必须先在 `dist/` 产出一个能打开的版本');
+    expect(DOCX_SYSTEM_PROMPT).toContain('再迭代改进');
+    expect(DOCX_SYSTEM_PROMPT).toContain('上一轮的脚本是手写 XML');
+    expect(DOCX_SYSTEM_PROMPT).toContain('弃用它');
+    // 引导到真工具的操作上，而不是继续拼 OOXML
+    expect(DOCX_SYSTEM_PROMPT).toContain('template.mjs edit');
+    expect(DOCX_SYSTEM_PROMPT).toContain('不要接着改手写 OOXML 的脚本');
+  });
 });
 
 describe('xlsx 提示词的降 token 要求（2026-12）', () => {

@@ -76,8 +76,13 @@ describe('checksForDocx', () => {
     expect(tables.ok).toBe(false);
     expect(tables.detail).toContain('3 个表格');
     expect(tables.detail).toContain('第 2 个表格总宽 1.3 cm');
-    expect(tables.detail).toContain('1 cm = 567');
-    expect(tables.detail).toContain('pct');
+    // 3.24.1：改法必须是「用 template.mjs 的 insert table 重建」，不能再教模型去手改 XML
+    // （线上就是按旧提示去放大 tblW / gridCol，把整轮时间花在手拼 XML 上）。
+    expect(tables.detail).toContain('table');
+    expect(tables.detail).toContain('insertAfter');
+    expect(tables.detail).toContain('不带 like');
+    expect(tables.detail).toContain('不要手写');
+    expect(tables.detail).not.toContain('按比例放大');
   });
 
   it('没有表格时不出表格检查', () => {
