@@ -1,9 +1,9 @@
 // 工作台的展示组件（#36）：照 FinalCheck 桌面端还原。设计稿 docs/design/workbench-prototype.html。
 import { Fragment, isValidElement, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isOfficeTaskType, isTerminal } from '@fcloud/shared';
+import { isOfficeTaskType, isTerminal, type AskOption } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
-  ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, Clapperboard, Code, Copy, Download, Eye, EyeOff, ExternalLink, FileArchive, FileText,
+  ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, CircleHelp, Clapperboard, Code, Copy, Download, Eye, EyeOff, ExternalLink, FileArchive, FileText,
   FilePlus, FolderOpen, Globe, History, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
@@ -435,23 +435,47 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
  * 点选项 = 把它当作下一条消息发出去；点「自己输入」= 把光标放进输入框。
  * 只在最后一条回复、且没有东西在跑时显示（回答过 / 对话往下走了就收起）。
  */
-export function AskChoices({ options, onPick, disabled }: {
-  options: string[];
+/**
+ * 3.22 选择题卡片（human-in-the-loop）：问题 + 竖排选项（标题 + 一行说明）+ 底部直接输入。
+ * 点选项或在输入框回车，都把文字当成下一条消息发出去。
+ */
+export function AskChoices({ question, options, onPick, disabled }: {
+  question: string;
+  options: AskOption[];
   onPick: (text: string) => void;
   disabled?: boolean;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const focusComposer = (): void => {
-    const box = document.querySelector<HTMLTextAreaElement>('.wb-composer textarea:not([disabled])');
-    box?.focus();
+  const [own, setOwn] = useState('');
+  const titleId = useId();
+  const submitOwn = (): void => {
+    const text = own.trim();
+    if (text === '' || disabled) return;
+    onPick(text);
+    setOwn('');
   };
   return (
-    <div className="wb-ask" role="group" aria-label={t('ask.aria')}>
-      {options.map((option) => (
-        <button key={option} type="button" className="wb-ask-opt" disabled={disabled} onClick={() => onPick(option)}>{option}</button>
-      ))}
-      <button type="button" className="wb-ask-opt wb-ask-own" disabled={disabled} onClick={focusComposer}>{t('ask.own')}</button>
-    </div>
+    <section className="wb-askcard" role="group" aria-labelledby={titleId}>
+      <div className="wb-askcard-head">
+        <span className="wb-askcard-tag"><CircleHelp size={15} aria-hidden />{t('ask.needed')}</span>
+        <span className="wb-askcard-hint">{t('ask.hint')}</span>
+      </div>
+      <div className="wb-askcard-q" id={titleId}>{question}</div>
+      <div className="wb-askcard-opts">
+        {options.map((option) => (
+          <button key={option.label} type="button" className="wb-askcard-opt" disabled={disabled} onClick={() => onPick(option.label)}>
+            <span className="wb-askcard-label">{option.label}</span>
+            {option.description && <span className="wb-askcard-desc">{option.description}</span>}
+          </button>
+        ))}
+      </div>
+      <input
+        className="wb-askcard-own" type="text" value={own} disabled={disabled}
+        placeholder={t('ask.own')} aria-label={t('ask.own')} maxLength={2000}
+        onChange={(e) => setOwn(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); submitOwn(); } }}
+      />
+    </section>
   );
 }
 

@@ -1182,6 +1182,20 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
   - The buttons had no border or background: the global reset `.wb button { border:0; background:none }` has specificity (0,1,1), higher than `.wb-ask-opt` (0,1,0); changed to `.wb .wb-ask-opt`. Unit tests run in jsdom, which doesn't compute styles, so only a real browser shows this kind of bug.
   - The question showed twice: the model had already asked it in its own words, and the server appended it again. Now it isn't appended when the reply already contains a question mark.
 
+**3.22: turned into a card**
+- User feedback: a row of small buttons with a few words each didn't say what each choice meant, and the question was easy to miss inside the reply. Modelled on Claude Code's "Your input is needed", it is now a card:
+
+| | 3.20 | 3.22 |
+|---|---|---|
+| Question | At the end of the reply text | Its own line at the top of the card, marked "Your input is needed" |
+| Options | A row of pill buttons, title only | Full-width rows, **title + one line on what happens if you pick it** |
+| Own answer | A "Type my own…" button that jumps to the composer | An input right in the card; Enter sends |
+
+- Data: options went from strings to `{ label, description }`; `normalizeAskUser` accepts both, so messages saved by 3.20 still render (title only).
+- A different approach to the duplicate question: the stored reply **always contains the exact question** (answered messages and the model's history on the next turn both need to show what was asked), and the frontend removes that sentence from the text while the card is showing (`stripAskQuestion`). The 3.20.1 rule "don't append if there's already a question mark" is gone, since it could leave the real question out of the stored text.
+- The question is no longer streamed, so it doesn't flash in the reply and then vanish when the card appears.
+- All styles use theme variables (`--card` / `--edge` / `--well` / `--mute`); light and dark were both checked by screenshot in a real browser.
+
 **Lessons**
 - Human-in-the-loop is about **when you ask and what it costs**: ask where it's cheapest (in the chat, before dispatching) and make answering as cheap as possible (click instead of type).
 - Reuse existing channels for new abilities: the choice is just an ordinary message, so model context, history and refresh recovery need no changes.

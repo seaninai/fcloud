@@ -178,10 +178,13 @@ async function insertAssistantText(
   await mysql.execute('UPDATE conversations SET updated_at = UTC_TIMESTAMP(3) WHERE id = ?', [conversationId]);
 }
 
-/** 3.20.1：回复正文是否已经包含这个问题（原文出现，或正文里已经有问号）。 */
+/**
+ * 回复正文是否已经原样包含这个问题。
+ * 3.22：问题显示在卡片里（前端会从正文里去掉它），所以只要正文里没有原句就追加进存库的正文，
+ * 保证回答过的旧消息和模型下一轮的历史里都能看到问了什么。
+ */
 export function askAlreadyInReply(reply: string, question: string): boolean {
-  if (reply === '') return false;
-  return reply.includes(question) || /[?？]/.test(reply);
+  return reply !== '' && reply.includes(question);
 }
 
 /**
@@ -564,16 +567,12 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     build = outcome.build;
     usage = outcome.usage;
     sources = outcome.sources;
-    // 3.20：模型提了选择题 → 问题作为回复正文，选项存进消息。
-    // 3.20.1：模型正文里已经在提问（有问号）就不再追加，否则同一个问题会出现两遍
+    // 3.20：模型提了选择题 → 选项存进消息。
+    // 3.22：问题由卡片显示，不再流式输出；但存库的正文里要有它（旧消息 / 模型历史用）
     const ask = outcome.ask;
     if (ask) {
       const said = reply.trim();
-      if (!askAlreadyInReply(said, ask.question)) {
-        const extra = said === '' ? ask.question : `\n\n${ask.question}`;
-        reply = `${reply}${extra}`;
-        await emitter.text(extra);
-      }
+      if (!askAlreadyInReply(said, ask.question)) reply = said === '' ? ask.question : `${reply}\n\n${ask.question}`;
     }
 
     if (build) {

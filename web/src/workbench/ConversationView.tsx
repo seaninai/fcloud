@@ -1,6 +1,6 @@
 import { localizeServerText } from './server-text.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isOfficeTaskType, isTerminal, RESULT_FILE_KINDS } from '@fcloud/shared';
+import { isOfficeTaskType, isTerminal, normalizeAskUser, RESULT_FILE_KINDS, stripAskQuestion } from '@fcloud/shared';
 import type { Message, ProgressEvent, Task, TaskResultFile, TaskType, TurnToolEvent } from '@fcloud/shared';
 import { ArrowDown, Menu, PanelRight } from 'lucide-react';
 import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from '../api.js';
@@ -595,11 +595,14 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     } else if (text && saved && saved.text.trim()) {
                       nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);
                     }
-                    if (text) nodes.push(<AssistantText key={message.id} text={text} {...(canRegenerate && message.id === lastMessage?.id ? { onRegenerate: () => void send(lastUserText) } : {})} />);
-                    // 3.20：最后一条回复是选择题，且没有东西在跑 → 显示选项按钮
-                    const ask = message.content.type === 'text' ? message.content.ask : undefined;
-                    if (ask && !busy && message.id === lastMessage?.id) {
-                      nodes.push(<AskChoices key={`ask-${message.id}`} options={ask.options} onPick={(choice) => void send(choice)} />);
+                    // 3.20：最后一条回复是选择题，且没有东西在跑 → 显示选择题卡片
+                    // 3.22：卡片里有问题，正文里同一句就不再显示（旧消息照常显示原文，能看出问过什么）
+                    const rawAsk = message.content.type === 'text' ? message.content.ask : undefined;
+                    const ask = rawAsk && !busy && message.id === lastMessage?.id ? normalizeAskUser(rawAsk) : null;
+                    const shown = ask ? stripAskQuestion(text, ask.question) : text;
+                    if (shown) nodes.push(<AssistantText key={message.id} text={shown} {...(canRegenerate && message.id === lastMessage?.id ? { onRegenerate: () => void send(lastUserText) } : {})} />);
+                    if (ask) {
+                      nodes.push(<AskChoices key={`ask-${message.id}`} question={ask.question} options={ask.options} onPick={(choice) => void send(choice)} />);
                     }
                     // issue #82：这条回复用到了哪些记忆 / 过去的对话（ChatGPT Sources 的做法）
                     const used = message.content.type === 'text' ? message.content.sources : undefined;

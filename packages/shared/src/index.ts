@@ -246,26 +246,51 @@ export interface TaskResultFile {
 
 /**
  * 3.20 human-in-the-loop：对话 agent 觉得这件事该由用户决定时，给出一个问题和 2–4 个选项。
- * 前端显示成一排按钮，最后固定一个「自己输入」；用户的选择作为下一条普通消息发回。
+ * 3.22：前端显示成一张卡片——问题、竖排选项（标题 + 一行说明）、底部「直接输入回答」；
+ * 用户的选择作为下一条普通消息发回。
  */
+export interface AskOption {
+  label: string;
+  /** 一行说明：选了会怎样（3.22 起；3.20 的旧消息没有）。 */
+  description?: string;
+}
 export interface AskUserPrompt {
   question: string;
-  options: string[];
+  options: AskOption[];
 }
 
-/** 校验并规范化 ask_user 的参数：问题非空；选项去空、去重、截断，保留 2–4 个。不合法返回 null。 */
+const oneLine = (v: unknown, max: number): string =>
+  typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, max) : '';
+
+/**
+ * 校验并规范化 ask_user 的参数：问题非空；选项去空、去重（按标题）、截断，保留 2–4 个。不合法返回 null。
+ * 选项可以是字符串（3.20 的旧消息）或 { label, description }。
+ */
 export function normalizeAskUser(raw: unknown): AskUserPrompt | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as { question?: unknown; options?: unknown };
   const question = typeof r.question === 'string' ? r.question.trim().slice(0, 300) : '';
   if (question === '' || !Array.isArray(r.options)) return null;
-  const options: string[] = [];
+  const options: AskOption[] = [];
   for (const o of r.options) {
-    const text = typeof o === 'string' ? o.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
-    if (text !== '' && !options.includes(text)) options.push(text);
+    const obj = o && typeof o === 'object' ? (o as { label?: unknown; description?: unknown }) : null;
+    const label = oneLine(obj ? obj.label : o, 60);
+    if (label === '' || options.some((x) => x.label === label)) continue;
+    const description = obj ? oneLine(obj.description, 120) : '';
+    options.push(description ? { label, description } : { label });
     if (options.length === 4) break;
   }
   return options.length >= 2 ? { question, options } : null;
+}
+
+/**
+ * 3.22：选择题卡片里已经显示了问题，回复正文里同一句问题就去掉（只去最后一次出现）。
+ * 存库的正文仍保留问题：回答过的旧消息、以及模型下一轮看到的历史都需要它。
+ */
+export function stripAskQuestion(text: string, question: string): string {
+  const i = question ? text.lastIndexOf(question) : -1;
+  if (i < 0) return text;
+  return (text.slice(0, i) + text.slice(i + question.length)).trim();
 }
 
 export type MessageContent =

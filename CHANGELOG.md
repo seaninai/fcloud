@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.22.0 — 2026-12-17
+
+### 中文
+- **AI 提问改成卡片**（参照 Claude Code 的「Your input is needed」）：顶部是问题，选项竖排、每个都有**标题 + 一行说明**（选了会怎么做），卡片底部直接有输入框，回车就能发自己的回答。
+  - 问题只在卡片里显示一次，不再和回复正文重复。
+  - 3.20 的旧消息照常显示（只有标题）。
+  - 浅色、深色主题都适配。
+
+### English
+- **The AI's questions are now a card** (modelled on Claude Code's "Your input is needed"): the question at the top, options stacked with a **title and one line on what each does**, and an input at the bottom of the card; press Enter to send your own answer.
+  - The question appears once, in the card, not repeated in the reply text.
+  - Messages from 3.20 still render (title only).
+  - Works in light and dark themes.
+
 ## 3.21.0 — 2026-12-17
 
 ### 中文

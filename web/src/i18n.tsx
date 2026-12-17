@@ -113,8 +113,9 @@ const zh = {
 
   'sessions.aria': '会话列表',
   'sessions.running': '运行中',
-  'ask.aria': '选一个回答',
-  'ask.own': '自己输入…',
+  'ask.needed': '需要你来定',
+  'ask.hint': '回答后继续',
+  'ask.own': '或者直接输入你的回答，回车发送…',
   'sessions.done': '已完成，还没看',
   'sessions.failed': '出问题中断了',
   'sessions.moreAria': '更多操作：「{name}」',
@@ -649,8 +650,9 @@ const en: Record<MessageKey, Message> = {
 
   'sessions.aria': 'Conversations',
   'sessions.running': 'Running',
-  'ask.aria': 'Pick an answer',
-  'ask.own': 'Type my own…',
+  'ask.needed': 'Your input is needed',
+  'ask.hint': 'Continues after you answer',
+  'ask.own': 'Or type your answer and press Enter…',
   'sessions.done': 'Finished, not viewed yet',
   'sessions.failed': 'Stopped with a problem',
   'sessions.moreAria': 'More actions for “{name}”',

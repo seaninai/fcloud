@@ -430,7 +430,7 @@ describe('3.20 ask_user（选择题）', () => {
       delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: '要做成网页还是 PPT？', options: ['网页', 'PPT', '网页'] }) }]),
     ]));
     const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '帮我做个介绍' }], tools: ['build', 'ask_user'] });
-    expect(out.ask).toEqual({ question: '要做成网页还是 PPT？', options: ['网页', 'PPT'] });
+    expect(out.ask).toEqual({ question: '要做成网页还是 PPT？', options: [{ label: '网页' }, { label: 'PPT' }] });
     expect(out.build).toBeNull();
     vi.unstubAllGlobals();
   });
@@ -439,6 +439,19 @@ describe('3.20 ask_user（选择题）', () => {
     stubFetch(sse([delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: '确定吗？', options: ['确定'] }) }])]));
     const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['ask_user'] });
     expect(out.ask).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('3.22：选项带说明（对象形式）', async () => {
+    stubFetch(sse([delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: '公式丢了，怎么处理？', options: [
+      { label: '按教材例子补全', description: '用常见例题补上，Python 实现' },
+      { label: '我把原题发给你', description: '' },
+    ] }) }])]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['ask_user'] });
+    expect(out.ask).toEqual({ question: '公式丢了，怎么处理？', options: [
+      { label: '按教材例子补全', description: '用常见例题补上，Python 实现' },
+      { label: '我把原题发给你' },
+    ] });
     vi.unstubAllGlobals();
   });
 
@@ -454,5 +467,7 @@ describe('3.20 ask_user（选择题）', () => {
     expect(schema.function.name).toBe('ask_user');
     expect(schema.function.parameters.required).toEqual(['question', 'options']);
     expect(schema.function.parameters.properties.options).toMatchObject({ minItems: 2, maxItems: 4 });
+    // 3.22：每个选项是 { label, description }，前端显示成「标题 + 一行说明」
+    expect(schema.function.parameters.properties.options).toMatchObject({ items: { type: 'object', required: ['label', 'description'] } });
   });
 });
