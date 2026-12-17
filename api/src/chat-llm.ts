@@ -153,7 +153,7 @@ export const TOOL_NAMES = ['build', 'remember', 'forget', 'search_past_chats', '
 
 /**
  * 3.20 ask_user：需求里有**只能由用户拍板**的选择时，给一个问题 + 2–4 个选项，这一轮就此结束等用户选。
- * 前端显示成一排按钮，最后固定有「自己输入」。
+ * 3.22：前端显示成卡片（竖排选项：标题 + 一行说明，底部可直接输入）。
  */
 export function askUserToolSchema(): unknown {
   return {
@@ -168,13 +168,20 @@ export function askUserToolSchema(): unknown {
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: '要问用户的一个问题（一句话，口语化）' },
+          question: { type: 'string', description: '要问用户的一个问题（一句话，口语化）。界面会把它显示在选项卡片顶部，正文里不要再写一遍' },
           options: {
             type: 'array',
-            items: { type: 'string' },
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string', description: '选项标题，不超过 16 个字' },
+                description: { type: 'string', description: '一行说明：选了会怎么做 / 适合什么情况，不超过 40 个字' },
+              },
+              required: ['label', 'description'],
+            },
             minItems: 2,
             maxItems: 4,
-            description: '2–4 个互斥的简短选项，每个不超过 20 个字；不要包含「其他 / 自己输入」，界面会自动提供',
+            description: '2–4 个互斥的选项；不要包含「其他 / 自己输入」，界面会自动提供输入框',
           },
         },
         required: ['question', 'options'],

@@ -112,10 +112,29 @@ describe('3.20 normalizeAskUser', () => {
   it('去空、去重、截断，保留 2–4 个；不合法返回 null', async () => {
     const { normalizeAskUser } = await import('./index.js');
     expect(normalizeAskUser({ question: ' 选哪个？ ', options: [' A ', 'A', '', 'B', 'C', 'D', 'E'] }))
-      .toEqual({ question: '选哪个？', options: ['A', 'B', 'C', 'D'] });
+      .toEqual({ question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }, { label: 'C' }, { label: 'D' }] });
     expect(normalizeAskUser({ question: 'q', options: ['only'] })).toBeNull();
     expect(normalizeAskUser({ question: '', options: ['a', 'b'] })).toBeNull();
     expect(normalizeAskUser({ question: 'q', options: 'a,b' })).toBeNull();
     expect(normalizeAskUser(null)).toBeNull();
   });
 });
+
+describe('3.22 选择题', () => {
+  it('normalizeAskUser：字符串（旧）和对象选项都收；按标题去重；说明截断', async () => {
+    const { normalizeAskUser } = await import('./index.js');
+    expect(normalizeAskUser({ question: ' q ', options: ['a', { label: 'b', description: '  说明\n第二行 ' }, { label: 'a', description: 'dup' }] }))
+      .toEqual({ question: 'q', options: [{ label: 'a' }, { label: 'b', description: '说明 第二行' }] });
+    expect(normalizeAskUser({ question: 'q', options: [{ label: 'x'.repeat(80), description: 'y'.repeat(200) }, 'b'] })!.options[0])
+      .toEqual({ label: 'x'.repeat(60), description: 'y'.repeat(120) });
+    expect(normalizeAskUser({ question: 'q', options: [{ description: '没有标题' }, 'b'] })).toBeNull();
+  });
+
+  it('stripAskQuestion：只去掉最后一次出现的原句', async () => {
+    const { stripAskQuestion } = await import('./index.js');
+    expect(stripAskQuestion('上传时公式丢了。\n\n怎么处理？', '怎么处理？')).toBe('上传时公式丢了。');
+    expect(stripAskQuestion('怎么处理？', '怎么处理？')).toBe('');
+    expect(stripAskQuestion('别的话', '怎么处理？')).toBe('别的话');
+  });
+});
+
