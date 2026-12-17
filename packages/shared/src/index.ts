@@ -244,9 +244,34 @@ export interface TaskResultFile {
   size?: number;
 }
 
+/**
+ * 3.20 human-in-the-loop：对话 agent 觉得这件事该由用户决定时，给出一个问题和 2–4 个选项。
+ * 前端显示成一排按钮，最后固定一个「自己输入」；用户的选择作为下一条普通消息发回。
+ */
+export interface AskUserPrompt {
+  question: string;
+  options: string[];
+}
+
+/** 校验并规范化 ask_user 的参数：问题非空；选项去空、去重、截断，保留 2–4 个。不合法返回 null。 */
+export function normalizeAskUser(raw: unknown): AskUserPrompt | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as { question?: unknown; options?: unknown };
+  const question = typeof r.question === 'string' ? r.question.trim().slice(0, 300) : '';
+  if (question === '' || !Array.isArray(r.options)) return null;
+  const options: string[] = [];
+  for (const o of r.options) {
+    const text = typeof o === 'string' ? o.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+    if (text !== '' && !options.includes(text)) options.push(text);
+    if (options.length === 4) break;
+  }
+  return options.length >= 2 ? { question, options } : null;
+}
+
 export type MessageContent =
   /** thought：对话回合结束时的思考快照（只用于显示，不进模型上下文）。 */
-  | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[]; toolEvents?: TurnToolEvent[] }
+  /** ask（3.20）：对话 agent 用 ask_user 向用户提的选择题；问题本身就是 text，这里只放选项。 */
+  | { type: 'text'; text: string; thought?: { ms: number; text: string }; sources?: MemorySource[]; toolEvents?: TurnToolEvent[]; ask?: AskUserPrompt }
   | {
       type: 'task_result';
       taskId: string;

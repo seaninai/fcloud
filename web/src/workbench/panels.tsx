@@ -430,6 +430,31 @@ export const MemorySources = memo(function MemorySources({ sources, onDelete }: 
   );
 });
 
+/**
+ * 3.20 human-in-the-loop：对话 agent 用 ask_user 提的选择题。一排横着的选项按钮，最后固定一个「自己输入」。
+ * 点选项 = 把它当作下一条消息发出去；点「自己输入」= 把光标放进输入框。
+ * 只在最后一条回复、且没有东西在跑时显示（回答过 / 对话往下走了就收起）。
+ */
+export function AskChoices({ options, onPick, disabled }: {
+  options: string[];
+  onPick: (text: string) => void;
+  disabled?: boolean;
+}): React.JSX.Element {
+  const { t } = useI18n();
+  const focusComposer = (): void => {
+    const box = document.querySelector<HTMLTextAreaElement>('.wb-composer textarea:not([disabled])');
+    box?.focus();
+  };
+  return (
+    <div className="wb-ask" role="group" aria-label={t('ask.aria')}>
+      {options.map((option) => (
+        <button key={option} type="button" className="wb-ask-opt" disabled={disabled} onClick={() => onPick(option)}>{option}</button>
+      ))}
+      <button type="button" className="wb-ask-opt wb-ask-own" disabled={disabled} onClick={focusComposer}>{t('ask.own')}</button>
+    </div>
+  );
+}
+
 export const AssistantText = memo(function AssistantText({ text, streaming, onRegenerate }: {
   text: string;
   streaming?: boolean;

@@ -34,9 +34,9 @@ describe('2026-12 release 整合不变量', () => {
     ]));
     // 联网不依赖记忆开关：关了记忆也仍然有 web_search / web_fetch。
     expect(chatToolsFor({ injectMemory: false, allowSearch: false, userProfile: null }))
-      .toEqual(['build', 'web_search', 'web_fetch']);
+      .toEqual(['build', 'web_search', 'web_fetch', 'ask_user']);
     expect(chatToolsFor({ injectMemory: true, allowSearch: true, userProfile: null }))
-      .toEqual(['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch']);
+      .toEqual(['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch', 'ask_user']);
   });
 
   it('默认配置里 360 兜底关闭、S3 未配置时上传关闭，但两套字段都还在', () => {

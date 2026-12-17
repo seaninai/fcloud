@@ -113,6 +113,8 @@ const zh = {
 
   'sessions.aria': '会话列表',
   'sessions.running': '运行中',
+  'ask.aria': '选一个回答',
+  'ask.own': '自己输入…',
   'sessions.done': '已完成，还没看',
   'sessions.failed': '出问题中断了',
   'sessions.moreAria': '更多操作：「{name}」',
@@ -647,6 +649,8 @@ const en: Record<MessageKey, Message> = {
 
   'sessions.aria': 'Conversations',
   'sessions.running': 'Running',
+  'ask.aria': 'Pick an answer',
+  'ask.own': 'Type my own…',
   'sessions.done': 'Finished, not viewed yet',
   'sessions.failed': 'Stopped with a problem',
   'sessions.moreAria': 'More actions for “{name}”',

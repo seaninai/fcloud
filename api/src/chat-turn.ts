@@ -8,7 +8,7 @@
 //
 // SSE 复用现有的 progress 通道：`progress:<turnId>`，前端订阅 `/api/turns/:turnId/events`。
 import { LIMITS, REDIS_KEYS } from '@fcloud/shared';
-import type { BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
+import type { AskUserPrompt, BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
 import type { Redis } from 'ioredis';
 import { ChatLlmError, runChatTurn, type ChatContent, type ChatContentPart, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
 import { capSearchFeedback, CHAT_WEB_LIMITS } from './chat-web-tools.js';
@@ -353,6 +353,8 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
 }): Promise<{
   text: string;
   build: { type: BuildType; brief: string } | null;
+  /** 3.20：模型向用户提的选择题；没提就是 null。 */
+  ask: AskUserPrompt | null;
   usage: { promptTokens: number; completionTokens: number };
   finishReason: string;
   /** 本轮用到的记忆 / 过去的对话（assistant 消息里记 sources 用）。 */
@@ -398,6 +400,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
     return {
       text: outcome.text,
       build: outcome.build,
+      ask: null,
       usage: { promptTokens: FAKE_CHAT_USAGE.promptTokens, completionTokens: FAKE_CHAT_USAGE.completionTokens },
       finishReason: 'stop',
       sources: [],
@@ -411,6 +414,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
   const sources: ToolSource[] = [];
   let usage = { promptTokens: 0, completionTokens: 0 };
   let build: { type: BuildType; brief: string } | null = null;
+  let ask: AskUserPrompt | null = null;
   let text = '';
   let finishReason = '';
 
@@ -467,6 +471,12 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
     if (outcome.build) build = outcome.build;
     if (outcome.text !== '') text = outcome.text;
     finishReason = outcome.finishReason;
+    // 3.20：模型向用户提问 → 这一轮到此为止，等用户回答（同一轮的其它工具不再执行）
+    if (outcome.ask) {
+      ask = outcome.ask;
+      build = null;
+      break;
+    }
 
     if (!opts.executeTool || outcome.toolCalls.length === 0) break;
 
@@ -504,11 +514,11 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
 
   // 审查阻塞项：思考模型可能把整段输出用在推理上（finish_reason='length'），
   // 此时正文与工具调用都是 0 —— 不要静默空回复，给一句人话（也流式发出去）。
-  if (finishReason === 'length' && text.trim() === '' && build === null) {
+  if (finishReason === 'length' && text.trim() === '' && build === null && ask === null) {
     await opts.onDelta(LENGTH_EMPTY_REPLY);
-    return { text: LENGTH_EMPTY_REPLY, build: null, usage, finishReason, sources };
+    return { text: LENGTH_EMPTY_REPLY, build: null, ask: null, usage, finishReason, sources };
   }
-  return { text, build, usage, finishReason, sources };
+  return { text, build, ask, usage, finishReason, sources };
 }
 
 /** 未建任务时给用户的一句话（模型只调了 build 没说别的）。 */

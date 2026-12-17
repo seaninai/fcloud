@@ -423,3 +423,36 @@ describe('3.16 对话思考强度', () => {
     }
   });
 });
+
+describe('3.20 ask_user（选择题）', () => {
+  it('解析问题与选项；同一轮的 build 作废', async () => {
+    stubFetch(sse([
+      delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: '要做成网页还是 PPT？', options: ['网页', 'PPT', '网页'] }) }]),
+    ]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: '帮我做个介绍' }], tools: ['build', 'ask_user'] });
+    expect(out.ask).toEqual({ question: '要做成网页还是 PPT？', options: ['网页', 'PPT'] });
+    expect(out.build).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('只有 1 个有效选项：当作没调用', async () => {
+    stubFetch(sse([delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: '确定吗？', options: ['确定'] }) }])]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['ask_user'] });
+    expect(out.ask).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('没开放 ask_user 时忽略模型的调用', async () => {
+    stubFetch(sse([delta(undefined, [{ name: 'ask_user', arguments: JSON.stringify({ question: 'q', options: ['a', 'b'] }) }])]));
+    const out = await runChatTurn({ ...base, messages: [{ role: 'user', content: 'x' }], tools: ['build'] });
+    expect(out.ask).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('schema：问题 + 2–4 个选项必填', () => {
+    const schema = toolSchemaFor('ask_user') as { function: { name: string; parameters: { required: string[]; properties: { options: { minItems: number; maxItems: number } } } } };
+    expect(schema.function.name).toBe('ask_user');
+    expect(schema.function.parameters.required).toEqual(['question', 'options']);
+    expect(schema.function.parameters.properties.options).toMatchObject({ minItems: 2, maxItems: 4 });
+  });
+});

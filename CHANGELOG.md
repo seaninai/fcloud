@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.20.0 — 2026-12-17
+
+### 中文
+- **AI 出选择题问你（human-in-the-loop）**：对话 agent 遇到只能由你拍板的决定（做网页还是 PPT、选哪种风格、面向谁…），不再瞎猜，而是问一个问题，给 2–4 个选项。
+  - 选项显示成一排按钮，最后固定一个「自己输入…」。点选项就直接发给 AI，点「自己输入」光标跳进输入框。
+  - 只在最后一条回复、而且没有任务在跑时显示；回答之后就收起。
+  - 新工具 `ask_user`：问了就结束这一轮，同一轮的建任务作废，等你回答后再开工。参数会校验：选项去空、去重、截断，少于 2 个就当作没问。
+  - 第一版只给对话 agent 加；干活的 agent（沙箱里）不会中途停下来问，避免等你的时候一直占着资源。
+
+### English
+- **The AI asks you multiple-choice questions (human-in-the-loop)**: when the chat agent hits a decision only you can make (website or slides, which style, who it's for…), it asks one question with 2–4 options instead of guessing.
+  - The options appear as a row of buttons, always followed by "Type my own…". Clicking an option sends it to the AI; "Type my own" puts the cursor in the input box.
+  - They show only under the latest reply and only while nothing is running, and they fold away once you answer.
+  - New tool `ask_user`: asking ends the turn, any task creation in the same turn is dropped, and work starts after you answer. Arguments are validated: options are trimmed, de-duplicated and truncated, and fewer than 2 counts as no question.
+  - The first version is chat-only. The working agent (in the sandbox) never stops mid-task to ask, so it doesn't hold resources while waiting for you.
+
 ## 3.16.0 — 2026-12-17
 
 ### 中文

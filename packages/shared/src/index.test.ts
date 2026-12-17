@@ -107,3 +107,15 @@ describe('3.15.9 TaskMessage 的 resume / pausedSince', () => {
       .toEqual({ v: 1, taskId: 't', type: 'site', attempt: 1 });
   });
 });
+
+describe('3.20 normalizeAskUser', () => {
+  it('去空、去重、截断，保留 2–4 个；不合法返回 null', async () => {
+    const { normalizeAskUser } = await import('./index.js');
+    expect(normalizeAskUser({ question: ' 选哪个？ ', options: [' A ', 'A', '', 'B', 'C', 'D', 'E'] }))
+      .toEqual({ question: '选哪个？', options: ['A', 'B', 'C', 'D'] });
+    expect(normalizeAskUser({ question: 'q', options: ['only'] })).toBeNull();
+    expect(normalizeAskUser({ question: '', options: ['a', 'b'] })).toBeNull();
+    expect(normalizeAskUser({ question: 'q', options: 'a,b' })).toBeNull();
+    expect(normalizeAskUser(null)).toBeNull();
+  });
+});
