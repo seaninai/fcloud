@@ -4,6 +4,41 @@
 // 生成的标签只有固定的几种（p / h3-h5 / ul / ol / li / pre / code / strong / em / a / br / hr / table / thead / tbody / tr / th / td），
 // 属性只有 a 的 href（仅 http/https，已转义）和固定的 target/rel，所以不会出现任何用户可控的标签或属性。
 // 不引第三方库：需要的语法很少，自己写更容易证明安全。
+//
+// 3.23 数学公式：\( \) / $ $ 行内，\[ \] / $$ $$ 独立成行。转义之前先把公式抠成占位符
+// （代码块和行内代码里的不动），最后交给 KaTeX 渲染。KaTeX 用 trust:false，
+// \href / \htmlClass 之类能产生链接或任意属性的命令都不可用，输出只有它自己的固定标签，对不可信输入是安全的。
+// KaTeX 按需加载（约 270KB）：没有公式的回复不加载；加载完成之前公式显示原文。
+
+type Katex = typeof import('katex').default;
+let katex: Katex | null = null;
+let katexLoading: Promise<void> | null = null;
+
+/** 粗判一段文字里有没有公式（决定要不要加载 KaTeX）。 */
+export const hasMath = (text: string): boolean => /\\[([]|\$\$|\$[^\s$\d]/.test(text);
+export const mathLoaded = (): boolean => katex !== null;
+export function loadMath(): Promise<void> {
+  katexLoading ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([mod]) => {
+    katex = mod.default;
+  });
+  return katexLoading;
+}
+
+/**
+ * 依次匹配：代码块 / 行内代码（原样保留）、\[..\]、$$..$$、\(..\)、$..$。
+ * 单 $ 用 pandoc 的规则，避免把「$5 和 $10」当公式：开头 $ 后不是空白，结尾 $ 前不是空白，结尾 $ 后不是数字。
+ */
+const MATH = /```[\s\S]*?```|`[^`\n]*`|\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$|\\\((.+?)\\\)|\$(?=[^\s$])((?:[^$\n\\]|\\.)+?)(?<=[^\s\\])\$(?!\d)/g;
+const TOKEN = /\u0001(\d+)\u0001/g;
+
+function renderMath(tex: string, display: boolean, original: string): string {
+  if (!katex) return `<span class="md-math-src">${escapeHtml(original)}</span>`;
+  try {
+    return katex.renderToString(tex, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', maxSize: 20, maxExpand: 500, output: 'html' });
+  } catch {
+    return `<span class="md-math-src">${escapeHtml(original)}</span>`;
+  }
+}
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => ESC[c]!);
@@ -35,7 +70,22 @@ function cells(line: string): string[] {
 
 /** 把 Markdown 文本渲染成安全的 HTML 字符串。 */
 export function renderMarkdown(source: string): string {
-  const lines = escapeHtml(source.replace(/\r\n?/g, '\n')).split('\n');
+  const maths: { tex: string; display: boolean; original: string }[] = [];
+  const text = source.replace(/\r\n?/g, '\n').replace(/\u0001/g, '').replace(MATH, (m, block?: string, dollars?: string, paren?: string, single?: string) => {
+    const tex = block ?? dollars ?? paren ?? single;
+    if (tex === undefined || tex.trim() === '') return m;
+    maths.push({ tex: tex.trim(), display: block !== undefined || dollars !== undefined, original: m });
+    return `\u0001${maths.length - 1}\u0001`;
+  });
+  const html = renderBlocks(text);
+  return maths.length === 0 ? html : html.replace(TOKEN, (_m, i: string) => {
+    const math = maths[Number(i)]!;
+    return renderMath(math.tex, math.display, math.original);
+  });
+}
+
+function renderBlocks(source: string): string {
+  const lines = escapeHtml(source).split('\n');
   const out: string[] = [];
   let para: string[] = [];
   let list: { tag: 'ul' | 'ol'; items: string[] } | null = null;

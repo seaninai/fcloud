@@ -9,7 +9,7 @@ import {
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
 import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
 import type { UploadedAttachment } from '../upload.js';
-import { renderMarkdown } from './markdown.js';
+import { hasMath, loadMath, mathLoaded, renderMarkdown } from './markdown.js';
 import { fullPrompt, KIND_META, recentTemplates, rememberTemplate, searchTemplates, templateDesc, templateName, templatesOf, type Template, type TemplateKind } from './templates.js';
 import { localizeServerText } from './server-text.js';
 import { TEMPLATE_DEMOS, TEMPLATE_VIDEO_DEMOS, videoDemoSrc } from './template-demos.js';
@@ -479,6 +479,19 @@ export function AskChoices({ question, options, onPick, disabled }: {
   );
 }
 
+/** Markdown → HTML；有公式时按需加载 KaTeX，加载完重新渲染一次（3.23）。 */
+function useMarkdown(text: string): string {
+  const needsMath = hasMath(text);
+  const [mathReady, setMathReady] = useState(mathLoaded);
+  useEffect(() => {
+    if (!needsMath || mathReady) return;
+    let alive = true;
+    loadMath().then(() => { if (alive) setMathReady(true); }, () => {});
+    return () => { alive = false; };
+  }, [needsMath, mathReady]);
+  return useMemo(() => (text ? renderMarkdown(text) : ''), [text, mathReady]);
+}
+
 export const AssistantText = memo(function AssistantText({ text, streaming, onRegenerate }: {
   text: string;
   streaming?: boolean;
@@ -486,7 +499,7 @@ export const AssistantText = memo(function AssistantText({ text, streaming, onRe
   onRegenerate?: () => void;
 }): React.JSX.Element {
   const { t } = useI18n();
-  const html = useMemo(() => renderMarkdown(text), [text]);
+  const html = useMarkdown(text);
   const [copied, setCopied] = useState(false);
   return (
     <section className="wb-a" aria-label={t('assistant.aria')}>
@@ -977,7 +990,7 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
   const visibleEntries = entries.slice(window.start, window.end);
   // 首次渲染时已有的行不播放入场动画（只有新来的行才淡入）
   const initialCount = useRef(entries.length);
-  const html = useMemo(() => (summary ? renderMarkdown(summary) : ''), [summary]);
+  const html = useMarkdown(summary ?? '');
   const started = Date.parse(task.createdAt); // 3.16：实时计时也从提交算起，重试时不归零
   // 3.16：从提交算到结束。以前用 started_at，而每次重试都会重置它，重试过的任务只显示最后一次的时长。
   const worked = task.finishedAt ? Date.parse(task.finishedAt) - Date.parse(task.createdAt) : NaN;

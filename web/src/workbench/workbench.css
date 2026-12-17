@@ -248,6 +248,10 @@ html:not(.dark) .wb-hdr .wb-incog { color: rgb(var(--gold)); background: rgb(var
 .wb .md { line-height: 1.68; color: rgb(var(--ink) / .92); word-break: break-word; overflow-wrap: anywhere; margin-top: 4px; }
 .wb .md > :first-child { margin-top: 0; } .wb .md > :last-child { margin-bottom: 0; }
 .wb .md p { margin: .6em 0; }
+/* 3.23 数学公式（KaTeX）：不跟着 .md 的断词规则折行；独立公式太宽时横向滚动 */
+.wb .md .katex { word-break: normal; overflow-wrap: normal; font-size: 1.08em; }
+.wb .md .katex-display { margin: .7em 0; padding: 2px 0; overflow-x: auto; overflow-y: hidden; }
+.wb .md .md-math-src { color: rgb(var(--mute)); }
 .wb .md h3, .wb .md h4, .wb .md h5 { color: rgb(var(--ink)); font-weight: 650; line-height: 1.4; margin: 1.2em 0 .5em; }
 .wb .md h3 { font-size: 1.12em; } .wb .md h4 { font-size: 1.04em; } .wb .md h5 { font-size: 1em; }
 .wb .md strong { color: rgb(var(--ink)); font-weight: 650; }
