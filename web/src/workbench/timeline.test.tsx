@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProgressEvent, Task } from '@fcloud/shared';
-import { AssistantTurn, TurnThought } from './panels.js';
+import { AssistantTurn, ChatTurnTimeline, TurnThought } from './panels.js';
 
 const ts = '2026-12-04T07:10:00.000Z';
 const task: Task = {
@@ -111,5 +111,27 @@ describe('对话回合的思考链（#51）', () => {
     expect(host.textContent).toContain('Thought');
     expect(host.textContent).toContain('3.2s');
     expect(host.querySelector('details .detail')?.textContent).toBe('先想想用户要什么\n然后直接回答');
+  });
+});
+
+describe('3.16 计时', () => {
+  it('重试过的任务：从提交算到结束，不是只算最后一次尝试', async () => {
+    const failed: Task = { ...task, status: 'failed', attempt: 3, createdAt: '2026-12-04T07:00:00.000Z', startedAt: '2026-12-04T07:14:00.000Z', finishedAt: '2026-12-04T07:20:03.000Z' };
+    await act(async () => root.render(
+      <AssistantTurn task={failed} status="failed" url={null} events={[]} title="t" stopping={false} onPreview={() => undefined} onReplay={() => undefined} />,
+    ));
+    const label = host.querySelector('.wb-worked')?.textContent ?? '';
+    expect(label).toContain('20m');
+    expect(label).not.toContain('6m');
+  });
+
+  it('对话回复：从用户发消息算起，思考时间也算进去', async () => {
+    const tool = { name: 'build', ts: '2026-12-04T07:00:08.000Z', data: { durationMs: 35 } } as never;
+    await act(async () => root.render(
+      <ChatTurnTimeline active={false} toolEvents={[tool]} startedAt="2026-12-04T07:00:00.000Z" finishedAt="2026-12-04T07:00:08.035Z" />,
+    ));
+    const label = host.querySelector('.wb-worked')?.textContent ?? '';
+    expect(label).toMatch(/8(\.0)?s/);
+    expect(label).not.toContain('35ms');
   });
 });

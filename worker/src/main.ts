@@ -79,6 +79,7 @@ const rawLlm = cfg.llm.provider.kind === 'fake'
       apiKey: cfg.llm.apiKey,
       model: cfg.llm.model,
       maxOutputTokens: cfg.llm.maxOutputTokens,
+      reasoningEffort: cfg.llm.reasoningEffort,
     });
 // 3.5.0 模型调用排队：和 api（对话）共用 Redis 上的同一个名额池；LLM_CONCURRENCY_TOTAL=0 时不生效。
 const llmGate = createLlmGate(cfg.llm.concurrencyTotal > 0 ? redis.raw : null, {

@@ -550,6 +550,8 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     if (deferred) nodes.push(<div key={`turn-${deferred}`} style={{ display: 'contents' }}>{renderTurn(deferred)}</div>);
                     deferred = undefined;
                   };
+                  // 3.16：对话回复的计时从用户发消息算起（以前从第一个工具调用算，思考时间全漏了）
+                  let userSentAt: string | undefined;
                   for (const message of detail.messages) {
                     if (replacingFrom !== undefined && message.id >= replacingFrom) continue;
                     if (message.role === 'user' && message.content.type === 'uploads') {
@@ -560,6 +562,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                       continue;
                     }
                     if (message.role === 'user') {
+                      userSentAt = message.createdAt;
                       flush();
                       const ids = uploadsOfMessage.get(message.id);
                       const view = ids ? attachmentView(ids) : undefined;
@@ -587,6 +590,7 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                     const tools = message.content.type === 'text' ? message.content.toolEvents : undefined;
                     if (tools && tools.length > 0) {
                       nodes.push(<ChatTurnTimeline key={`tools-${message.id}`} active={false} toolEvents={tools} finishedAt={message.createdAt}
+                        {...(userSentAt ? { startedAt: userSentAt } : {})}
                         {...(saved?.text.trim() ? { thought: { ...saved, live: false, since: 0 } } : {})} />);
                     } else if (text && saved && saved.text.trim()) {
                       nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);

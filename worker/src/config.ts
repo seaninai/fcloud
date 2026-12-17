@@ -2,6 +2,7 @@
 import { isFakeProviderEnabled, resolveLlmProvider, type LlmProvider } from './llm/provider.js';
 import type { HeavyTokenConfig } from './queue/heavy-gate.js';
 import { WEBHOOK_KINDS, type AlertConfig, type WebhookKind } from './alerts/types.js';
+import { parseReasoningEffort, type ReasoningEffort } from '@fcloud/shared';
 
 export interface WorkerConfig {
   llm: {
@@ -9,6 +10,7 @@ export interface WorkerConfig {
     apiKey: string;
     model: string;
     maxOutputTokens: number;
+    reasoningEffort: ReasoningEffort | null;
     /** provider 选择（issue #41）：openai（默认）/ fake（仅 NODE_ENV=test）。 */
     provider: LlmProvider;
     /** 模型调用排队（3.5.0）：全局同时在途的模型请求上限；0 = 关闭。 */
@@ -222,6 +224,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       apiKey,
       model,
       maxOutputTokens: num(env.LLM_MAX_OUTPUT_TOKENS, 32768), // 思考模型推理就要上万 token，8192 会整段被推理吃光
+      // 3.16 任务的思考强度（LLM_REASONING_EFFORT，默认 medium）；off = 用模型默认
+      reasoningEffort: parseReasoningEffort(env.LLM_REASONING_EFFORT, 'medium'),
       provider,
       // 3.5.0 模型调用排队：总名额 = 套餐并发上限；0 = 关闭（本地 / 测试默认）。
       concurrencyTotal: num(env.LLM_CONCURRENCY_TOTAL, 0),

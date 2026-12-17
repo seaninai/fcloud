@@ -21,6 +21,7 @@ import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import type { EffectiveUserLimits } from './user-limits.js';
 import type { FetchLike } from '@fcloud/web-tools';
 import { safeId } from './users.js';
+import type { ReasoningEffort } from '@fcloud/shared';
 
 export interface ConversationOptions {
   mysql: Pool;
@@ -34,6 +35,8 @@ export interface ConversationOptions {
     maxOutputTokens: number;
     silenceTimeoutMs?: number;
     timeoutMs?: number;
+    /** 3.16 对话思考强度；null / 不传 = 模型默认。 */
+    reasoningEffort?: ReasoningEffort | null;
   };
   /** 全站每日 token 上限（总闸，与 worker 同一个 key）。 */
   dailyTokenBudget: number;

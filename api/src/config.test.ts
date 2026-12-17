@@ -19,7 +19,7 @@ describe('API configuration', () => {
       // 上传（2026-12）：S3 四项都没配 → null（上传端点 503）
       s3: null,
       // issue #43：对话回合的 LLM 配置（没配时是空串，不阻止启动）
-      llm: { baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000 },
+      llm: { baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000, reasoningEffort: 'low' },
       // issue #77：全站总闸 10 亿 + 每用户 3 亿
       dailyTokenBudget: 1_000_000_000,
       dailyTokenBudgetPerUser: 300_000_000,
@@ -52,7 +52,7 @@ describe('API configuration', () => {
 
   it('LLM 配置不强制：没配也能解析（对话回合会返回一句人话错误）', () => {
     const config = parseApiConfig(valid);
-    expect(config.llm).toEqual({ baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000 });
+    expect(config.llm).toEqual({ baseUrl: '', apiKey: '', model: '', maxOutputTokens: 16384, silenceTimeoutMs: 180000, reasoningEffort: 'low' });
   });
 
   it('LLM 配置齐全时读进 llm 字段', () => {
@@ -63,7 +63,7 @@ describe('API configuration', () => {
       LLM_MODEL: 'm',
       CHAT_MAX_OUTPUT_TOKENS: '1024',
     });
-    expect(config.llm).toEqual({ baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 1024, silenceTimeoutMs: 180000 });
+    expect(config.llm).toEqual({ baseUrl: 'http://gw/v1', apiKey: 'k', model: 'm', maxOutputTokens: 1024, silenceTimeoutMs: 180000, reasoningEffort: 'low' });
   });
 
   it('CHAT_MAX_OUTPUT_TOKENS 默认 16384、上限 65536（思考模型需要推理空间）', () => {

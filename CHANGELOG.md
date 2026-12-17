@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.16.0 — 2026-12-17
+
+### 中文
+- **模型“想完了却一个字没写”不再整条重跑**：思考把这次请求的输出额度全部用光（`finish_reason=length`、没有正文也没有工具调用）时，在同一个对话里追加一句「别再整体规划，现在直接分步写文件」，然后接着做。每个任务最多提醒 2 次；这次花掉的 token 照常记账。
+- **思考强度可配置**：`CHAT_REASONING_EFFORT`（对话，默认 `low`）、`LLM_REASONING_EFFORT`（任务，默认 `medium`），作为 `reasoning_effort` 发给模型；设成 `off` 就不带这个参数。
+  - 实测当前模型对这个参数基本没有反应：同一档两次测量的思考量能差 3 倍。数据见优化笔记第 22 节。
+- **计时修正**：
+  - 任务的「Worked for」从提交算到结束。以前用的开始时间每次重试都会重置，重试过的任务只显示最后一次的时长；运行中的实时计时也不再归零。
+  - 对话回复从用户发消息算起。以前从第一个工具调用算，思考的时间全部漏掉，会显示成「35ms」。
+
+### English
+- **"Thought it all through but wrote nothing" no longer re-runs the whole task.** When reasoning uses up a request's entire output budget (`finish_reason=length`, with no text and no tool call), the agent appends "stop planning the whole thing; start writing files now, step by step" to the same conversation and carries on. At most 2 nudges per task, and the tokens spent are still counted.
+- **Configurable reasoning effort**: `CHAT_REASONING_EFFORT` (chat, default `low`) and `LLM_REASONING_EFFORT` (tasks, default `medium`), sent to the model as `reasoning_effort`; `off` leaves the parameter out.
+  - Measured: the current model barely responds to it. Two runs at the same level differed by 3× in reasoning. Data in optimization notes §22.
+- **Timer fixes**:
+  - A task's "Worked for" now runs from submission to finish. The start time it used before was reset on every retry, so a retried task showed only its last attempt; the live timer no longer resets either.
+  - A chat reply is timed from when the user sent the message. It used to start at the first tool call, which left out the thinking time and could show "35ms".
+
 ## 3.15.10 — 2026-12-17
 
 ### 中文

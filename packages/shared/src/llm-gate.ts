@@ -96,6 +96,21 @@ export function isLlmConcurrencyLimit(status: number | undefined, body: string |
   return b.includes('tier_limit_exceeded') || b.includes('concurrency limit');
 }
 
+/** 3.16 思考强度：OpenAI 兼容的 reasoning_effort。null = 不传，用模型默认。 */
+export type ReasoningEffort = 'low' | 'medium' | 'high';
+
+/**
+ * 解析思考强度配置：low / medium / high；off / none / default / 空 → null（不传这个参数）。
+ * 其他值抛错：拼错时不能悄悄换成别的强度。
+ */
+export function parseReasoningEffort(value: string | undefined, fallback: ReasoningEffort | null): ReasoningEffort | null {
+  if (value === undefined) return fallback;
+  const v = value.trim().toLowerCase();
+  if (v === 'low' || v === 'medium' || v === 'high') return v;
+  if (v === '' || v === 'off' || v === 'none' || v === 'default') return null;
+  throw new Error(`思考强度只能是 low / medium / high / off（当前 ${value}）`);
+}
+
 /**
  * 是不是「账户额度 / 余额耗尽」：重试无用、需要人去充值的那一类。
  * 各家网关的说法不一样，这里只认明确的关键字；HTTP 402（Payment Required）一律算。

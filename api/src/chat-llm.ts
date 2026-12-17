@@ -7,6 +7,7 @@
 //   - 单条回复有 max tokens 上限（配置项），避免一条消息烧掉预算。
 import { createNoopLlmGate, type LlmGate } from '@fcloud/shared';
 import { BUILD_TYPES, type BuildType } from '@fcloud/shared';
+import type { ReasoningEffort } from '@fcloud/shared';
 
 /**
  * OpenAI 兼容的多模态内容片段（2026-12 聊天视觉输入）。
@@ -109,6 +110,8 @@ export interface ChatCompleteOptions {
   messages: ChatMessage[];
   /** 单条回复上限，默认 16384（思考模型要留足推理空间，见 config.ts 的注释）。 */
   maxOutputTokens?: number;
+  /** 3.16 思考强度（reasoning_effort）；null / 不传 = 不带这个参数，用模型默认。 */
+  reasoningEffort?: ReasoningEffort | null;
   /**
    * 这一轮允许模型调用的工具（issue #82 起可多选）。
    * 不传 = 只有 build（保持 #43 的默认行为）。memory 关闭 / 无痕时调用方只传 build。
@@ -460,6 +463,7 @@ async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutco
         stream: true,
         stream_options: { include_usage: true },
         max_tokens: opts.maxOutputTokens ?? 16384,
+        ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort } : {}),
       }),
       signal: controller.signal,
     });

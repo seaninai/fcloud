@@ -6,7 +6,7 @@
 //   - 最终产物目录扫描（默认 /workspace/dist）
 import type { ProgressEvent, Sandbox, SandboxProfile, TaskType } from '@fcloud/shared';
 import { findTool, TOOL_SCHEMAS, type AgentTool, type ToolContext } from '../tools/index.js';
-import type { ChatMessage, LLMClient, TokenUsage, ToolCall, UserContentPart } from '../llm/types.js';
+import { LLMEmptyResponseError, type ChatMessage, type LLMClient, type TokenUsage, type ToolCall, type UserContentPart } from '../llm/types.js';
 import { compactThreshold, compactZone, estimateMessagesTokens, microcompact } from './compact.js';
 import { clampHandoff, extractHandoff, renderHandoffContext, renderNotesContext } from './notes.js';
 import { BUDGET_STOP_TEXT, FINAL_TURN_INSTRUCTION, systemPromptForTask } from './prompts.js';
@@ -211,6 +211,16 @@ export function firstDraftInstruction(elapsedMs: number, totalMs: number): strin
 }
 
 /** 用掉 75% 时长、产物还不存在时追加的指令。 */
+/**
+ * 3.16：模型把整次输出额度都花在思考上、一个字和一个工具调用都没产出（finish_reason=length）。
+ * 以前这会抛错让整条任务重跑（新沙箱 + 丢光上下文，很可能再想 6 分钟再撞一次）。
+ * 现在就地追加这句，要求它停止整体规划、马上分步动手。每个任务最多给 EMPTY_OUTPUT_MAX_NUDGES 次。
+ */
+export const EMPTY_OUTPUT_INSTRUCTION =
+  '[系统] 你上一次回复把输出额度全部用在了思考上，没有产生任何正文或工具调用。' +
+  '不要再做整体规划：现在立刻调用工具开始写文件。大文件分几次写（先写能运行的骨架，再逐段补充），每次只想下一步。';
+export const EMPTY_OUTPUT_MAX_NUDGES = 2;
+
 export const TIME_UP_NO_ARTIFACT_INSTRUCTION =
   '[系统] 时间快到了，产物目录里还没有可交付的文件。**这一轮必须把文件生成出来**：' +
   '用已经写好的脚本 / 数据直接生成，没完成的章节标「待补充」；生成后用一句话收尾。' +
@@ -563,6 +573,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     }
   };
 
+  // 3.16：本任务已经因为「思考吃光输出额度」提醒过几次
+  let emptyNudges = 0;
   for (let turn = 1; ; turn++) {
     // 中止优先判定：断线/退出时不写任何终端状态，直接返回 'aborted'
     if (aborted()) {
@@ -669,6 +681,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     };
     let res!: Awaited<ReturnType<typeof llm.complete>>;
     let canceledRequest = false;
+    let emptyOutput: LLMEmptyResponseError | null = null;
     let overDeadline = false;
     try {
       const got = await completeWithDeadline({
@@ -696,9 +709,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (got) res = got;
       else overDeadline = true;
     } catch (error) {
-      // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。
-      if (!canceledNow()) throw error;
-      canceledRequest = true;
+      // 3.16：思考吃光输出额度 → 就地提醒后接着做，不让整条任务重跑
+      if (error instanceof LLMEmptyResponseError && !canceledNow() && emptyNudges < EMPTY_OUTPUT_MAX_NUDGES) {
+        emptyOutput = error;
+      } else {
+        // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。
+        if (!canceledNow()) throw error;
+        canceledRequest = true;
+      }
     } finally {
       if (reasoning) sendThought();
       if (reasoning.trim()) lastThought = reasoning;
@@ -714,6 +732,18 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (await tryRescue()) continue;
       stopReason = 'duration-budget';
       break;
+    }
+    if (emptyOutput) {
+      emptyNudges += 1;
+      if (emptyOutput.usage) {
+        usage.promptTokens += emptyOutput.usage.promptTokens;
+        usage.cachedTokens = (usage.cachedTokens ?? 0) + (emptyOutput.usage.cachedTokens ?? 0);
+        usage.completionTokens += emptyOutput.usage.completionTokens;
+      }
+      log?.(`任务 ${taskId} 第 ${turn} 轮：${emptyOutput.message}，追加提醒后继续（第 ${emptyNudges}/${EMPTY_OUTPUT_MAX_NUDGES} 次）`);
+      emit('step', { title: '模型想得太久没写出内容，已提醒它直接动手' });
+      messages.push({ role: 'user', content: EMPTY_OUTPUT_INSTRUCTION });
+      continue;
     }
     if (reasoning) sendThought();
     usage.promptTokens += res.usage.promptTokens;
