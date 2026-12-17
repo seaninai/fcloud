@@ -3,6 +3,7 @@ import type { Conversation, TaskType } from '@fcloud/shared';
 import { LayoutDashboard, LogOut, Menu, Moon, Plus, Search, Settings, Sun, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiRequestError, type ChatTurnRef } from '../api.js';
+import { anyRunning, markAllFinishedSeen, mergeActivity, readSeen, sessionDot, writeSeen } from './session-dots.js';
 import { applyTheme, readTheme, type Theme } from '../components/ThemeToggle.js';
 import { useI18n, type MessageKey } from '../i18n.js';
 import { ConversationView } from './ConversationView.js';
@@ -38,6 +39,9 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
   const [drawer, setDrawer] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  /** 3.15.10 侧栏状态点：看过哪个结局（会话 id → 任务 id），存在浏览器本地。 */
+  const storedSeen = useRef(readSeen());
+  const [seen, setSeen] = useState<Record<string, string>>(() => storedSeen.current ?? {});
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [pickerRequest, setPickerRequest] = useState<{ kind: TemplateKind; n: number }>();
@@ -78,6 +82,47 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
     });
     return () => controller.abort();
   }, [describeRequestError, listAttempt]);
+
+  // 3.15.10 第一次用（本地没有记录）：已有的历史结局都算看过，不然所有做完的会话一片绿点
+  useEffect(() => {
+    if (!conversations || storedSeen.current !== null) return;
+    const next = markAllFinishedSeen(conversations, {});
+    storedSeen.current = next;
+    setSeen(next);
+    writeSeen(next);
+  }, [conversations]);
+
+  // 3.15.10 正在看的会话：它的结局算看过（点开就消失）
+  const selectedActivity = selected?.activity;
+  useEffect(() => {
+    if (!selectedId || !selectedActivity || selectedActivity.state === 'running' || !selectedActivity.taskId) return;
+    const taskId = selectedActivity.taskId;
+    setSeen((current) => {
+      if (current[selectedId] === taskId) return current;
+      const next = { ...current, [selectedId]: taskId };
+      writeSeen(next);
+      return next;
+    });
+  }, [selectedId, selectedActivity]);
+
+  // 3.15.10 只刷新状态点：拉一次列表，只合并 activity，不动标题 / 顺序 / 本地新建的会话
+  const refreshActivity = useCallback(async () => {
+    try {
+      const { conversations: fresh } = await api.conversations();
+      setConversations((current) => current ? mergeActivity(current, fresh) : current);
+    } catch {
+      /* 刷新状态失败不打扰用户，下一轮再试 */
+    }
+  }, []);
+  // 当前会话开始 / 结束工作时立刻刷新一次：切走后后台还在跑的会话也能马上亮点
+  useEffect(() => { void refreshActivity(); }, [runningId, refreshActivity]);
+  // 有会话在跑时每 5 秒刷新一次状态；都停了就不再轮询
+  const polling = anyRunning(conversations, runningId);
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshActivity(); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [polling, refreshActivity]);
 
   // URL 里记住当前会话，刷新后还在原处
   useEffect(() => {
@@ -327,7 +372,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
           <p className="wb-empty-list">{t('wb.noChatMatch', { q: query.trim() })}</p>
         ) : shown ? (
           <SessionList
-            conversations={shown} selectedId={selectedId} runningId={runningId} busy={busy}
+            conversations={shown} selectedId={selectedId} dotFor={(conversation) => sessionDot(conversation, { runningId, selectedId, seen })} busy={busy}
             onSelect={select} onDelete={requestDelete} onRenameRequest={(conversation) => setPendingRename(conversation)}
           />
         ) : loadError ? (

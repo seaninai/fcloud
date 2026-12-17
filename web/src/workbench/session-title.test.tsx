@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const list = (title: string) => (
   <SessionList
-    conversations={[conv(title)]} selectedId="c1" runningId={null} busy={false}
+    conversations={[conv(title)]} selectedId="c1" dotFor={() => null} busy={false}
     onSelect={() => undefined} onDelete={() => undefined} onRenameRequest={() => undefined}
   />
 );

@@ -1048,6 +1048,43 @@ CLOSED (normal) ──fatal error──▶ OPEN (cooldown: new tasks go straight
 
 ---
 
+## 21. See in the sidebar which conversations are working (v3.15.10)
+
+**Symptom**
+- When a conversation runs a task in the background, its sidebar row shows nothing; you have to open it to see that it is working.
+- "Working" was three little dots that didn't look good, and finished or failed tasks left no hint at all.
+
+**Investigation**
+- The sidebar knew a single `runningId`, set by **the conversation page that is open** while it subscribes to progress. Switching away unmounts that page, `runningId` is cleared, and the background task becomes invisible.
+- The list API `/api/conversations` returned only titles and timestamps, so the sidebar had no data about any other conversation's state.
+
+**Root cause**
+- The state came from the wrong place. Whether a conversation is working is a **server-side fact** (the tasks table, the reply marker in Redis), but it was inferred from the local state of whichever page was open.
+
+**Fix**
+- The list API now returns `activity` for each conversation: a correlated subquery fetches the latest task's "status:id" (using the existing `tasks(conversation_id, created_at)` index), and one Redis `MGET` finds which conversations have a chat reply streaming.
+- The front end shows one dot in three colours: pulsing gold = working, green = finished and not viewed, red = stopped with a problem and not viewed.
+  - "Viewed" is stored per task id in the browser, so the dot clears once you open the conversation. On first use all past outcomes count as viewed, so the sidebar doesn't turn green.
+- Refresh policy: refresh once when the open conversation starts or stops working; every 5 s while anything is running (skipped when the tab is hidden); no polling when everything is idle. A refresh merges only `activity`, never overwriting titles or locally created conversations.
+- The field is optional: with an older API the sidebar works as before, just without dots.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| A background conversation is running | No mark in the sidebar; you had to open it | Pulsing gold dot within 5 s |
+| Finished / failed | No hint | Green / red dot that clears once viewed |
+| Extra requests when nothing is running | — | 0 (no polling) |
+| Extra work in the list API | — | One index lookup per conversation + one Redis MGET |
+| Tests | — | 10 new (7 front-end rules, 3 back-end mappings) |
+
+**Lessons**
+- For any state the UI shows, first ask where that fact actually lives. If it lives on the server, have the API return it instead of inferring it from one page's local state.
+- Polling needs an off switch: poll only while something is actually changing, and pause when the tab is hidden.
+- An "unread" style hint needs a way to clear, and its first release has to handle existing data; a screen full of hints is the same as no hint.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1072,3 +1109,4 @@ CLOSED (normal) ──fatal error──▶ OPEN (cooldown: new tasks go straight
 | One shared limits constant and say what was skipped; keep the PDF verification already makes for the preview; teach the parser invisible structure like page breaks; run a real task down every path after release | Single source of truth / reuse intermediate artifacts / complete agent context (context engineering) / verify in production |
 | Make edits a real back-end "replace" and handle linked data; debug CSS specificity; prerender the SPA plus robots / sitemap / structured data; deploy only when idle | Explicit domain operations / CSS specificity / static site generation (SSG) and technical SEO / drain before deploy |
 | Model-request failures: back off and retry transient errors on the single request, stop and trip a site-wide breaker on quota / auth errors, let exactly one probe through when half-open, checkpoint before a retry | Retry at the finest grain / exponential backoff with jitter / retryable vs non-retryable error classification / circuit breaker (CLOSED-OPEN-HALF-OPEN) / distributed lock (SET NX) / fail-open / checkpoint and restore / backward-compatible message evolution |
+| Sidebar status dots: return state from the API instead of inferring it from the open page; poll only while something runs; unread dots clear when viewed, and existing data starts as read | Single source of truth (server-owned state) / conditional polling / unread state and first-release data migration |
