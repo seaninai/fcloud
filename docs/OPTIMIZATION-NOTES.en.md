@@ -948,6 +948,106 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 
 ---
 
+## 20. Model-service errors: retry in place, tell retryable from fatal, and trip a breaker when the quota runs out (v3.15.9)
+
+**Symptom**
+- Of 343 production tasks (2026-12-03 → 12-16), 27 had been re-run as a whole: 10 succeeded after a re-run and 17 still failed after 3 attempts.
+- **14** of those 17 failures happened in one 17-minute window on 12-13, all with the model gateway returning `HTTP 400 tier_limit_exceeded`. Each task took 94 s on average to fail, and the user saw a truncated chunk of English JSON.
+- Two worse cases follow from the same design:
+  - a single gateway timeout at turn 15 restarts the whole task;
+  - when the API quota runs out, **every task of every user** fails 3 times on its own, and no admin is told.
+
+**Investigation**
+- Following one model-request error upward:
+  - `llm/openai.ts` throws `LLMHttpError` on any non-2xx, with no retry;
+  - `agent/loop.ts` doesn't handle it and rethrows (its comment says "the lifecycle layer retries");
+  - the `catch` in `queue/lifecycle.ts`: while `attempt < 3`, it puts the task back to queued, publishes an `attempt+1` message to the retry queue (30 s TTL) and destroys the sandbox.
+- So the retry unit was the **whole task**. Each retry cost:
+  - a 30 s wait (retry-queue TTL);
+  - a new sandbox;
+  - the agent's entire context (the reasoning and tool results of the previous N turns);
+  - files restored only from the last periodic checkpoint (every 3 minutes), so up to 3 minutes of changes were lost;
+  - and the agent was **not told** the restored files were its own half-finished work (only the worker-crash takeover path added that note).
+- Errors weren't classified: quota exhaustion (402) and an invalid key (401), which no number of retries can fix, were also run 3 times.
+- A bug turned up along the way. The model queue (llm-gate, 3.5.0) treated every 429 as "plan concurrency exceeded" and backed off to re-queue. OpenAI-style gateways also return 429 when the **quota is exhausted** (`insufficient_quota`), so a dead quota kept waiting until the queue's limit.
+
+**Root cause**
+- There was a single retry layer, at the **coarsest grain** (the task). Transient faults should be absorbed at the finest grain, the single request.
+- No distinction between retryable and non-retryable errors.
+- No global view: quota exhaustion is a **system-level** failure, but it was handled as many independent task failures, and nobody was notified.
+
+**Fix** (three layers, each owning one class of error)
+
+```
+A model request fails
+   │
+   ├─ transient (timeout / dropped stream / 5xx / 429 rate limit / network) ─▶ ① retry the request in place; the agent never notices
+   │                                                                             still failing ─▶ task-level retry (checkpoint first, tell the agent to continue)
+   ├─ fatal (402 quota / 401·403 key) ────────────────────────────────────────▶ ② stop at once + ③ breaker opens, site-wide pause in the queue
+   └─ other (400 bad request, …) ─────────────────────────────────────────────▶ no retry, unchanged
+```
+
+- **① Request-level retry** (`worker/src/llm/retry.ts`)
+  - Retries only transient errors: 408/409/425/429/5xx/52x/529 and network errors (`fetch failed`, `ECONNRESET`, `terminated`, …).
+  - Up to 4 attempts. Delay: `1s × 2^(n-1)`, capped at 20 s, times a random factor in [0.5, 1) (equal jitter). The randomness stops dozens of tasks from retrying in the same millisecond and knocking a just-recovered service over again (the thundering herd).
+  - It honours `Retry-After` from the server (both the seconds and the HTTP-date forms, capped).
+  - The wait is abortable: a user cancel, a task deadline or a worker shutdown stops it at once instead of sleeping it out.
+  - The retry wraps **outside** the model queue: each attempt queues for a fresh slot, and no slot is held while backing off. When the queue is on, "concurrency exceeded" is still left to the queue, so there are never two layers retrying the same thing.
+  - An `onRetry` callback fires before each retry: the agent loop drops the half-streamed reasoning from the failed attempt and shows the user "model service hiccup, retrying in N s".
+- **② Error classification** (`worker/src/llm/errors.ts`)
+  - `classifyLlmError` returns one of `canceled` / `transient` / `fatal(quota|auth)` / `other`.
+  - At the task level a `fatal` error saves a checkpoint and **no longer runs 3 times**. The message becomes plain language, e.g. "AI service quota exhausted".
+  - `isLlmQuotaExhausted` moved into the shared package, and the queue's `isLlmConcurrencyLimit` now excludes quota exhaustion first, fixing the bug above.
+- **③ Circuit breaker** (`worker/src/llm/breaker.ts`, state in Redis, shared by every worker)
+
+```
+CLOSED (normal) ──fatal error──▶ OPEN (cooldown: new tasks go straight back to the queue; no sandbox, no model call)
+   ▲                                │ cooldown ends (key expires)
+   │ probe request succeeds         ▼
+   └──────────────────────── HALF-OPEN (SET NX probe lease: exactly 1 task allowed through)
+                                    │ the probe hits a fatal error again
+                                    └──▶ back to OPEN, cooldown doubles: 1 → 2 → 4 → 8 → 15 min cap
+```
+
+  - Redis keys: `open` (PX expiry = the cooldown), `tripped` (24 h; means "a probe is needed"), `probe` (SET NX PX, so there is only ever one prober; the probe task hands it back when it ends) and `trips` (consecutive trips within an hour, which sets the cooldown).
+  - Every task asks the breaker on entry. While it is open, the task goes back to queued and onto the retry queue (asking again 30 s later) with **the same attempt number**, so no retry budget is spent. The message carries `pausedSince`, and the task only fails after a 6-hour pause, so nothing hangs forever.
+  - A fatal error mid-run saves a checkpoint and re-queues the task with `resume`, so it continues after recovery.
+  - After a top-up or a key change **nobody has to do anything**: the next half-open probe succeeds, the breaker closes, and the queued tasks run in turn.
+  - Alert rule f: while the breaker is open it alerts every 30 minutes with the cause, the remaining cooldown and how it recovers.
+  - Any Redis error means "allow" (fail-open). The breaker is a safeguard, and a fault in the safeguard must not stop normal traffic.
+- **④ Checkpoint before a task-level retry**
+  - Before re-queuing (while the sandbox is still alive) the workspace is archived once and the message carries `resume: true`.
+  - After the new sandbox restores it, a note is appended to the task prompt: "the previous run failed half-way; the workspace was restored from the checkpoint; run list_dir and continue from the existing files instead of starting over".
+- The new message fields `resume` and `pausedSince` are both **optional**. Old messages parse as before, so old and new workers can share the queue during a rolling upgrade (backward compatible).
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| One 503 / timeout / dropped stream | Whole task re-run: 30 s wait + new sandbox + agent loses all context | Same request retried in place after 1–2 s; agent and sandbox untouched |
+| File progress | Restored from the last periodic checkpoint; up to 3 min lost | Saved right before the retry, nothing lost; the agent is told to continue |
+| Quota exhausted / bad key | Every task runs 3 times (3 sandboxes) before failing; the queue also waited on quota 429s as if congested | Recognised on the first error; site-wide pause in the queue, 0 sandboxes, no retry budget spent |
+| After a top-up | Failed tasks stay failed and must be resubmitted | The half-open probe succeeds and paused tasks carry on automatically |
+| Does the admin know? | No (only indirectly, from the failure-rate alert) | Breaker alert: cause + remaining cooldown + how it recovers |
+| Error the user sees | `LLM 请求失败 HTTP 402: {"error":...` (truncated English) | "AI service quota exhausted; the task is paused in the queue and continues automatically once the admin fixes it" |
+| Tests | — | 40 new: classification, backoff, Retry-After, cancel during backoff, breaker state machine (in-memory Redis with a controllable clock), 9 task-level scenarios |
+
+> If the 12-13 incident happened today:
+> - `tier_limit_exceeded` (concurrency) is absorbed by the queue's back-off and re-queue, so it no longer fails tasks;
+> - gateway 5xx errors are absorbed by the request-level retry;
+> - a real quota exhaustion pauses the 14 tasks until recovery, instead of each failing after 94 s and spinning up 42 sandboxes for nothing.
+
+**Lessons**
+- **Retry at the finest grain.** A fault that a single request can absorb should never escalate into a task re-run. The coarser the retry, the more state and money it throws away.
+- **Classify before you retry.** Transient errors (network, 5xx, rate limits) are worth retrying; deterministic ones (quota, auth, bad input) only waste resources and delay the moment the real problem shows.
+- **Backoff needs jitter**, or every client retries at the same instant and the herd knocks the recovering service down again. Honour `Retry-After` when the server sends it.
+- **System-level failures need a system-level response.** Quota exhaustion hits everyone, so one global switch (the circuit breaker) should pause, probe, recover and notify the admin, instead of every task hitting the wall on its own.
+- The half-open state must let **exactly one** probe through (a distributed lock / `SET NX`); otherwise every queued task rushes in the moment it opens and they all fail again.
+- A safeguard that breaks should **fail open**, so the protection never becomes a new single point of failure.
+- Evolve message formats by adding **optional fields only**, so old and new versions can drain the same queue during a rolling upgrade.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -971,3 +1071,4 @@ The model had vision all along; the worker pipeline simply never gave it any ima
 | Turn hard-coded values into a values form, diff before adopting production, auto-publish images / chart / Release on version change | Infrastructure as Code / Helm packaging and OCI artifacts / adopt existing resources instead of recreating / immutable versioned artifacts and release automation |
 | One shared limits constant and say what was skipped; keep the PDF verification already makes for the preview; teach the parser invisible structure like page breaks; run a real task down every path after release | Single source of truth / reuse intermediate artifacts / complete agent context (context engineering) / verify in production |
 | Make edits a real back-end "replace" and handle linked data; debug CSS specificity; prerender the SPA plus robots / sitemap / structured data; deploy only when idle | Explicit domain operations / CSS specificity / static site generation (SSG) and technical SEO / drain before deploy |
+| Model-request failures: back off and retry transient errors on the single request, stop and trip a site-wide breaker on quota / auth errors, let exactly one probe through when half-open, checkpoint before a retry | Retry at the finest grain / exponential backoff with jitter / retryable vs non-retryable error classification / circuit breaker (CLOSED-OPEN-HALF-OPEN) / distributed lock (SET NX) / fail-open / checkpoint and restore / backward-compatible message evolution |

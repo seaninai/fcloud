@@ -62,6 +62,16 @@ export interface TaskMessage {
   taskId: string;
   type: TaskType;
   attempt: number;
+  /**
+   * 3.15.9：这条是「出错后重试」，且重试前已经把工作区存进检查点。
+   * worker 恢复工作区后会告诉 agent「接着上次做」，而不是把半成品当成别人的成果从头重写。
+   */
+  resume?: true;
+  /**
+   * 3.15.9：模型熔断（额度 / 鉴权）把任务放回队列的起始时间（epoch 毫秒）。
+   * 熔断期间任务反复回队不消耗重试次数；暂停超过上限才判失败，避免永远挂着。
+   */
+  pausedSince?: number;
 }
 
 /** 构造一条任务消息（api 发消息时用；字段顺序固定，便于日志对比）。 */
@@ -89,7 +99,11 @@ export function parseTaskMessage(raw: Buffer | string | null | undefined): TaskM
     if (typeof obj.type !== 'string' || !(TASK_TYPES as readonly string[]).includes(obj.type)) return null;
     const attempt = Number(obj.attempt);
     if (!Number.isFinite(attempt) || attempt < 0) return null;
-    return { v: 1, taskId: obj.taskId, type: obj.type as TaskType, attempt: Math.trunc(attempt) };
+    const out: TaskMessage = { v: 1, taskId: obj.taskId, type: obj.type as TaskType, attempt: Math.trunc(attempt) };
+    if (obj.resume === true) out.resume = true;
+    const paused = Number(obj.pausedSince);
+    if (obj.pausedSince !== undefined && Number.isFinite(paused) && paused > 0) out.pausedSince = Math.trunc(paused);
+    return out;
   } catch {
     return null;
   }

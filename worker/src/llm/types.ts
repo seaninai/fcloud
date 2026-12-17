@@ -70,6 +70,11 @@ export interface LLMRequest {
   onQueueWait?: (waitedMs: number) => void;
   /** 观测标签（任务 id），只进 llm_call 日志行。 */
   tag?: string;
+  /**
+   * 3.15.9 请求层重试：这次请求失败、即将原地重试时回调（重试之前）。
+   * 调用方据此清掉上一次已经流出来的半截推理，并给用户一行「模型服务抖动，正在重试」。
+   */
+  onRetry?: (info: { attempt: number; delayMs: number; reason: string }) => void;
 }
 
 export interface LLMClient {
@@ -78,10 +83,13 @@ export interface LLMClient {
 
 export class LLMHttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** 服务端 Retry-After 头换算成的毫秒数（没有就是 undefined）：请求层重试按它等。 */
+  readonly retryAfterMs: number | undefined;
+  constructor(status: number, message: string, retryAfterMs?: number) {
     super(message);
     this.name = 'LLMHttpError';
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 

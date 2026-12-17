@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.15.9 — 2026-12-17
+
+### 中文
+- **模型服务出错不再让整条任务重跑**（详见优化笔记第 20 节）。
+  - **请求层重试**：超时、断流、5xx、限流时，在这一次请求上原地重试（最多 4 次，指数退避加抖动，遵守 `Retry-After`）。agent 不丢思考过程，也不重建沙箱。前端会显示「模型服务响应异常，N 秒后自动重试」。
+  - **错误分类**：额度耗尽（402、`insufficient_quota`）和 key 无效（401/403）属于“重试无用”，立刻停止，不再白跑 3 次。失败原因改成一句人话。
+  - **熔断器**（状态存在 Redis，多个 worker 共享）：遇到上面这类错误时暂停全站新任务。任务原样排队，不消耗重试次数，不建沙箱。冷却 1→2→4…15 分钟后半开，只放行一个探测任务；探测成功就自动恢复。熔断期间每 30 分钟告警一次。暂停超过 6 小时才判失败。
+  - **出错重试前先存检查点**，并告诉 agent「接着上次做」。以前最多丢 3 分钟的改动，agent 还会把半成品当成别人的成果。
+  - 修复：额度耗尽返回的 429 会被「模型排队」当成拥挤，一直退避重排，最长等满排队上限。
+
+### English
+- **A model-service error no longer re-runs the whole task** (see optimization notes §20).
+  - **Request-level retry**: timeouts, dropped streams, 5xx and rate limits are retried on the same request, up to 4 attempts with exponential backoff and jitter, honouring `Retry-After`. The agent keeps its reasoning and the sandbox stays up. The UI shows "model service hiccup, retrying in N s".
+  - **Error classification**: quota exhaustion (402, `insufficient_quota`) and a bad key (401/403) can't be fixed by retrying, so they stop at once instead of running 3 times. The failure reason is now plain language.
+  - **Circuit breaker** (state in Redis, shared by all workers): these errors pause new tasks site-wide. Tasks wait in the queue without using retry attempts or sandboxes. After a cooldown (1→2→4…15 min) the breaker goes half-open and lets one probe task through; if the probe succeeds, everything resumes on its own. While open it alerts every 30 minutes, and a task fails only after a 6-hour pause.
+  - **Checkpoint before an error retry**, and tell the agent to continue where it left off. Before, up to 3 minutes of changes were lost, and the agent treated its own half-finished files as someone else's work.
+  - Fix: a quota-exhausted 429 was treated as congestion by the model queue, which kept backing off until its wait limit.
+
 ## 3.15.8 — 2026-12-17
 
 ### 中文

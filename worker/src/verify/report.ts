@@ -4,6 +4,7 @@
 //   - 机器读结构（checks 数组），人读 detail；detail 必须是一句能听懂的话，
 //     不能是原始 stderr / tar 英文原文。
 //   - 这里不碰网络和浏览器，纯逻辑，单测覆盖。
+import { LLM_FATAL_TEXT, llmFatalReason } from '../llm/errors.js';
 
 /** 单项验收结果。name 用 verify.* 命名（进度事件里同名）。 */
 export interface VerifyCheck {
@@ -277,6 +278,18 @@ export function humanizeError(e: unknown): string {
   // 原始原因（相位、拉镜像耗时）由调用方用 log 事件输出，管理后台能看到。
   // 必须排在最前面：原文里带 Sandbox / timeout 等词，被下面的规则接住就会说成别的问题。
   if (name === 'SandboxReadyTimeoutError') return READY_TIMEOUT_TEXT;
+
+  // 3.15.9：模型服务的 HTTP 错误给人话，不再把「LLM 请求失败 HTTP 402: {...}」的原文截断给用户。
+  // 走到这里的瞬时错误已经在请求层原地重试过多次（见 llm/retry.ts）。
+  const fatal = llmFatalReason(e);
+  if (fatal) return LLM_FATAL_TEXT[fatal];
+  const http = /^LLM 请求失败 HTTP (\d{3})/.exec(raw);
+  if (http) {
+    const status = Number(http[1]);
+    if (status === 429) return 'AI 服务繁忙（限流），自动重试后仍未恢复';
+    if (status >= 500 || status === 408) return 'AI 服务暂时不可用，自动重试后仍未恢复';
+    return `AI 服务拒绝了请求（HTTP ${status}）`;
+  }
 
   // 顺序很重要：网络类错误要排在文件类之前，
   // 否则 ECONNRESET 会被 /not found/ 之外的规则误判（历史上就是这样把网络错误说成文件缺失）。

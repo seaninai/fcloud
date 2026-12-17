@@ -19,6 +19,8 @@ import {
 } from './queue/reconnect.js';
 import { createOpenAICompatClient } from './llm/openai.js';
 import { gateLlmClient } from './llm/gated.js';
+import { createLlmBreaker, type BreakerRedis } from './llm/breaker.js';
+import { withLlmRetry } from './llm/retry.js';
 import { createLlmGate } from '@fcloud/shared';
 import { createFakeLLM } from './llm/fake.js';
 import { createSandboxDriverFromEnv } from './sandbox/index.js';
@@ -85,7 +87,15 @@ const llmGate = createLlmGate(cfg.llm.concurrencyTotal > 0 ? redis.raw : null, {
   releaseHoldMs: cfg.llm.releaseHoldMs,
   log: (line) => log.info(line),
 });
-const llm = gateLlmClient(rawLlm, llmGate);
+// 3.15.9 熔断器（额度耗尽 / key 失效时暂停全站新任务）与请求层重试（瞬时错误原地重试）。
+// 重试套在排队**外面**：每次重试都重新排队拿名额，退避等待期间不占着名额。
+const llmBreaker = createLlmBreaker(redis.raw as unknown as BreakerRedis, { log: (line) => log.info(line) });
+const llm = withLlmRetry(gateLlmClient(rawLlm, llmGate), {
+  concurrencyHandledByGate: llmGate.enabled,
+  onFatal: (reason, error) => llmBreaker.trip(reason, error.message),
+  onSuccess: () => llmBreaker.recordSuccess(),
+  log: (line) => log.info(line),
+});
 // 驱动按 SANDBOX_DRIVER 选择（docker / k8s）。判断逻辑在 sandbox/index.ts，
 // 这里只依赖 WorkerSandboxDriver 接口，不依赖具体实现类。
 const driver = createOrExit('沙箱驱动配置', () => createSandboxDriverFromEnv(process.env, cfg.sandbox));
@@ -124,6 +134,7 @@ const { lifecycle, budgetAllowsWork } = buildWorkerRuntime(cfg, {
   getSignal: currentSignal,
   isStopping: () => stopping,
   sandboxFailures,
+  llmBreaker,
   logger: log,
 });
 
@@ -377,7 +388,7 @@ const main = async (): Promise<void> => {
   startReapLoop();
   // 告警循环与「是否在领任务」无关：缺 LLM 配置 / 预算暂停时也要继续检查。
   // ALERT_WEBHOOK_URL 为空时 startAlertsFromConfig 直接返回 null，不建 K8s 客户端。
-  alertLoop = startAlertsFromConfig(cfg, { db, redis, failures: sandboxFailures, logger: log });
+  alertLoop = startAlertsFromConfig(cfg, { db, redis, failures: sandboxFailures, llmBreaker, logger: log });
   // issue #101：消费者自检要一直跑（不只是在开始消费之后）——
   // 缺 LLM 配置 / 预算暂停时它的 reset 分支会跳过判断，不会误报。
   startConsumerHealthLoop();

@@ -17,11 +17,13 @@ import {
   evaluateBackup,
   evaluateDisk,
   evaluateFailureRate,
+  evaluateLlmBreaker,
   evaluateQueueBacklog,
   evaluateSandbox,
   type SandboxOomIncident,
 } from './rules.js';
 import type { SandboxFailureTracker } from './sandbox-failures.js';
+import type { LlmBreaker } from '../llm/breaker.js';
 import { oneLine, truncateUtf8 } from './text.js';
 import type { AlertConfig, AlertKind, AlertLogger, AlertMessage } from './types.js';
 import { sendWebhook, WebhookError, type WebhookTarget } from './webhook.js';
@@ -33,6 +35,8 @@ export interface AlertEngineDeps {
   /** 没有 K8s 环境（本地 docker 驱动 / 连接失败）时省略；OOM / 备份规则跳过。 */
   k8s?: AlertK8sSource;
   failures: SandboxFailureTracker;
+  /** 3.15.9 模型熔断器：只读 status()。不传 = 规则 f 跳过。 */
+  llmBreaker?: Pick<LlmBreaker, 'status'>;
   dedupe: AlertDedupe;
   logger: AlertLogger;
   fetchImpl?: typeof fetch;
@@ -148,6 +152,12 @@ export function createAlertEngine(deps: AlertEngineDeps) {
         errors += 1;
         warn.warn('source:disk', `告警数据源失败（磁盘）：${describeSourceError(error)}`, at);
       }
+    }
+
+    // f. 模型熔断（3.15.9）：status() 自己吞掉 Redis 异常（返回 null）
+    if (deps.llmBreaker) {
+      const alert = evaluateLlmBreaker(await deps.llmBreaker.status());
+      if (alert) messages.push(alert);
     }
 
     const sent: AlertKind[] = [];

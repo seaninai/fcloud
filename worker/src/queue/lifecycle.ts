@@ -31,6 +31,8 @@ import type { TaskUpload } from '../db/mysql.js';
 import { buildZip, findFilesOfKind, listDeliverables, MAX_VERIFY_FILES, MAX_ZIP_BYTES, mergeDocumentReports, unverifiedFilesCheck, ZIP_NAME, type FileViewport } from './deliverables.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
 import type { ChatMessage, LLMClient } from '../llm/types.js';
+import type { LlmBreaker } from '../llm/breaker.js';
+import { LLM_FATAL_TEXT, llmFatalReason, type LlmFatalReason } from '../llm/errors.js';
 import { runBrowserVerify, runVideoVerify } from '../verify/browser.js';
 import { runVisualReview, VISUAL_CHECK_NAME } from '../verify/visual.js';
 import { runDocumentVerify } from '../verify/document.js';
@@ -85,6 +87,27 @@ export function takeoverExceedsAttempts(attemptAfterBump: number): boolean {
  * 3.12.0：broker 重投接管、并且从检查点恢复出了工作区时，追加在任务需求后面的一段说明。
  * 没有它，接管的 agent 会把恢复出来的半成品当成「上一轮的成果」，从头再做一遍。
  */
+/**
+ * 3.15.9：出错重试（或模型熔断恢复）时，重试前已经把工作区存进检查点；新沙箱恢复出来后追加这段说明。
+ * 以前只有 worker 崩溃接管才有提示，报错重试的 agent 会把自己上次做了一半的文件当成「上一轮的成果」。
+ */
+export const RESUME_PROMPT_NOTE =
+  '\n\n[系统] 这个任务上一次执行到一半出错（模型服务异常），已经自动重试；工作区已经从出错前保存的检查点恢复。' +
+  '先用 list_dir 看一下已有文件，在它们的基础上接着做，不要从头重写。';
+
+/** 3.15.9：模型熔断期间任务最多暂停多久（默认 6 小时），超过就判失败，不让任务永远挂着。 */
+export const LLM_BREAKER_MAX_PAUSE_MS = 6 * 3600_000;
+
+/** 3.15.9：任务因模型熔断暂停排队时给用户看的话。 */
+export function llmPausedText(reason: LlmFatalReason): string {
+  return `${LLM_FATAL_TEXT[reason]}，任务已暂停排队；管理员处理好后会自动继续，不用重新提交。`;
+}
+
+/** 3.15.9：熔断暂停超过上限时的失败原因。 */
+export function llmPauseExpiredText(reason: LlmFatalReason, saved: boolean): string {
+  return `${LLM_FATAL_TEXT[reason]}，等待恢复超时。${saved ? '进度已保存，恢复后回复「继续」会从断点接着做。' : '请稍后重新提交。'}`;
+}
+
 export const TAKEOVER_PROMPT_NOTE =
   '\n\n[系统] 这个任务上一次执行到一半被中断了（worker 重启），工作区已经从中断前的检查点恢复。' +
   '先用 list_dir 看一下已有文件，在它们的基础上接着做，不要从头重写。';
@@ -182,6 +205,13 @@ export interface LifecycleDeps {
    * 基于 Redis 的实现，这里只负责把它交给 ops.withOp。
    */
   heavyTokens?: OpsHeavyGate;
+  /**
+   * 3.15.9 模型熔断器（额度耗尽 / key 失效时暂停全站新任务）。不传 = 没有熔断：
+   * 致命错误直接判失败（不浪费重试次数），其余行为与以前一致。
+   */
+  llmBreaker?: LlmBreaker;
+  /** 熔断期间任务最多暂停多久；默认 LLM_BREAKER_MAX_PAUSE_MS。 */
+  llmBreakerMaxPauseMs?: number;
 }
 
 /** 把 messages 表里的历史拼成 agent 能用的 ChatMessage（只取能用形状的那些）。 */
@@ -486,6 +516,35 @@ export function createLifecycle(deps: LifecycleDeps) {
       return { outcome: 'failed', reason: 'daily-quota' };
     }
 
+    // 3.15.9 模型熔断：额度耗尽 / key 失效期间，不建沙箱、不调模型，任务原样放回队列，
+    // 30 秒后（retry 队列的 TTL）再来问一次。这样回队**不消耗**重试次数（attempt 不变）。
+    let breakerProbe = false;
+    if (deps.llmBreaker) {
+      const decision = await deps.llmBreaker.check();
+      if (!decision.allow) {
+        const pausedSince = message.pausedSince ?? Date.now();
+        const maxPause = deps.llmBreakerMaxPauseMs ?? LLM_BREAKER_MAX_PAUSE_MS;
+        if (Date.now() - pausedSince > maxPause) {
+          const text = llmPauseExpiredText(decision.reason, message.resume === true);
+          logger.warn(`任务 ${taskId} 因模型熔断暂停超过 ${Math.round(maxPause / 60_000)} 分钟，判失败`);
+          await progress.error(truncate(text, 80));
+          await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
+          await progress.done('failed', null);
+          ack();
+          return { outcome: 'failed', reason: 'llm-breaker-expired' };
+        }
+        // 只在第一次暂停时说一句，之后每 30 秒回队都不再刷进度
+        if (message.pausedSince === undefined) await progress.step(llmPausedText(decision.reason));
+        logger.info(`任务 ${taskId} 遇到模型熔断（${decision.reason}），放回队列，约 ${Math.round(decision.retryInMs / 1000)}s 后熔断器再放行`);
+        await deps.db.requeueTask(taskId);
+        await deps.queue.publishRetry({ ...message, pausedSince }, { 'x-retry-reason': 'llm-breaker' });
+        ack();
+        return { outcome: 'retry', reason: 'llm-breaker' };
+      }
+      breakerProbe = decision.probe;
+      if (breakerProbe) await progress.log('AI 服务之前不可用，本任务作为恢复探测先行执行');
+    }
+
     /** 是否因为容量不足把任务让回过 queued（决定拿到沙箱后要不要重新抢 running）。 */
     let requeuedForCapacity = false;
     /** issue #141：排水只提示一次，避免每轮退避都刷一条进度。 */
@@ -638,7 +697,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
         tools: toolsForTask(task.type, { viewImage: canViewUploads }),
-        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}${takeover && restored ? TAKEOVER_PROMPT_NOTE : ''}`,
+        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}${takeover && restored ? TAKEOVER_PROMPT_NOTE : !takeover && restored && message.resume ? RESUME_PROMPT_NOTE : ''}`,
         history,
         notes,
         handoff: handoff ?? undefined,
@@ -1078,6 +1137,32 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 容量不足不再在这里处理：createWithCapacityWait 已经原地等过（issue #109），
       // 只有「等满上限」才会走到它自己的退回队列分支，不会以 SandboxCapacityError 冒到这里。
 
+      // 3.15.9 致命的模型错误（额度耗尽 / key 失效）：重试无用。
+      //   有熔断器：先存检查点，再把任务放回队列（不消耗重试次数）；熔断器已由请求层打开，
+      //             之后的任务都在入口排队，恢复后自动接着做。
+      //   没有熔断器：直接判失败，不再白跑 3 次。
+      const fatal = llmFatalReason(err);
+      if (fatal) {
+        const saved = await checkpoint('模型不可用，保存进度');
+        await progress.log(`模型请求失败（原始）：${truncate(err.message, 500)}`);
+        if (deps.llmBreaker) {
+          await progress.step(llmPausedText(fatal));
+          await deps.db.requeueTask(taskId);
+          await deps.queue.publishRetry(
+            { ...message, ...(saved ? { resume: true as const } : {}), pausedSince: message.pausedSince ?? Date.now() },
+            { 'x-retry-reason': 'llm-breaker' },
+          );
+          ack();
+          return { outcome: 'retry', reason: 'llm-breaker' };
+        }
+        const text = `${LLM_FATAL_TEXT[fatal]}。${saved ? '进度已保存，恢复后回复「继续」会从断点接着做。' : ''}`;
+        await progress.error(truncate(text, 80));
+        await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
+        await progress.done('failed', null);
+        ack();
+        return { outcome: 'failed', reason: `llm-${fatal}` };
+      }
+
       // 其他错误：按 CONTRACTS §3 重试。
       // attempt 是「这是第几次执行」，从 1 开始（api 发 attempt: 1）。
       // 所以判断用**当前** attempt：attempt < 3 → 再发一条 attempt+1 到 retry；attempt = 3 → failed。
@@ -1089,9 +1174,15 @@ export function createLifecycle(deps: LifecycleDeps) {
         await progress.error(
           truncate(`第 ${message.attempt} 次执行失败，将以第 ${nextAttempt} 次重试：${humanizeError(err)}`, 80),
         );
+        // 3.15.9：重试前先存一次检查点（沙箱马上要销毁），并在消息里标 resume：
+        // 新沙箱恢复工作区后，agent 会被告知「接着做」，而不是从头重写。以前这里最多丢 3 分钟的改动。
+        const saved = await checkpoint('出错重试前保存进度');
         // 先放回 queued 再投 retry（与上面 capacity 分支同样的理由）。
         await deps.db.requeueTask(taskId);
-        await deps.queue.publishRetry({ ...message, attempt: nextAttempt }, { 'x-retry-reason': 'error' });
+        await deps.queue.publishRetry(
+          { ...message, attempt: nextAttempt, ...(saved ? { resume: true as const } : {}) },
+          { 'x-retry-reason': 'error' },
+        );
         ack();
         return { outcome: 'retry', reason: err.message };
       }
@@ -1106,6 +1197,8 @@ export function createLifecycle(deps: LifecycleDeps) {
       return { outcome: 'failed', reason: human };
     } finally {
       if (cancelWatch) clearInterval(cancelWatch);
+      // 3.15.9：半开探测任务结束就交还租约（成功时熔断器已经闭合，交还是空操作）
+      if (breakerProbe) await deps.llmBreaker?.endProbe();
       if (sandbox) {
         try {
           await sandbox.destroy();

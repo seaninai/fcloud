@@ -16,6 +16,7 @@ import type { LLMClient } from '../llm/types.js';
 import type { SandboxDriver } from '@fcloud/shared';
 import type { WorkerConfig } from '../config.js';
 import { createLifecycle } from './lifecycle.js';
+import type { LlmBreaker } from '../llm/breaker.js';
 import { heavyGateFromConfig } from './heavy-gate.js';
 import type { HeavyRedis } from './heavy-token.js';
 import type { SandboxFailureTracker } from '../alerts/sandbox-failures.js';
@@ -39,6 +40,8 @@ export interface WorkerDeps {
   heavyRedis?: HeavyRedis;
   /** 建沙箱连续失败计数（告警规则 c）；不传 = 不统计。 */
   sandboxFailures?: Pick<SandboxFailureTracker, 'recordSuccess' | 'recordFailure'>;
+  /** 3.15.9 模型熔断器：额度耗尽 / key 失效时暂停新任务。 */
+  llmBreaker?: LlmBreaker;
   logger?: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
 }
 
@@ -88,6 +91,7 @@ export function buildWorkerRuntime(cfg: WorkerConfig, deps: WorkerDeps) {
     getSignal: deps.getSignal,
     ...(heavyGate ? { heavyTokens: heavyGate } : {}),
     ...(deps.sandboxFailures ? { sandboxFailures: deps.sandboxFailures } : {}),
+    ...(deps.llmBreaker ? { llmBreaker: deps.llmBreaker } : {}),
     ...(deps.logger ? { logger: deps.logger } : {}),
   });
 
