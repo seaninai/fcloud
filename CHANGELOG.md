@@ -1,5 +1,23 @@
 # 更新日志 / Changelog
 
+## 3.24.0 — 2026-12-17
+
+### 中文
+- **记忆更主动**：你在对话里说到自己（学校、专业、工作、城市、求职方向、在做的项目、偏好），会有一个专门的小调用和回复同时跑，把值得长期记住的事挑出来记下，回复不会变慢。
+  - 你明确说「记住」时照旧由主模型处理，两边不会重复记。
+  - 回复停在「现在补上：」这种冒号上时，会补一句「已记下：…」。
+- **照模板做 Word 能加表格和插图了**：模板里没有可照抄的数据表时，新表格自动占满正文宽；新增插图（png / jpg / svg），超宽自动缩小，可带图题。
+- **验收会拦下窄得没法看的表格**（总宽不到 3.5 cm），并告诉 AI 怎么改。
+- **预览里的页脚页码正常了**：沙箱的 LibreOffice 升到 25.2，旧版会把页码显示成 `PAGE \* MERGEFORMAT`。
+
+### English
+- **More proactive memory**: when you mention yourself (school, major, job, city, job-hunting goal, current project, preferences), a dedicated small call runs alongside the reply and saves what's worth keeping, without slowing the reply.
+  - When you explicitly say "remember", the main model still handles it, so nothing is saved twice.
+  - If a reply ends at a colon like "saving it now:", a line saying what was saved is added.
+- **Word from a template can now add tables and images**: with no data table in the template to copy, a new table fills the text width; images (png / jpg / svg) are scaled to fit and can have captions.
+- **Verification now blocks tables too narrow to read** (under 3.5 cm in total) and tells the AI how to fix them.
+- **Footer page numbers show correctly in previews**: the sandbox's LibreOffice is now 25.2; the old one showed page numbers as `PAGE \* MERGEFORMAT`.
+
 ## 3.23.0 — 2026-12-17
 
 ### 中文

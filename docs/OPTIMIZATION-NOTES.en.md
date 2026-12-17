@@ -1294,6 +1294,98 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 26. Word from a template: tables squashed to a sliver, footer showing field code (v3.24.0)
+
+**Symptom**
+- A user uploaded two Numerical Analysis lab-report templates and asked fcloud to complete them. The preview had two obvious problems:
+  - The result tables were squashed into a thin strip, with one character per line in each cell ("G a u s s" running vertically).
+  - Every footer showed `PAGE \* MERGEFORMAT2` instead of a page number.
+- Verification flagged "1 to review" but caught neither problem.
+
+**Investigation**
+- Downloaded the output and read `word/document.xml`:
+  - Table 1 (the template's own header table) is 9229 dxa wide (about 16 cm): fine.
+  - Tables 2–4, added by the agent, are only 661–741 dxa wide (about **1.2 cm**), 0.2 cm per column.
+- Traced the source: the template tool `template.mjs` could only add a table **by copying one already in the template** (`like`), and had **no image operation**. This template has only the cover's header table, nothing to copy, so the agent wrote its own `post.mjs` to assemble table and image XML, and got the width units wrong.
+- Footer: the XML is a standard page-number field (`fldChar begin / instrText PAGE / separate / 2 / end`) inside a content control (`w:sdt`); Word shows it correctly.
+  - Local LibreOffice 26.8 converts it to PDF correctly.
+  - A temporary Pod running the production sandbox image (LibreOffice **7.4**, the Debian bookworm default) reproduced `PAGE \* MERGEFORMAT2` on the same file.
+  - Another temporary Pod with **25.2** from bookworm-backports rendered the page number correctly.
+
+**Root cause**
+
+| Problem | Root cause |
+|---|---|
+| Tables squashed | The tool lacked capabilities (no new tables, no images) → the agent bypassed it and hand-wrote XML → wrong units; verification didn't check table size |
+| Footer field code | A bug in the sandbox's LibreOffice 7.4; the file itself is fine (only preview and verification screenshots were affected) |
+
+**Fix**
+- Gave the template tool the missing capabilities:
+  - `table` without `like` → creates a **full text-width** table: width computed from the template's page width and margins, column widths shared out by content length (at least 8% each), single-line borders, a bold header row that repeats across pages, optional caption.
+  - New `image` operation: png / jpg / svg (svg is converted to png at 2× resolution with the sandbox's Chromium), scaled down to the text width if larger, optional caption; the tool writes the media, relationship and content type itself.
+  - The instructions now say "no suitable table to copy → leave out like" and "insert images with image, don't edit rels yourself".
+- New verification check: a docx table narrower than 3.5 cm in total fails, telling the agent the unit (1 cm = 567 dxa) and how to fix it. It checks total width only, not single columns: layout tables with merged cells often have legitimate 0.5 cm columns.
+- Sandbox image: LibreOffice now comes from bookworm-backports (25.2), and the build asserts version ≥ 25 so an old one can't sneak back in.
+- Plain Word tasks (docx library, no template): the prompt says to use `WidthType.PERCENTAGE` 100% for table width instead of computing dxa.
+
+**Results**
+
+| Check | Before | After |
+|---|---|---|
+| This user's tables | Not caught | Tables 2–4 blocked ("1.3 cm total"); the template's own table not flagged |
+| 3 earlier good Word files (11 tables) | — | 0 false alarms |
+| New tables | Copy-only | Full text width (about 16 cm on A4); python-docx reads them back fine |
+| Images | No operation | png and svg both work; a 30 cm image scales to the text width |
+| Footer page number | 7.4: `PAGE \* MERGEFORMAT2` | 25.2: correct page number |
+
+- The self-test (run during the image build) now covers new tables and images: table width ≥ 8000 dxa, image no wider than the text, media / relationship / content type all present.
+
+**Lessons**
+- **Where the agent works around a tool is where bugs come from.** The prompt already said "don't edit XML yourself", but when the tool lacks a capability the agent needs, it will work around it. The fix is to complete the tool, not to make the ban stricter.
+- When "the preview is wrong", first separate **a broken file** from **a broken viewer**: converting the same file with another version tells them apart. Here one problem was in the file and the other in LibreOffice.
+- Verification should cover errors a user spots at a glance: a quantitative rule like table width is cheap, but didn't exist before.
+- Reproduce fixes in a production-identical environment (same image, same Debian release), not just on a local machine.
+
+---
+
+## 27. Memory not proactive enough (v3.24.0)
+
+**Symptom**
+- A user mentioned their university, major, job-hunting goal and current project in chat; fcloud saved none of it. When they asked "why didn't you save that?", it replied "You're right… saving it now:" and the reply stopped at the colon.
+
+**Investigation**
+- This account's memory table: over 11 days and 76 messages, the model saved only 3 entries **on its own**; the follow-up turn saved 3 more (studies / plans / project), all successfully.
+- "Stopped at the colon": in that turn the model wrote "saving it now:" and called remember 3 times. The server's rule is "if the model already said something this turn, don't feed remember results back to it" (to avoid it repeating itself), so there was no further round and the reply ended at the colon.
+- Two entries under the same topic (e.g. two "studies") are by design (merged only when content similarity ≥ 0.6; different facts are stored separately), not a bug.
+
+**Root cause**
+- The main chat model has to answer a technical question and remember to call remember at the same time; the latter often gets dropped. The prompt says "save proactively", but in long answers it rarely happens.
+
+**Fix**
+- **Parallel memory extraction**: when the user's message talks about themselves (first person, not very short) and doesn't explicitly say "remember", a dedicated small call runs **alongside** the main reply:
+  - Input is only the existing memories and the user's last 4 messages (not the AI's answer, so the AI's guesses aren't stored as facts).
+  - Only the remember tool is offered; the prompt lists what's worth keeping (school and major, job, city, job-hunting goal, long-running projects, preferences) and what isn't (one-off requests, the question itself, sensitive data).
+  - Writes still go through the existing remember path (same sensitive-data filter, same-topic merge, 50-entry cap).
+  - After the main reply finishes, it waits up to 6 more seconds so "saved" is stored with the reply; if it's slower, the memory is still written.
+- **Division of labour to avoid saving twice**: when the user explicitly says "remember", the main model still calls remember (it knows what they mean) and no extraction runs. On turns where extraction runs, the main model doesn't get remember, and its system prompt says "this is handled in the background, don't call it".
+- **Reply stopping at a colon**: if something was saved this turn and the reply ends with a colon, the server appends "Saved: studies, plans, project (see Settings → Memory)".
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| Saving | Depended on the main model calling a tool in passing: 3 proactive saves in 76 messages | A dedicated call picks facts whenever the user talks about themselves; the main reply isn't slower |
+| "Saving it now:" | Reply cut off at the colon | A line listing what was saved |
+| Saving the same thing twice | — | Explicit request → main model; otherwise → background; never both |
+| Tests | — | 10 new (trigger, extraction request, recent messages, colon footer, system prompt) |
+
+**Lessons**
+- Asking a model to do something "on the side" gets low follow-through; splitting it into **a dedicated call** that does only that is far more reliable, and running it in parallel costs the user no waiting time.
+- Once it's split out, define **who does what**, or both sides do it and duplicate; here the line is "did the user explicitly ask".
+- A token-saving rule like "don't feed tool results back once the model has spoken" has side effects (replies cut off mid-sentence) and needs a fallback.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1323,3 +1415,5 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | When unsure, ask the user a multiple-choice question: only in the chat before dispatching, options + type-your-own, and the answer is an ordinary message | Human-in-the-loop / clarifying questions / reuse existing channels and validate model output on the server |
 | Verification clicks Start on games and presses keys for a few seconds before judging errors; run a new check on real failing and passing samples; ask for a minimal working version first | End-to-end smoke testing / validating true positives and false alarms / incremental delivery (walking skeleton) |
 | Pull formulas out as placeholders before escaping, KaTeX with trust:false, swap back; load the heavy dependency on demand | Extending within an existing safety model (never widening the trust boundary) / code splitting and lazy loading |
+| The agent bypassed the tool and hand-wrote XML → give the tool the capability (new tables / images) + a table-width threshold in verification; convert the same file with another LibreOffice version to tell "broken file" from "broken viewer" | Tool affordance for agents / defensive validation / environment parity when reproducing |
+| Memory moved from "main model calls it in passing" to a dedicated parallel call, split by "did the user explicitly ask", with a fallback for replies ending in a colon | Separation of concerns / sidecar processing / graceful degradation |
