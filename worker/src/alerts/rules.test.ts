@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALERT_DEDUPE_SECONDS, BACKUP_STALE_MS, OOM_LOOKBACK_MS, SANDBOX_FAILURE_WINDOW_MS } from './constants.js';
-import {
+import { evaluateLlmBreaker,
   evaluateBackup,
   evaluateDisk,
   evaluateFailureRate,
@@ -280,5 +280,24 @@ describe('规则 e：磁盘', () => {
     expect(evaluateDisk(null)).toBeNull();
     expect(evaluateDisk([])).toBeNull();
     expect(evaluateDisk([{ volume: 'mysql', usedPercent: Number.NaN }])).toBeNull();
+  });
+});
+
+describe('规则 f：模型熔断（3.15.9）', () => {
+  it('没有熔断 → 不告警', () => {
+    expect(evaluateLlmBreaker(null)).toBeNull();
+  });
+  it('熔断中：说明原因、剩余冷却、恢复方式', () => {
+    const alert = evaluateLlmBreaker({ state: 'open', trip: { reason: 'quota', detail: 'x', at: 0 }, openForMs: 120_000, trips: 2 });
+    expect(alert?.kind).toBe('llm');
+    expect(alert?.text).toContain('额度');
+    expect(alert?.text).toContain('2 分钟');
+    expect(alert?.text).toContain('第 2 次');
+    expect(alert?.text).toContain('自动恢复');
+  });
+  it('半开：鉴权原因', () => {
+    const alert = evaluateLlmBreaker({ state: 'half-open', trip: { reason: 'auth', detail: 'x', at: 0 }, openForMs: 0, trips: 1 });
+    expect(alert?.text).toContain('API Key');
+    expect(alert?.text).toContain('半开');
   });
 });

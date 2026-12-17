@@ -97,3 +97,13 @@ describe('shared contracts', () => {
     expect(parseTaskMessage(JSON.stringify({ v: 1, taskId: 't1', type: 'site', attempt: 0 }))?.attempt).toBe(0);
   });
 });
+
+describe('3.15.9 TaskMessage 的 resume / pausedSince', () => {
+  it('保留合法值，丢弃非法值；老消息不受影响', async () => {
+    const { parseTaskMessage } = await import('./index.js');
+    expect(parseTaskMessage(JSON.stringify({ v: 1, taskId: 't', type: 'site', attempt: 2, resume: true, pausedSince: 123 })))
+      .toEqual({ v: 1, taskId: 't', type: 'site', attempt: 2, resume: true, pausedSince: 123 });
+    expect(parseTaskMessage(JSON.stringify({ v: 1, taskId: 't', type: 'site', attempt: 1, resume: 'yes', pausedSince: -5 })))
+      .toEqual({ v: 1, taskId: 't', type: 'site', attempt: 1 });
+  });
+});

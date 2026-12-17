@@ -12,6 +12,7 @@ import {
   SANDBOX_FAILURE_THRESHOLD,
   SANDBOX_FAILURE_WINDOW_MS,
 } from './constants.js';
+import type { BreakerStatus } from '../llm/breaker.js';
 import type { AlertMessage } from './types.js';
 import { formatHours, formatUtc, formatWaitMinutes, oneLine, taskTypeLabel } from './text.js';
 
@@ -237,5 +238,23 @@ export function evaluateDisk(usages: DiskUsage[] | null): AlertMessage | null {
   return {
     kind: 'disk',
     text: `【fcloud 告警】磁盘使用率过高：${parts.join('、')}（阈值 ${DISK_USAGE_THRESHOLD * 100}%）。`,
+  };
+}
+
+/**
+ * 规则 f（3.15.9）：模型熔断。额度耗尽 / key 失效时任务会暂停排队等恢复，必须让管理员马上知道去充值 / 换 key。
+ * 同一类 30 分钟去重：熔断持续期间每 30 分钟提醒一次，恢复（熔断闭合）后自动停止。
+ */
+export function evaluateLlmBreaker(status: BreakerStatus | null): AlertMessage | null {
+  if (!status) return null;
+  const why = status.trip.reason === 'quota' ? '额度 / 余额不足' : 'API Key 无效或没有权限';
+  const state = status.state === 'open'
+    ? `熔断中（约 ${Math.max(1, Math.round(status.openForMs / 60_000))} 分钟后半开探测）`
+    : '半开（放行一个探测任务）';
+  return {
+    kind: 'llm',
+    text:
+      `【fcloud 告警】模型服务不可用：${why}。新任务已暂停排队，${state}；` +
+      `1 小时内第 ${status.trips} 次熔断。充值 / 换 key 后无需操作，探测成功会自动恢复。`,
   };
 }

@@ -170,7 +170,7 @@ export function createOpenAICompatClient(options: OpenAICompatClientOptions): LL
     } catch {
       /* 读不到响应体就只报状态码 */
     }
-    throw new LLMHttpError(res.status, `LLM 请求失败 HTTP ${res.status}: ${text}`);
+    throw new LLMHttpError(res.status, `LLM 请求失败 HTTP ${res.status}: ${text}`, parseRetryAfter(res.headers.get('retry-after')));
   };
 
   return {
@@ -248,6 +248,24 @@ export function createOpenAICompatClient(options: OpenAICompatClientOptions): LL
       return { content, toolCalls: calls, usage, finishReason };
     },
   };
+}
+
+/**
+ * Retry-After 头：秒数或 HTTP 日期两种写法（RFC 9110 §10.2.3）。读不懂、负数、过大都当没有。
+ * 上限 5 分钟：网关偶尔给一个离谱的值，不能让一次请求睡上一小时。
+ */
+export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const v = value.trim();
+  let ms: number;
+  if (/^\d+(\.\d+)?$/.test(v)) ms = Number(v) * 1000;
+  else {
+    const at = Date.parse(v);
+    if (!Number.isFinite(at)) return undefined;
+    ms = at - now;
+  }
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  return Math.min(ms, 5 * 60_000);
 }
 
 /** 测试与 run-once 共用的消息工厂，避免各处手写不合法形状。 */

@@ -1,5 +1,5 @@
 /** 告警类 = 去重粒度。需求里的 5 条规则各对应一类；规则 c 的 OOM / 建沙箱失败合并成同一类。 */
-export const ALERT_KINDS = ['failure_rate', 'queue_stuck', 'sandbox', 'backup', 'disk'] as const;
+export const ALERT_KINDS = ['failure_rate', 'queue_stuck', 'sandbox', 'backup', 'disk', 'llm'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 export const WEBHOOK_KINDS = ['feishu', 'wecom', 'dingtalk', 'telegram', 'generic'] as const;

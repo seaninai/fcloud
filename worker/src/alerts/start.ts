@@ -7,6 +7,7 @@ import { AlertDedupe, type DedupeStore } from './dedupe.js';
 import { createAlertEngine } from './engine.js';
 import { startAlertLoop, type AlertLoop } from './loop.js';
 import type { SandboxFailureTracker } from './sandbox-failures.js';
+import type { LlmBreaker } from '../llm/breaker.js';
 import { createAlertK8sSource, type AlertK8sSource, type AlertSchedulerDb } from './sources.js';
 import type { AlertLogger } from './types.js';
 
@@ -15,6 +16,8 @@ export interface StartAlertsDeps {
   /** RedisClient：只用 raw（ioredis）做 SET NX EX / DEL。 */
   redis: { raw: unknown };
   failures: SandboxFailureTracker;
+  /** 3.15.9 模型熔断器（规则 f）。 */
+  llmBreaker?: Pick<LlmBreaker, 'status'>;
   logger: AlertLogger;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
@@ -60,6 +63,7 @@ export function startAlertsFromConfig(
     db: deps.db,
     ...(k8s ? { k8s } : {}),
     failures: deps.failures,
+    ...(deps.llmBreaker ? { llmBreaker: deps.llmBreaker } : {}),
     dedupe,
     logger: deps.logger,
     ...(deps.now ? { now: deps.now } : {}),

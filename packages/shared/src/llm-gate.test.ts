@@ -232,3 +232,20 @@ describe('releaseHoldMs（3.9.0：对齐网关的释放延迟）', () => {
     expect(t - start).toBeGreaterThanOrEqual(2_500);
   });
 });
+
+describe('3.15.9 额度耗尽不是并发超限', () => {
+  it('isLlmQuotaExhausted 认 402 与明确的额度关键字', async () => {
+    const { isLlmQuotaExhausted } = await import('./llm-gate.js');
+    expect(isLlmQuotaExhausted(402, '')).toBe(true);
+    expect(isLlmQuotaExhausted(429, '{"error":{"code":"insufficient_quota"}}')).toBe(true);
+    expect(isLlmQuotaExhausted(400, '账户余额不足')).toBe(true);
+    expect(isLlmQuotaExhausted(429, 'rate limit')).toBe(false);
+    expect(isLlmQuotaExhausted(500, 'insufficient_quota')).toBe(false);
+  });
+
+  it('带额度关键字的 429 不再被排队当成「挤」去退避重排', async () => {
+    const { isLlmConcurrencyLimit } = await import('./llm-gate.js');
+    expect(isLlmConcurrencyLimit(429, 'insufficient_quota')).toBe(false);
+    expect(isLlmConcurrencyLimit(429, 'too many requests')).toBe(true);
+  });
+});

@@ -87,10 +87,24 @@ export interface LlmGate {
  * 只认这几种，避免把真正的 400（参数错误）当成可重试。
  */
 export function isLlmConcurrencyLimit(status: number | undefined, body: string | undefined): boolean {
+  // 额度 / 余额耗尽也可能是 429（OpenAI 的 insufficient_quota）：那不是「挤」，排队重试多久都没用，
+  // 必须交给熔断器（worker/src/llm/breaker.ts），不能在这里退避等到 maxWait。
+  if (isLlmQuotaExhausted(status, body)) return false;
   if (status === 429) return true;
   if (status !== 400) return false;
   const b = (body ?? '').toLowerCase();
   return b.includes('tier_limit_exceeded') || b.includes('concurrency limit');
+}
+
+/**
+ * 是不是「账户额度 / 余额耗尽」：重试无用、需要人去充值的那一类。
+ * 各家网关的说法不一样，这里只认明确的关键字；HTTP 402（Payment Required）一律算。
+ */
+export function isLlmQuotaExhausted(status: number | undefined, body: string | undefined): boolean {
+  if (status === 402) return true;
+  if (status !== 429 && status !== 400 && status !== 403) return false;
+  const b = (body ?? '').toLowerCase();
+  return /insufficient_quota|insufficient[ _]balance|quota[ _]exceeded|exceeded your current quota|billing|credit balance|out of credits|余额不足|额度不足|额度已用完|欠费/.test(b);
 }
 
 /** 从各种错误对象里认出「套餐并发超限」（worker 的 LLMHttpError / api 的 ChatLlmError 都适用）。 */

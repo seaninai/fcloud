@@ -685,6 +685,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         },
         // 3.5.0 模型调用排队：等了 2 秒以上才提示，平时不打扰
         onQueueWait: () => emit('step', { title: '等待模型空闲…' }),
+        // 3.15.9 请求层重试：上一次请求已经流出来的半截推理作废（重试会重新流一遍），并告诉用户在重试
+        onRetry: ({ attempt, delayMs }) => {
+          reasoning = '';
+          thoughtSent = false;
+          emit('step', { title: `模型服务响应异常，${Math.max(1, Math.round(delayMs / 1000))} 秒后自动重试（第 ${attempt} 次尝试）` });
+        },
         tag: taskId,
       });
       if (got) res = got;
