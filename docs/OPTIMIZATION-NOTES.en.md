@@ -1175,6 +1175,13 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Sandbox resources | — | Unaffected: it only asks before dispatching |
 | Tests | — | 7 new (argument validation 1, parse / ignore / schema 4, buttons 2) |
 
+**Checked live after release (fixed in 3.20.1)**
+- "Make an introduction for my coffee shop": the model judged "a website" a sensible default and went ahead without asking, as the tool description says.
+- "I'm meeting investors next week, help me prepare materials": the model offered 4 options (pitch deck / one-page Word summary / financial Excel / all three). Clicking "pitch deck" sent it as the next message, the buttons folded away, and the model started a 10-slide deck.
+- Two problems found and fixed in 3.20.1:
+  - The buttons had no border or background: the global reset `.wb button { border:0; background:none }` has specificity (0,1,1), higher than `.wb-ask-opt` (0,1,0); changed to `.wb .wb-ask-opt`. Unit tests run in jsdom, which doesn't compute styles, so only a real browser shows this kind of bug.
+  - The question showed twice: the model had already asked it in its own words, and the server appended it again. Now it isn't appended when the reply already contains a question mark.
+
 **Lessons**
 - Human-in-the-loop is about **when you ask and what it costs**: ask where it's cheapest (in the chat, before dispatching) and make answering as cheap as possible (click instead of type).
 - Reuse existing channels for new abilities: the choice is just an ordinary message, so model context, history and refresh recovery need no changes.

@@ -178,6 +178,12 @@ async function insertAssistantText(
   await mysql.execute('UPDATE conversations SET updated_at = UTC_TIMESTAMP(3) WHERE id = ?', [conversationId]);
 }
 
+/** 3.20.1：回复正文是否已经包含这个问题（原文出现，或正文里已经有问号）。 */
+export function askAlreadyInReply(reply: string, question: string): boolean {
+  if (reply === '') return false;
+  return reply.includes(question) || /[?？]/.test(reply);
+}
+
 /**
  * 建一个任务并把**本轮用户消息**挂到它上面（模型调了 build 时）。
  *
@@ -558,11 +564,12 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     build = outcome.build;
     usage = outcome.usage;
     sources = outcome.sources;
-    // 3.20：模型提了选择题 → 问题作为回复正文（模型已经在正文里说了就不重复），选项存进消息
+    // 3.20：模型提了选择题 → 问题作为回复正文，选项存进消息。
+    // 3.20.1：模型正文里已经在提问（有问号）就不再追加，否则同一个问题会出现两遍
     const ask = outcome.ask;
     if (ask) {
       const said = reply.trim();
-      if (!said.includes(ask.question)) {
+      if (!askAlreadyInReply(said, ask.question)) {
         const extra = said === '' ? ask.question : `\n\n${ask.question}`;
         reply = `${reply}${extra}`;
         await emitter.text(extra);

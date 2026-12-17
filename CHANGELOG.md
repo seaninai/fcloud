@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.20.1 — 2026-12-17
+
+### 中文
+- 选择题按钮没有边框和底色（全局的按钮重置样式优先级更高），已修好。
+- AI 正文里已经在提问时，不再追加第二遍问题。
+
+### English
+- The choice buttons had no border or background (the global button reset had higher specificity); fixed.
+- When the AI's reply already asks the question, it is no longer repeated a second time.
+
 ## 3.20.0 — 2026-12-17
 
 ### 中文
