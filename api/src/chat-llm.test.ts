@@ -410,3 +410,16 @@ describe('聊天侧联网工具（保守）', () => {
     expect(out.toolCalls).toEqual([]);
   });
 });
+
+describe('3.16 对话思考强度', () => {
+  it('配置了就带 reasoning_effort，null / 不传就不带', async () => {
+    for (const [effort, expected] of [['low', 'low'], [null, undefined], [undefined, undefined]] as const) {
+      stubFetch(sse([delta('hi')]));
+      const fn = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+      await runChatTurn({ ...base, messages: [{ role: 'user', content: '你好' }], ...(effort !== undefined ? { reasoningEffort: effort } : {}) });
+      const body = JSON.parse((fn.mock.calls[0]![1] as { body: string }).body) as Record<string, unknown>;
+      expect(body.reasoning_effort).toBe(expected);
+      vi.unstubAllGlobals();
+    }
+  });
+});

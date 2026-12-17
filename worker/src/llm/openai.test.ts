@@ -212,3 +212,37 @@ describe('套餐并发超限（3.5.0）', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('3.16 思考强度', () => {
+  const capture = async (reasoningEffort?: 'low' | 'medium' | null) => {
+    let captured: any;
+    const client = createOpenAICompatClient({
+      baseUrl: 'https://gw.example/v1', apiKey: 'k', model: 'm',
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      fetchImpl: async (_url, init) => {
+        captured = JSON.parse(String(init?.body));
+        return sseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]);
+      },
+    });
+    await client.complete({ messages: [{ role: 'user', content: 'hi' }] });
+    return captured;
+  };
+  it('配置了就带 reasoning_effort；没配置 / null 不带', async () => {
+    expect((await capture('medium')).reasoning_effort).toBe('medium');
+    expect(await capture(null)).not.toHaveProperty('reasoning_effort');
+    expect(await capture()).not.toHaveProperty('reasoning_effort');
+  });
+  it('推理吃光额度的空回复带上 usage，调用方能记账', async () => {
+    const client = createOpenAICompatClient({
+      baseUrl: 'https://gw.example/v1', apiKey: 'k', model: 'm',
+      fetchImpl: async () => sseResponse([
+        { choices: [{ delta: { reasoning_content: '想……' }, finish_reason: 'length' }] },
+        { choices: [], usage: { prompt_tokens: 10, completion_tokens: 32768 } },
+      ]),
+    });
+    const err = await client.complete({ messages: [{ role: 'user', content: 'hi' }] }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LLMEmptyResponseError);
+    expect((err as LLMEmptyResponseError).usage?.completionTokens).toBe(32768);
+    expect((err as LLMEmptyResponseError).finishReason).toBe('length');
+  });
+});

@@ -929,8 +929,9 @@ export const AssistantTurn = memo(function AssistantTurn(props: TurnProps): Reac
   // 首次渲染时已有的行不播放入场动画（只有新来的行才淡入）
   const initialCount = useRef(entries.length);
   const html = useMemo(() => (summary ? renderMarkdown(summary) : ''), [summary]);
-  const started = Date.parse(task.startedAt ?? task.createdAt);
-  const worked = task.finishedAt && task.startedAt ? Date.parse(task.finishedAt) - Date.parse(task.startedAt) : NaN;
+  const started = Date.parse(task.createdAt); // 3.16：实时计时也从提交算起，重试时不归零
+  // 3.16：从提交算到结束。以前用 started_at，而每次重试都会重置它，重试过的任务只显示最后一次的时长。
+  const worked = task.finishedAt ? Date.parse(task.finishedAt) - Date.parse(task.createdAt) : NaN;
   const lastStep = [...events].reverse().find((event) => event.kind === 'step' || event.kind === 'tool');
   // 和桌面端一样，状态行只用真实事件：Thinking / Calling X；没有事件时 Working
   const queueInfo = useQueuePosition(task.id, status === 'queued');

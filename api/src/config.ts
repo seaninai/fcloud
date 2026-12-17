@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { parseReasoningEffort, type ReasoningEffort } from '@fcloud/shared';
 import { loadEnvFile } from 'node:process';
 import { parseHeavyEnabled, parseHeavyTotal } from './admin-heavy-tokens.js';
 
@@ -176,6 +177,8 @@ export interface ApiConfig {
     maxOutputTokens: number;
     /** 对话回合的静默超时（毫秒）：连续这么久无数据才 abort；0 = 不设。 */
     silenceTimeoutMs: number;
+    /** 3.16 对话的思考强度（CHAT_REASONING_EFFORT，默认 low：对话要快）；null = 用模型默认。 */
+    reasoningEffort: ReasoningEffort | null;
   };
   /** 全站每日 token 总闸。 */
   dailyTokenBudget: number;
@@ -226,6 +229,12 @@ export function parseApiConfig(env: Environment): ApiConfig {
   // （finish_reason=length，正文和工具调用都是 0），建站任务因此全挂。
   // 复杂问题或要调 build 时，800 必然被推理吃光 → 回空。范围放到 1–65536。
   const chatMaxOutputTokens = env.CHAT_MAX_OUTPUT_TOKENS ?? '16384';
+  let chatReasoningEffort: ReasoningEffort | null;
+  try {
+    chatReasoningEffort = parseReasoningEffort(env.CHAT_REASONING_EFFORT, 'low');
+  } catch (e) {
+    throw new ConfigurationError(`CHAT_REASONING_EFFORT: ${(e as Error).message}`);
+  }
   if (!/^\d+$/.test(chatMaxOutputTokens) || Number(chatMaxOutputTokens) < 1 || Number(chatMaxOutputTokens) > 65536) {
     throw new ConfigurationError('CHAT_MAX_OUTPUT_TOKENS must be an integer from 1 to 65536.');
   }
@@ -277,6 +286,7 @@ export function parseApiConfig(env: Environment): ApiConfig {
       model: llmModel,
       maxOutputTokens: Number(chatMaxOutputTokens),
       silenceTimeoutMs: Number(chatSilenceTimeoutMs),
+      reasoningEffort: chatReasoningEffort,
     },
     dailyTokenBudget: Number(dailyTokenBudget),
     dailyTokenBudgetPerUser: Number(dailyTokenBudgetPerUser),

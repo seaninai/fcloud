@@ -3,7 +3,7 @@
 //   consumeStream(:845) 的 SSE 解析、mergeStreamingToolCall(:1150) 的并行调用归属规则、
 //   STREAM_USAGE(:1985) 的「网关不认 stream_options 时降级」。
 // 去掉桌面端的 write_file 落盘 / onToken / 看门狗，只留下 worker 需要的部分。
-import { isLlmConcurrencyLimit } from '@fcloud/shared';
+import { isLlmConcurrencyLimit, type ReasoningEffort } from '@fcloud/shared';
 import {
   LLMEmptyResponseError,
   LLMHttpError,
@@ -23,6 +23,8 @@ export interface OpenAICompatClientOptions {
   maxOutputTokens?: number;
   /** 个别网关不认 stream_options；构造时传 false 直接不带。 */
   streamUsage?: boolean;
+  /** 3.16 思考强度（reasoning_effort）；null / 不传 = 不带，用模型默认。 */
+  reasoningEffort?: ReasoningEffort | null;
 }
 
 /** 把 baseUrl 规范成 chat/completions 端点（允许用户直接写完整 URL）。 */
@@ -148,6 +150,7 @@ export function createOpenAICompatClient(options: OpenAICompatClientOptions): LL
     const maxOut = req.maxOutputTokens ?? options.maxOutputTokens;
     if (maxOut !== undefined) body.max_tokens = maxOut;
     if (withUsage) body.stream_options = { include_usage: true };
+    if (options.reasoningEffort) body.reasoning_effort = options.reasoningEffort;
     return body;
   };
 
@@ -243,7 +246,7 @@ export function createOpenAICompatClient(options: OpenAICompatClientOptions): LL
         // 思考模型把输出上限全用在推理上时 finish_reason=length、正文与工具调用都为空（2026-12-04 线上实测）
         throw new LLMEmptyResponseError(finishReason === 'length'
           ? '模型输出达到上限（推理用光了输出 token，没有正文也没有工具调用）'
-          : undefined);
+          : undefined, { usage, finishReason });
       }
       return { content, toolCalls: calls, usage, finishReason };
     },

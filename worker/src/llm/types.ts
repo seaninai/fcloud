@@ -94,8 +94,13 @@ export class LLMHttpError extends Error {
 }
 
 export class LLMEmptyResponseError extends Error {
-  constructor(message = '模型返回了空回复（没有正文也没有工具调用）') {
+  /** 3.16：这次请求实际花掉的 token（推理全吃光时也要记账）。 */
+  readonly usage: TokenUsage | undefined;
+  readonly finishReason: string | null;
+  constructor(message = '模型返回了空回复（没有正文也没有工具调用）', opts: { usage?: TokenUsage; finishReason?: string | null } = {}) {
     super(message);
     this.name = 'LLMEmptyResponseError';
+    this.usage = opts.usage;
+    this.finishReason = opts.finishReason ?? null;
   }
 }

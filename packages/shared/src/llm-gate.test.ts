@@ -249,3 +249,15 @@ describe('3.15.9 额度耗尽不是并发超限', () => {
     expect(isLlmConcurrencyLimit(429, 'too many requests')).toBe(true);
   });
 });
+
+describe('3.16 parseReasoningEffort', () => {
+  it('low / medium / high 原样；off 类返回 null；未设置用默认；拼错报错', async () => {
+    const { parseReasoningEffort } = await import('./llm-gate.js');
+    expect(parseReasoningEffort('LOW', null)).toBe('low');
+    expect(parseReasoningEffort(' medium ', null)).toBe('medium');
+    expect(parseReasoningEffort('off', 'low')).toBeNull();
+    expect(parseReasoningEffort('', 'low')).toBeNull();
+    expect(parseReasoningEffort(undefined, 'medium')).toBe('medium');
+    expect(() => parseReasoningEffort('hihg', null)).toThrow();
+  });
+});

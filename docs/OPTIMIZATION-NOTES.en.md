@@ -1085,6 +1085,70 @@ CLOSED (normal) ──fatal error──▶ OPEN (cooldown: new tasks go straight
 
 ---
 
+## 22. A model that overthinks, measuring reasoning effort, and wrong timers (v3.16.0)
+
+**Symptom**
+- "Make a web version of a fighting game": the model reasoned for almost 6 minutes, then failed with "output limit reached (reasoning used up the output tokens; no text and no tool call)". The whole task was re-run, the same thing happened 3 times, and the task failed.
+- That task's card said "Worked for 6m 3s" although the user had waited over twenty minutes, and the chat reply above it said "Worked for 35ms", which was clearly wrong.
+
+**Investigation**
+- Output limits: 32768 tokens per task request, 16384 per chat request. A reasoning model's thinking counts as output, and this time all 32768 went to thinking.
+- `LLMEmptyResponseError` was classed as "other" at the request level (retrying the identical request is pointless), so it bubbled up to the task level: **new sandbox, context lost, think it all over again**, quite likely for another 6 minutes and the same wall.
+- Timers:
+  - the task card used `finished_at − started_at`, but `started_at` is cleared every time a task goes back to the queue, so only the last attempt was left;
+  - a chat reply had no start time, so the front end used "the start of the first tool call" instead. The chat agent thought for several seconds before calling the dispatch tool, which itself took 35 ms, so 35 ms is what showed.
+
+**Root cause**
+- "Reasoning ate the budget" is not an infrastructure failure but **model behaviour in the current context**; something fixable inside the same conversation was handled as a failure that needed a whole-task re-run.
+- The timers used **a field that gets reset**, and "the nearest available stand-in" for the real start.
+
+**Fix**
+- The agent loop now catches this empty reply, appends "stop planning the whole thing; call a tool and start writing files now, writing big files in several steps" to the same conversation, and continues. At most 2 nudges per task; the third goes to the task level. The tokens the request spent are still counted (the error now carries `usage`).
+- Reasoning effort is configurable: `CHAT_REASONING_EFFORT=low` for chat and `LLM_REASONING_EFFORT=medium` for tasks, sent as `reasoning_effort`; `off` leaves it out.
+- Timers: a task counts from `created_at` (submission) to `finished_at`, and so does the live timer; a chat reply counts from the preceding user message.
+
+**Measured: reasoning effort on the current model (deepseek-v4.1-flash-eco)**
+
+Run from the production worker container straight to the model gateway, one request at a time, recording total time and `reasoning_tokens` from usage.
+
+Chat prompt ("reply to the user in two or three sentences"):
+
+| Effort | Total | Reasoning tokens |
+|---|---|---|
+| unset | 3.9 s | 87 |
+| low | 4.3 s | 103 |
+| medium | 4.5 s | 117 |
+
+Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
+
+| Effort | Round 1 time / reasoning tokens | Round 2 time / reasoning tokens |
+|---|---|---|
+| unset | 59 s / 4624 | 127 s / 13115 |
+| low | 50 s / 4548 | 41 s / 3218 |
+| medium | 88 s / 9209 | 39 s / 3006 |
+| high | — | 40 s / 3276 |
+
+- The gateway accepts the parameter (no error), but **the same level on the same prompt varied 3×** between runs, while high and low came out almost the same. The model essentially doesn't adjust to the parameter; the spread is the model's own randomness.
+- Chat is fast (about 4 s) whatever the level.
+- So the settings follow product intent (chat low, tasks medium) and the parameter stays, taking effect automatically with a model that honours it. **The real protection is the in-place nudge above**: even a 13k-token think costs one extra turn instead of a whole re-run.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| Reasoning uses up the output budget | Error → new sandbox → think again → usually hit it again; failed after 3 runs | One line appended to the same conversation, writing continues; at most 2 times |
+| Task-card timer (retried task) | Last attempt only (6m 3s) | Real time from submission to finish |
+| Chat-reply timer | Tool call only (35 ms) | From when the user sent the message |
+| Reasoning effort | Not configurable | Set separately for chat / tasks, `off` to disable |
+| Tests | — | 8 new (loop 2, client 2, chat 1, config parsing 1, timers 2) |
+
+**Lessons**
+- Separate infrastructure failures from model behaviour: the latter can often be corrected by one more line in the same conversation, far cheaper than a re-run.
+- Measure before tuning, and **measure at least twice**: round one alone says "medium doubles the thinking; switch to low", and round two says the opposite. A single sample only tells you how big the noise is.
+- Time things from a start point that **never gets reset and has a clear meaning** (submission time, the time the user sent the message), not from "whichever event is closest to the start".
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1110,3 +1174,4 @@ CLOSED (normal) ──fatal error──▶ OPEN (cooldown: new tasks go straight
 | Make edits a real back-end "replace" and handle linked data; debug CSS specificity; prerender the SPA plus robots / sitemap / structured data; deploy only when idle | Explicit domain operations / CSS specificity / static site generation (SSG) and technical SEO / drain before deploy |
 | Model-request failures: back off and retry transient errors on the single request, stop and trip a site-wide breaker on quota / auth errors, let exactly one probe through when half-open, checkpoint before a retry | Retry at the finest grain / exponential backoff with jitter / retryable vs non-retryable error classification / circuit breaker (CLOSED-OPEN-HALF-OPEN) / distributed lock (SET NX) / fail-open / checkpoint and restore / backward-compatible message evolution |
 | Sidebar status dots: return state from the API instead of inferring it from the open page; poll only while something runs; unread dots clear when viewed, and existing data starts as read | Single source of truth (server-owned state) / conditional polling / unread state and first-release data migration |
+| Correct a model that used up its budget thinking with one line in the same conversation instead of re-running the task; benchmark twice to see the noise before tuning; time from a start point that never resets | Separate infrastructure failures from model behaviour (in-context correction) / repeated sampling in benchmarks (benchmark variance) / the right measurement origin (non-reset timestamps) |

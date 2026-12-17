@@ -13,6 +13,7 @@ import type { Redis } from 'ioredis';
 import { ChatLlmError, runChatTurn, type ChatContent, type ChatContentPart, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
 import { capSearchFeedback, CHAT_WEB_LIMITS } from './chat-web-tools.js';
 import { FAKE_CHAT_USAGE, fakeChatOutcome } from './fake-chat.js';
+import type { ReasoningEffort } from '@fcloud/shared';
 
 /** 把假模型的整段文本拆成两三段，模拟真实流式（前端按 delta 拼接，不该依赖单条 chunk）。 */
 function splitForStream(text: string): string[] {
@@ -293,6 +294,8 @@ export interface ChatTurnDeps {
     silenceTimeoutMs?: number;
     /** 可选总超时（毫秒）；0/不传 = 不设。 */
     timeoutMs?: number;
+    /** 3.16 对话思考强度；null / 不传 = 模型默认。 */
+    reasoningEffort?: ReasoningEffort | null;
   };
   /** review 意见 4：e2e 用脚本化假模型（只有 NODE_ENV=test 且 LLM_PROVIDER=fake 时才为 true）。 */
   fake?: boolean;
@@ -430,6 +433,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
       model: deps.llm.model,
       messages,
       maxOutputTokens: deps.llm.maxOutputTokens,
+      reasoningEffort: deps.llm.reasoningEffort ?? null,
       silenceTimeoutMs: deps.llm.silenceTimeoutMs,
       timeoutMs: deps.llm.timeoutMs,
       tools: allowedTools,

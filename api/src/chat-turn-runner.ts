@@ -38,6 +38,7 @@ import type { FetchLike, LookupLike } from '@fcloud/web-tools';
 /** 3.5.1：对话排队等模型时显示的一行（模型套餐同时只允许 10 个请求）。 */
 export const CHAT_QUEUE_NOTICE = '模型繁忙，排队中…';
 import { clearTurnActive } from './turn-active.js';
+import type { ReasoningEffort } from '@fcloud/shared';
 
 export interface TurnJob {
   turnId: string;
@@ -61,6 +62,8 @@ export interface TurnRunnerOptions {
     maxOutputTokens: number;
     silenceTimeoutMs?: number;
     timeoutMs?: number;
+    /** 3.16 对话思考强度；null / 不传 = 模型默认。 */
+    reasoningEffort?: ReasoningEffort | null;
   };
   /** 全站每日 token 上限（总闸，与 worker 同一个 key，超了对话回合也不再调模型）。 */
   dailyTokenBudget: number;
