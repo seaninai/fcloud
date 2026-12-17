@@ -6,7 +6,7 @@
 //   - 必须在 api 进程里跑、**不碰沙箱**，所以零依赖（Node 22 全局 fetch + 手写 SSE 解析）。
 //   - 单条回复有 max tokens 上限（配置项），避免一条消息烧掉预算。
 import { createNoopLlmGate, type LlmGate } from '@fcloud/shared';
-import { BUILD_TYPES, type BuildType } from '@fcloud/shared';
+import { BUILD_TYPES, normalizeAskUser, type AskUserPrompt, type BuildType } from '@fcloud/shared';
 import type { ReasoningEffort } from '@fcloud/shared';
 
 /**
@@ -84,6 +84,8 @@ export interface ChatTurnOutcome {
   text: string;
   /** 模型调用 build 的参数；没调用就是 null。 */
   build: BuildCall | null;
+  /** 3.20：模型调用 ask_user 的问题与选项；没调用（或参数不合法）就是 null。 */
+  ask: AskUserPrompt | null;
   /**
    * 这一轮除 build 之外的其它工具调用（issue #82：remember / forget / search_past_chats）。
    * 顺序按模型发出的顺序；round 层逐个执行（search 的结果要回灌给模型，见 chat-turn-runner）。
@@ -147,7 +149,39 @@ export class ChatLlmError extends Error {
 }
 
 /** 可以给对话模型开用的工具名（issue #82 起不只 build）。 */
-export const TOOL_NAMES = ['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch'] as const;
+export const TOOL_NAMES = ['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch', 'ask_user'] as const;
+
+/**
+ * 3.20 ask_user：需求里有**只能由用户拍板**的选择时，给一个问题 + 2–4 个选项，这一轮就此结束等用户选。
+ * 前端显示成一排按钮，最后固定有「自己输入」。
+ */
+export function askUserToolSchema(): unknown {
+  return {
+    type: 'function',
+    function: {
+      name: 'ask_user',
+      description:
+        '当用户的需求里有一个关键决定只能由用户来做、而你猜错会白做（例如：要做网页还是 PPT、风格选哪种、' +
+        '面向谁、范围多大），就调用它问**一个**问题，给 2–4 个简短选项（用户也可以自己输入）。' +
+        '能按常识给出合理默认的就别问，直接做；不要一次问多件事；同一个需求最多问一两次。' +
+        '调用后这一轮就结束，等用户回答。不要同时调用 build。',
+      parameters: {
+        type: 'object',
+        properties: {
+          question: { type: 'string', description: '要问用户的一个问题（一句话，口语化）' },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            minItems: 2,
+            maxItems: 4,
+            description: '2–4 个互斥的简短选项，每个不超过 20 个字；不要包含「其他 / 自己输入」，界面会自动提供',
+          },
+        },
+        required: ['question', 'options'],
+      },
+    },
+  };
+}
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 /** build 工具的 schema（issue #43）。 */
@@ -160,7 +194,7 @@ export function buildToolSchema(): unknown {
         '当用户明确要求产出可视化成果时调用：网站/落地页（site）、演示文稿/PPT（slides）、' +
         '视频（video）、评审报告（review）、Word 文档/报告（docx）、Excel 表格/预算/清单（xlsx）。' +
         '普通聊天、问答、解释、闲聊**不要**调用。需求不清楚（例如用户只说「做个网站」没给主题、' +
-        '或模板里的 [品牌名] 没填）时不要调用，先用文字追问。',
+        '或模板里的 [品牌名] 没填）时不要调用：能给选项的用 ask_user 问，否则用文字追问。',
       parameters: {
         type: 'object',
         properties: {
@@ -318,6 +352,8 @@ export function toolSchemaFor(name: ToolName): unknown {
       return webSearchToolSchema();
     case 'web_fetch':
       return webFetchToolSchema();
+    case 'ask_user':
+      return askUserToolSchema();
   }
 }
 
@@ -546,6 +582,7 @@ async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutco
   // 解析工具调用参数：按 id 聚合后逐个解析。
   const ordered = [...toolCallsById.values()].sort((a, b) => a.index - b.index);
   let build: BuildCall | null = null;
+  let ask: AskUserPrompt | null = null;
   const toolCalls: ToolCallOutcome[] = [];
   const allowed = new Set<string>(opts.tools ?? ['build']);
   for (const call of ordered) {
@@ -556,6 +593,10 @@ async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutco
       const brief = typeof parsed?.brief === 'string' ? parsed.brief.trim() : '';
       // 参数不合法就当作没调（宁可多聊一句，也不要瞎建任务）
       if (isBuildType(type) && brief !== '') build = { type, brief };
+      continue;
+    }
+    if (call.name === 'ask_user') {
+      ask = normalizeAskUser(parsed);
       continue;
     }
     if (call.name === 'remember') {
@@ -589,7 +630,9 @@ async function runChatTurnOnce(opts: ChatCompleteOptions): Promise<ChatTurnOutco
     }
   }
 
-  return { text, build, toolCalls, usage, finishReason, reasoning };
+  // 问了就是还没定：同一轮里的 build 作废，等用户回答后再建
+  if (ask) build = null;
+  return { text, build, ask, toolCalls, usage, finishReason, reasoning };
 }
 
 /** 工具参数 JSON 解析（失败返回 null，不抛）。 */

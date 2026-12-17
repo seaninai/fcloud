@@ -201,8 +201,8 @@ describe('开关与无痕：工具列表怎么变（issue #82）', () => {
   });
 
   it('聊天完整工具列表：记忆工具之后追加联网工具，联网不受记忆开关影响', () => {
-    expect(chatToolsFor(base)).toEqual(['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch']);
-    expect(chatToolsFor({ injectMemory: false, allowSearch: false, userProfile: null })).toEqual(['build', 'web_search', 'web_fetch']);
+    expect(chatToolsFor(base)).toEqual(['build', 'remember', 'forget', 'search_past_chats', 'web_search', 'web_fetch', 'ask_user']);
+    expect(chatToolsFor({ injectMemory: false, allowSearch: false, userProfile: null })).toEqual(['build', 'web_search', 'web_fetch', 'ask_user']);
   });
 });
 

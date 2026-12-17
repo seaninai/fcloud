@@ -8,7 +8,7 @@
 //
 // 全程不碰沙箱：只看/写 MySQL、Redis、RabbitMQ，所以能做「秒回」。
 import { REDIS_KEYS, taskMessage, tokensPerUserExpiryEpoch } from '@fcloud/shared';
-import type { BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
+import type { AskUserPrompt, BuildType, ChatTurn, TurnToolEvent } from '@fcloud/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Redis } from 'ioredis';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
@@ -164,8 +164,10 @@ async function insertAssistantText(
   thought?: { ms: number; text: string },
   sources?: ToolSource[],
   toolEvents?: TurnToolEvent[],
+  ask?: AskUserPrompt | null,
 ): Promise<void> {
   const content: Record<string, unknown> = { type: 'text', text };
+  if (ask) content.ask = ask;
   if (thought) content.thought = thought;
   if (sources && sources.length > 0) content.sources = sources;
   if (toolEvents && toolEvents.length > 0) content.toolEvents = toolEvents;
@@ -278,7 +280,7 @@ export function memoryToolsFor(ctx: MemoryContext): ToolName[] {
 
 /** 聊天侧完整工具列表：记忆工具 + 联网工具（联网不依赖记忆开关）。 */
 export function chatToolsFor(ctx: MemoryContext): ToolName[] {
-  return [...memoryToolsFor(ctx), 'web_search', 'web_fetch'];
+  return [...memoryToolsFor(ctx), 'web_search', 'web_fetch', 'ask_user'];
 }
 
 /**
@@ -556,6 +558,16 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     build = outcome.build;
     usage = outcome.usage;
     sources = outcome.sources;
+    // 3.20：模型提了选择题 → 问题作为回复正文（模型已经在正文里说了就不重复），选项存进消息
+    const ask = outcome.ask;
+    if (ask) {
+      const said = reply.trim();
+      if (!said.includes(ask.question)) {
+        const extra = said === '' ? ask.question : `\n\n${ask.question}`;
+        reply = `${reply}${extra}`;
+        await emitter.text(extra);
+      }
+    }
 
     if (build) {
       const requestedBuild = build;
@@ -585,7 +597,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     }
     if (reply.trim() !== '') {
       assistantWriteStarted = true;
-      await insertAssistantText(opts.mysql, job.conversationId, reply, finalThought, sources, toolEvents);
+      await insertAssistantText(opts.mysql, job.conversationId, reply, finalThought, sources, toolEvents, ask);
     }
     // issue #77：全站与用户两个键都记（job.userId 一定有，回合总是属于某个用户）
     await recordTokens(opts.redis, usage, job.userId);

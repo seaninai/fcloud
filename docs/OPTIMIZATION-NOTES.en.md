@@ -1149,6 +1149,39 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 23. Ask when unsure: the AI gives the user a multiple-choice question (v3.20.0)
+
+**Symptom**
+- For a request like "make an introduction", whether it should be a website or slides, who it's for and what style, the model could only guess. A wrong guess wastes a whole task (minutes and tens of thousands of tokens).
+- The only rule was "if the request is unclear, ask in text", which left the user to compose an answer.
+
+**Design trade-offs**
+- **Form of the question**: one question + 2–4 options + a fixed "Type my own". Options make answering a single click; "Type my own" keeps the user from being boxed in.
+- **Which agent**: chat only. The working agent runs in a sandbox, and pausing it to wait for the user would hold CPU and memory while the user might come back ten minutes later. The right moment is **before dispatching a task**: clarify in the chat, then dispatch.
+- **Fitting into the existing flow**:
+  - `ask_user` is a "terminal" tool like `build`: calling it ends the turn at once, and a `build` in the same turn is dropped (asking means it isn't decided yet).
+  - The question streams as the reply text (not repeated if the model already said it); the options are stored in the message's `content.ask`, so they survive a refresh.
+  - The user's choice goes back as **the next ordinary user message**, so the model's context is naturally "question → answer", with no new message type or API.
+- **Guarding against overuse**: the tool description says "don't ask if a sensible default exists", "one thing at a time" and "at most once or twice per request"; the server validates arguments (trim, de-duplicate, truncate to 60 characters, keep 2–4, otherwise treat as no question).
+- **Front end**: buttons show only under the latest reply and only while no turn or task is running; once the user answers and the chat moves on, they disappear.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| A key decision is unclear | The model guesses, or asks in a paragraph | One question + 2–4 option buttons + "Type my own" |
+| Cost of answering | Type it out | One click |
+| Creates a task while asking? | — | No: a build in the same turn is dropped |
+| Sandbox resources | — | Unaffected: it only asks before dispatching |
+| Tests | — | 7 new (argument validation 1, parse / ignore / schema 4, buttons 2) |
+
+**Lessons**
+- Human-in-the-loop is about **when you ask and what it costs**: ask where it's cheapest (in the chat, before dispatching) and make answering as cheap as possible (click instead of type).
+- Reuse existing channels for new abilities: the choice is just an ordinary message, so model context, history and refresh recovery need no changes.
+- Tell the model clearly **when not to use** a tool, and validate its arguments on the server rather than trusting the model's output.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1175,3 +1208,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Model-request failures: back off and retry transient errors on the single request, stop and trip a site-wide breaker on quota / auth errors, let exactly one probe through when half-open, checkpoint before a retry | Retry at the finest grain / exponential backoff with jitter / retryable vs non-retryable error classification / circuit breaker (CLOSED-OPEN-HALF-OPEN) / distributed lock (SET NX) / fail-open / checkpoint and restore / backward-compatible message evolution |
 | Sidebar status dots: return state from the API instead of inferring it from the open page; poll only while something runs; unread dots clear when viewed, and existing data starts as read | Single source of truth (server-owned state) / conditional polling / unread state and first-release data migration |
 | Correct a model that used up its budget thinking with one line in the same conversation instead of re-running the task; benchmark twice to see the noise before tuning; time from a start point that never resets | Separate infrastructure failures from model behaviour (in-context correction) / repeated sampling in benchmarks (benchmark variance) / the right measurement origin (non-reset timestamps) |
+| When unsure, ask the user a multiple-choice question: only in the chat before dispatching, options + type-your-own, and the answer is an ordinary message | Human-in-the-loop / clarifying questions / reuse existing channels and validate model output on the server |

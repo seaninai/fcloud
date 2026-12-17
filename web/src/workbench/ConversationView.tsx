@@ -7,7 +7,7 @@ import { api, ApiRequestError, type ChatTurnRef, type ConversationDetail } from 
 import { uploadDetails, type UploadInfo } from '../upload.js';
 import { readLang, useI18n, type MessageKey } from '../i18n.js';
 import type { TemplateKind } from './templates.js';
-import { AssistantText, AssistantTurn, ChatTurnTimeline, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
+import { AskChoices, AssistantText, AssistantTurn, ChatTurnTimeline, Composer, MemorySources, TurnThought, type ChatThought, EmptyState, isPptxUrl, officePreviewUrl, PreviewPanel, UserBubble, type PreviewItem, type Verification } from './panels.js';
 import type { AttachmentSummary, AttachmentView } from './attachments.js';
 import { artifactUrl, submissionError, subscribeToProgress, subscribeToTurn, taskView, type ProgressConnection } from './progress.js';
 
@@ -596,6 +596,11 @@ export function ConversationView(props: ConversationProps): React.JSX.Element {
                       nodes.push(<TurnThought key={`th-${message.id}`} thought={{ ms: saved.ms, text: saved.text, live: false, since: 0 }} />);
                     }
                     if (text) nodes.push(<AssistantText key={message.id} text={text} {...(canRegenerate && message.id === lastMessage?.id ? { onRegenerate: () => void send(lastUserText) } : {})} />);
+                    // 3.20：最后一条回复是选择题，且没有东西在跑 → 显示选项按钮
+                    const ask = message.content.type === 'text' ? message.content.ask : undefined;
+                    if (ask && !busy && message.id === lastMessage?.id) {
+                      nodes.push(<AskChoices key={`ask-${message.id}`} options={ask.options} onPick={(choice) => void send(choice)} />);
+                    }
                     // issue #82：这条回复用到了哪些记忆 / 过去的对话（ChatGPT Sources 的做法）
                     const used = message.content.type === 'text' ? message.content.sources : undefined;
                     if (used && used.length > 0) {
