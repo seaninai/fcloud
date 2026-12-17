@@ -11,7 +11,7 @@ import { TemplatePicker } from './panels.js';
 import { TEMPLATE_DEMOS } from './template-demos.js';
 import { TEMPLATES, fullPrompt, templatesOf, type Template } from './templates.js';
 
-const PUBLIC_FILES = Object.keys(import.meta.glob('../../public/templates/*.webp')).map((path) =>
+const PUBLIC_FILES = Object.keys(import.meta.glob(['../../public/templates/*.webp', '../../public/templates/game-*/index.html'])).map((path) =>
   path.replace(/^.*\/public/, ''),
 );
 
@@ -31,8 +31,11 @@ afterEach(cleanup);
 const byId = (id: string): Template => TEMPLATES.find((template) => template.id === id)!;
 
 describe('置顶的 VibeFather 免费模板', () => {
-  it('网页模板前 8 个就是这 8 个，顺序固定', () => {
-    expect(templatesOf('site').slice(0, IDS.length).map((template) => template.id)).toEqual(IDS);
+  it('网页模板：先是 4 个网页游戏（3.21），紧接着就是这 8 个，顺序固定', () => {
+    const games = ['game-sky-courier', 'game-neon-survivor', 'game-star-defense', 'game-mushroom-td'];
+    const ids = templatesOf('site').map((template) => template.id);
+    expect(ids.slice(0, games.length)).toEqual(games);
+    expect(ids.slice(games.length, games.length + IDS.length)).toEqual(IDS);
     for (const id of IDS) expect(byId(id).kind).toBe('site');
   });
 
@@ -94,5 +97,38 @@ describe('置顶的 VibeFather 免费模板', () => {
       expect(prompt).not.toContain('npm install');
       expect(prompt).not.toContain('https://media.vibefather.ai');
     }
+  });
+});
+
+describe('3.21 网页游戏模板', () => {
+  const games = ['game-sky-courier', 'game-neon-survivor', 'game-star-defense', 'game-mushroom-td'];
+  it('每个游戏都有真实存在的预览图和演示页（fcloud 自己做的成品，随 web 发布）', () => {
+    for (const id of games) {
+      const template = byId(id);
+      expect(template.image).toBe(`/templates/${id}.webp`);
+      expect(PUBLIC_FILES).toContain(template.image);
+      expect(template.demoUrl).toBe(`/templates/${id}/`);
+      expect(PUBLIC_FILES).toContain(`/templates/${id}/index.html`);
+    }
+  });
+  it('中英文提示词都带上游戏通用要求，变量一一对应', async () => {
+    const { PROMPTS_EN } = await import('./templates-en.js');
+    for (const id of games) {
+      const zh = byId(id).prompt;
+      const en = PROMPTS_EN[id] ?? '';
+      expect(zh).toContain('通用要求（网页游戏）');
+      expect(zh).toContain('分步做');
+      expect(en).toContain('Common requirements (web game)');
+      expect(en).toContain('Build in steps');
+      expect((zh.match(/\[[^\]]+\]/g) ?? []).length).toBe((en.match(/\[[^\]]+\]/g) ?? []).length);
+    }
+  });
+});
+
+describe('模板搜索', () => {
+  it('按空白切词（以前的正则是 /s+/，会把「saas」切成「aa」）', async () => {
+    const { searchTemplates } = await import('./templates.js');
+    expect(searchTemplates('saas').map((t) => t.id)).toContain('saas-swiss');
+    expect(searchTemplates('塔防 蘑菇').map((t) => t.id)).toEqual(['game-mushroom-td']);
   });
 });

@@ -1189,6 +1189,57 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 24. Web game templates, and verification that never played the game (v3.21.0)
+
+**Background**
+- The goal was to have fcloud build a few web games for the template library as a showcase. The genres are the ones the open-source community builds most with AI (3D flight, survivor-like, vertical shooter, tower defense); every design is original.
+- All four were run for real in production (one account, at most 2 concurrent tasks per user), then each was played locally in headless Chromium or with a real GPU.
+
+**What actually happened to the four tasks**
+
+| Game | What happened | Time | Outcome |
+|---|---|---|---|
+| Neon Survivor (Canvas 2D) | Passed first time | 17.6 min | 60fps, smooth with dozens of enemies on screen |
+| Cloud Courier (three.js 3D) | On the first run dist was still empty at the time limit, so it went into the rescue phase; the rescued build had a ReferenceError and verification stopped it. Replying "continue" fixed it on the saved workspace | 26 min + 13 min | Passed; the best-looking of the four |
+| Mushroom Forest Defense (Canvas 2D) | A network blip on the server cut the worker off from the sandbox; the task went back to the queue automatically and re-ran (attempt 2) | 26 min | Passed |
+| Star Ring Defense (Canvas 2D) | **Passed all 10 verification checks, but crashed the moment you clicked Start**: `Cannot read properties of undefined (reading 'axisX')`, with no ship and no HUD | 13.8 min + one fix round | Passed after the fix |
+
+**Investigation (how the shooter passed verification)**
+- What the verification script does: open the page → collect console errors and failed requests → check horizontal overflow → scroll through and take screenshots → check internal links.
+- It **never interacts with the page**. A game's first screen is just a Start menu; the real game code only runs after Start, so the crash never had a chance to happen.
+- The visual check looked at a screenshot of the Start menu, which was of course fine too.
+
+**Root cause**
+- Verification stopped at "static page": enough for websites, a blind spot for interactive output that only starts when you click.
+
+**Fix**
+- A "smoke play" step in the verification script:
+  - Detect a game: a visible canvas of at least 300×200 plus a control whose text starts with "开始 / Start / Play".
+  - Many games only create the canvas after Start: with no canvas on the first screen, only real `<button>`s are clicked (never links), and play continues only if a canvas appears, so ordinary websites never get clicked away.
+  - Real mouse / keyboard events over CDP: click Start → one press each of the arrow keys, WASD and Space → a few taps in the middle of the screen → wait 0.8 s.
+  - Errors during this go into the console-error check, prefixed "(after clicking 开始战斗 to play)", so in the fix round the agent knows exactly how to reproduce it.
+- One more line in the shared game requirements: "**build in steps**: get a minimal playable version built into dist first, then rebuild after each feature." It comes from Cloud Courier, which tried to write the whole 3D game in one go and still had an empty dist at the time limit.
+
+**Results (the new verification script re-run locally on the real outputs)**
+
+| Output | Old verification | New verification |
+|---|---|---|
+| Star Ring Defense (before the fix) | ✅ passed (10 checks) | ❌ stopped: TypeError after play (caught on desktop and mobile) |
+| Star Ring Defense (after the fix) | ✅ | ✅ 0 errors in play |
+| Neon Survivor | ✅ | ✅ 0 errors in play (no false alarm) |
+| Mushroom Forest Defense (canvas appears after Start) | ✅ | ✅ recognised as a game and played, 0 errors |
+
+- It adds about 5 seconds per viewport.
+- Also fixed template search along the way: the word-splitting regex `/s+/` had lost its backslash (probably eaten by a heredoc), so "saas" was split into "aa".
+
+**Lessons**
+- Verification should **use the thing once, like a user**, not just look at it: for interactive output, "opens without errors" is a long way from "works".
+- Run a new check on both a real failing sample and a real passing sample: it has to catch the bug and must not raise false alarms.
+- Asking the model to "deliver a minimal working version first" is the cheapest defence against time limits: even if it can't finish, there's something to deliver.
+- Spot-check things that "passed". This blind spot wasn't found by monitoring but by opening the result and playing it.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1216,3 +1267,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Sidebar status dots: return state from the API instead of inferring it from the open page; poll only while something runs; unread dots clear when viewed, and existing data starts as read | Single source of truth (server-owned state) / conditional polling / unread state and first-release data migration |
 | Correct a model that used up its budget thinking with one line in the same conversation instead of re-running the task; benchmark twice to see the noise before tuning; time from a start point that never resets | Separate infrastructure failures from model behaviour (in-context correction) / repeated sampling in benchmarks (benchmark variance) / the right measurement origin (non-reset timestamps) |
 | When unsure, ask the user a multiple-choice question: only in the chat before dispatching, options + type-your-own, and the answer is an ordinary message | Human-in-the-loop / clarifying questions / reuse existing channels and validate model output on the server |
+| Verification clicks Start on games and presses keys for a few seconds before judging errors; run a new check on real failing and passing samples; ask for a minimal working version first | End-to-end smoke testing / validating true positives and false alarms / incremental delivery (walking skeleton) |

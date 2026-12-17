@@ -137,3 +137,23 @@ describe('截图前滚动（3.10.3）', () => {
     expect(() => new Function('CONFIG', 'return ' + line.trim().replace(/^expression: /, '').replace(/,$/, ''))(CONFIG)).not.toThrow();
   });
 });
+
+describe('3.21 试玩（网页游戏点开始后才崩的情况）', () => {
+  const src = buildVerifyScript({ port: 8123, basePath: '/p/t', page: '/index.html', viewports: [{ name: 'desktop', width: 1440, height: 900 }], checkLinks: false });
+  it('只对「有大画布 + 开始按钮」的页面试玩：找开始 / Start / Play，再按方向键、WASD、空格', () => {
+    expect(src).toContain('async function smokePlay(cdp, sid, consoleErrors)');
+    expect(src).toContain("r.width >= 300 && r.height >= 200");
+    expect(src).toContain("const sel = big ? 'button, [role=button], a, .btn' : 'button';");
+    expect(src).toContain('/^(开始|開始|start|play)/i');
+    for (const code of ['ArrowUp', 'KeyW', 'Space']) expect(src).toContain(`'${code}'`);
+    expect(src).toContain("Input.dispatchKeyEvent");
+  });
+  it('试玩期间的报错并进 consoleErrors，并标明是点了哪个按钮之后', () => {
+    expect(src).toContain("'（点「' + target.text + '」试玩后）' + consoleErrors[i].text");
+    expect(src).toContain('const smoke = await smokePlay(cdp, page.sid, consoleErrors);');
+    expect(src).toContain('screenshotPath, smoke,');
+  });
+  it('生成的脚本语法正确', () => {
+    expect(() => new Function(src.replace(/^import .*$/gm, ''))).not.toThrow();
+  });
+});

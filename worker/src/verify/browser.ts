@@ -39,6 +39,8 @@ interface RawViewport {
   failedRequests: Array<{ url: string; status?: number; reason?: string }>;
   overflowPx: number;
   screenshotPath?: string;
+  /** 3.21 试玩：像游戏的页面会点「开始」并按几秒键；报错已并进 consoleErrors。 */
+  smoke?: { played: boolean; button?: string; errors?: number };
 }
 
 interface RawResult {

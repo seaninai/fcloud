@@ -12,6 +12,17 @@ Common requirements:
 - English typesetting: system sans-serif stack for the font, body line-height 1.6, 60–75 characters per line, headings weight 600–700.
 - Restrained motion: transform/opacity only, respect prefers-reduced-motion.
 - Rewrite all copy from the variables I gave you as natural English; no English placeholders and no Lorem ipsum.`;
+export const COMMON_GAME_EN = `
+Common requirements (web game):
+- Pure static single page: output in dist/ (entry dist/index.html), relative paths, no external CDNs or web fonts; draw every graphic, character and effect in code (Canvas / SVG / WebGL), no stock images. If you need a library, install it with npm and bundle it into dist.
+- A complete game flow: start screen (game name, one line on how to play, controls, a Start button) → in-game (HUD: score / lives / progress) → pause (Esc or P, auto-pause when the window loses focus) → results (this run, best score, Play again). Store the best score in localStorage.
+- Main loop on requestAnimationFrame with a frame delta dt, so speed doesn't depend on refresh rate; cap dt at 50ms so nothing teleports after switching tabs.
+- Playable with a desktop keyboard and on a phone touchscreen: a virtual stick or buttons on mobile, the canvas scales to the screen with no scrollbars, and nothing stretches in portrait or landscape.
+- Sound effects synthesised live with Web Audio (no audio files), a mute toggle in the top-right, and no sound until the first click.
+- Gradual difficulty: a newcomer can get the hang of it in the first 30 seconds, then the pressure builds; a run lasts 2–5 minutes.
+- Respect prefers-reduced-motion: turn off screen shake and flashes.
+- Build in steps: first get a minimal playable version (start, control, end) built into dist, then rebuild after each feature you add, so running out of time never leaves you with nothing to deliver.
+- Play it yourself before delivering: start, controls, scoring, losing and restarting must all work, with no console errors.`;
 export const COMMON_SLIDES_EN = `
 Common requirements:
 - Deliver a real PowerPoint file (.pptx, 16:9), not a web page: every slide has a title + 2–5 bullets; use a table or a chart when there is data, never fill a slide with text.
@@ -27,6 +38,46 @@ Common requirements:
 - Hold the last frame for 0.3–0.5 seconds before ending, so the final scene is not cut off.`;
 
 export const PROMPTS_EN: Record<string, string> = {
+  'game-sky-courier': `Make me a 3D flying web game called "[Game name, e.g. Cloud Courier]".
+
+Gameplay: the player flies a paper plane between floating islands above a sea of clouds at dusk, delivering letters. A run lasts 3 minutes; flying through glowing rings scores points and adds time, and hitting an island or dropping below the clouds costs a heart (3 in total).
+- Level: procedurally generated floating islands (low-poly, grass and a small lighthouse on top), with rings laid along a winding route; later rings get smaller and the route gets steeper.
+- Flight feel: W/S or ↑/↓ to pitch, A/D or ←/→ to turn (with automatic banking), Space to boost (the boost bar drains and slowly refills); the plane has inertia and a smooth third-person follow camera that lags slightly in turns. On mobile, drag on the left half of the screen to steer and hold a button bottom-right to boost.
+- Consecutive rings build a combo multiplier (×2 / ×3); the HUD shows score, time left, hearts and combo, with an arrow at the screen edge pointing to the next ring.
+- Collectibles: occasional "envelopes" for bonus points.
+
+Visuals: three.js (installed with npm and bundled), a warm orange-to-deep-purple dusk sky gradient, layered clouds (stacked translucent planes or particles are fine), fog that fades distant islands, and a fading trail behind the plane. Low-poly with soft lighting throughout; frame rate first, holding 60fps on an ordinary laptop (keep polygon counts down, merge island geometry).${COMMON_GAME_EN}`,
+  'game-neon-survivor': `Make me a top-down survivor-style web game called "[Game name, e.g. Neon Survivor]".
+
+Gameplay: the player holds out for 5 minutes in a neon city square. You only move; weapons fire on their own, and monsters pour in from off-screen in growing, tougher swarms.
+- Movement: WASD / arrow keys; on mobile, a virtual stick appears wherever you press.
+- Weapons (auto-fire): you start with an energy bolt aimed at the nearest enemy; level-ups unlock orbiting blades, an area pulse, homing missiles and a piercing laser, each up to level 5.
+- Progression: enemies drop XP crystals that are pulled in when you get close; each level-up pauses the game and shows three cards to pick from (new weapon / weapon upgrade / passive: move speed, pickup range, regeneration, cooldown reduction), chosen with keys 1/2/3 or a click.
+- Enemies: at least 4 kinds (slow and tanky, fast and fragile, ranged spitters, ones that split), an elite every minute and a boss at minute 5; hundreds on screen must stay smooth (object pools + a spatial grid for collisions).
+- Getting hit gives brief invulnerability and a red edge flash; HUD: health bar, XP bar and level, timer, kill count. The results show survival time, kills and the upgrades picked.
+
+Visuals: Canvas 2D, a neon grid on a dark navy ground, the player and enemies as glowing geometric shapes (stroke + shadowBlur glow), bullets with trails, particle bursts on kills; the camera follows the player over an endlessly tiled map.${COMMON_GAME_EN}`,
+  'game-star-defense': `Make me a vertical space shooter web game called "[Game name, e.g. Star Ring Defense]".
+
+Gameplay: the player flies a fighter defending a ring-shaped space station against 9 waves, with a boss every 3 waves.
+- Controls: arrow keys / WASD to move with automatic fire; Space for a screen-clearing bomb (2 per run); hold Shift for precise movement (slower, with the hitbox shown). On mobile, drag the ship with a finger (the ship sits just above the finger so it isn't hidden) and double-tap for a bomb.
+- Enemy formations: straight dives, sine-wave snakes, flanking circles, and turrets that stop to fire fans of bullets; bullets need clear colours and shapes, and the player's hitbox is smaller than the ship.
+- Bosses: three different bosses, each with 2–3 phases (new bullet patterns below half health), a health bar and an entrance warning.
+- Power-ups: weapon level (single → double → spread → laser, up to 4 levels, dropping one level when hit), shield, bomb refill.
+- Scoring: points for kills, and grazing (bullets brushing past) gives bonus points and builds a multiplier. HUD: score, multiplier, lives (3), bombs, wave.
+
+Visuals: Canvas 2D, a deep-space background with three parallax star layers and slowly drifting nebulae; ships drawn as geometric shapes with glowing outlines, explosions with particles + a shockwave ring + light screen shake; when a boss enters, the background dims and a warning banner scrolls.${COMMON_GAME_EN}`,
+  'game-mushroom-td': `Make me a tower defense web game called "[Game name, e.g. Mushroom Forest Defense]".
+
+Gameplay: a winding forest path crosses the map and monsters walk along it towards the village; the player builds towers on the open ground beside the path. 12 waves in total, and every monster that gets through costs the village life (20 points).
+- Towers (at least 4 kinds, 3 levels each, upgradable and sellable for a 70% refund): a fast single-target archer tower, a splash-damage cannon, a slowing frost tower and a lightning tower that hits everything in a line. Selecting a tower shows its range circle and upgrade cost.
+- Enemies: normal, fast, armoured (reduced physical damage), flying (ignores the path, only some towers can hit it) and a boss (last wave); each has a health bar.
+- Economy: kills earn gold, and calling the next wave early before it starts gives bonus gold; the next wave's make-up is shown in advance.
+- Controls: click / tap open ground for a build menu, click a tower for upgrade / sell; 1× / 2× speed, Space to pause. Menu buttons are at least 44px on mobile.
+- Results: a win shows stars (3/2/1 by remaining life), a loss shows which wave you reached.
+
+Visuals: top-down Canvas 2D in a warm storybook style — grass with mottled patches and little flowers, a sandy path with soft edges, towers and monsters as rounded shapes (mushroom houses, wooden towers, little slimes, little bats); projectiles leave trails and hits pop floating damage numbers.${COMMON_GAME_EN}`,
+
   'perfume-product-page': `Make me a single-page site for one perfume.
 
 Brand: [Brand]

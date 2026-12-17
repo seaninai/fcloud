@@ -99,7 +99,80 @@ const COMMON_VIDEO = `
 - 所有动画由帧驱动：每幕的进出场都要有明确的起始帧和结束帧，不要在幕中间突然跳变。
 - 结尾停住 0.3–0.5 秒再结束，别让最后一幕被切断。`;
 
+// 3.21：网页游戏模板共用的要求（流程、帧率无关、触屏、合成音效、分步构建、自测）。
+const COMMON_GAME = `
+通用要求（网页游戏）：
+- 纯静态单页，产物放在 dist/（入口 dist/index.html），相对路径，不依赖外部 CDN 或网络字体；画面、角色、特效全部用代码绘制（Canvas / SVG / WebGL），不用网图。需要库就用 npm 装好打包进 dist。
+- 完整的游戏流程：开始界面（游戏名、一句玩法、操作说明、开始按钮）→ 游戏中（HUD：分数 / 生命 / 进度）→ 暂停（Esc 或 P，失焦自动暂停）→ 结算（本局成绩、最高分、再来一局）。最高分存 localStorage。
+- 主循环用 requestAnimationFrame + 帧间隔 dt 计算，速度与刷新率无关；dt 上限 50ms，切回标签页时不会瞬移。
+- 桌面键盘 + 手机触屏都能玩：手机上有虚拟摇杆或按钮，画面按屏幕自适应、不出现滚动条；横竖屏都不变形。
+- 音效用 Web Audio 现场合成（不加载音频文件），右上角有静音开关，首次点击后才发声。
+- 难度循序渐进：前 30 秒让新手能上手，之后逐步加压；每局 2–5 分钟。
+- 尊重 prefers-reduced-motion：关掉屏幕震动和闪屏。
+- 分步做：先做出能玩的最小版本（能开始、能操作、能结束）并构建进 dist，之后每加一块功能就重新构建一次，避免做到一半时间用完却什么都交不出。
+- 交付前自己实际玩一遍：开始、操作、得分、失败、重开都要能走通，控制台没有报错。`;
+
 export const TEMPLATES: Template[] = [
+  // ---- 3.21 网页游戏（fcloud 自己做的成品当演示；玩法是社区里 AI 最常做的几类，设计全部原创） ----
+  {
+    id: 'game-sky-courier', kind: 'site', name: '云海信使', desc: '3D 飞行：黄昏云海里开纸飞机穿圆环、躲浮空岛', nameEn: 'Cloud Courier', descEn: '3D flight: steer a paper plane through rings among floating islands at dusk',
+    palette: ['#2a1838', '#f08a4b', '#ffd27a', '#fff4e6'], layout: 'hero', image: '/templates/game-sky-courier.webp',
+    demoUrl: '/templates/game-sky-courier/',
+    prompt: `帮我做一个 3D 飞行网页游戏《[游戏名，例如 云海信使]》。
+
+玩法：玩家驾驶一架纸飞机，在黄昏的云海与浮空岛之间穿梭送信。每局 3 分钟，穿过发光的圆环得分并加时，撞到岛屿或掉进云海下方就损失一颗心（共 3 颗）。
+- 关卡：程序生成的浮空岛群（低多边形、顶上有草和小灯塔），圆环沿一条蜿蜒航线排开；越往后圆环越小、航线越陡。
+- 飞行手感：W/S 或 ↑/↓ 俯仰，A/D 或 ←/→ 转向（自动侧倾），空格加速（加速条会耗尽并缓慢恢复）；飞机有惯性和平滑的镜头跟随（第三人称，转弯时镜头轻微滞后）。手机上左半屏拖动控制方向，右下角按住加速。
+- 连续穿环有连击倍数（×2 / ×3），HUD 显示分数、剩余时间、心、连击；屏幕边缘有指向下一个圆环的箭头。
+- 收集品：偶尔出现的「信封」额外加分。
+
+视觉：用 three.js（npm 安装打包），暖橙到深紫的黄昏天空渐变、体积感的云层（多层半透明平面或粒子即可）、雾效让远处岛屿变淡；飞机后面有一条渐隐的拖尾。整体低多边形 + 柔和光照，帧率优先，在普通笔记本上保持 60fps（控制面数，岛屿合并几何体）。${COMMON_GAME}`,
+  },
+  {
+    id: 'game-neon-survivor', kind: 'site', name: '霓虹幸存者', desc: '割草生存：自动攻击、升级三选一、同屏数百个怪', nameEn: 'Neon Survivor', descEn: 'Survivor-like: auto-attacks, pick-one-of-three upgrades, hundreds of enemies',
+    palette: ['#070a14', '#0f1830', '#2ef2e0', '#ff4fd8'], layout: 'grid', image: '/templates/game-neon-survivor.webp',
+    demoUrl: '/templates/game-neon-survivor/',
+    prompt: `帮我做一个俯视角割草生存网页游戏《[游戏名，例如 霓虹幸存者]》。
+
+玩法：玩家在霓虹城市的广场里坚持 5 分钟。只需要移动，武器自动攻击；怪物从屏幕外成群涌来，越来越多、越来越硬。
+- 移动：WASD / 方向键；手机上任意位置按下出现虚拟摇杆。
+- 武器（自动开火）：初始是朝最近敌人发射的能量弹；升级后可解锁环绕光刃、范围脉冲、追踪飞弹、穿透激光，每种最多 5 级。
+- 成长：敌人掉落经验晶体，靠近自动吸附；升级时暂停并弹出「三选一」卡片（新武器 / 武器升级 / 被动：移速、拾取范围、生命恢复、冷却缩减），键盘 1/2/3 或点击选择。
+- 敌人：至少 4 种（慢而肉的、快而脆的、远程吐弹的、会分裂的），每分钟出一个精英，第 5 分钟出 Boss；同屏数百个敌人也要流畅（对象池 + 空间网格做碰撞）。
+- 受伤有短暂无敌帧和红色闪边；HUD：生命条、经验条与等级、计时、击杀数。结算显示存活时间、击杀数、选过的升级。
+
+视觉：Canvas 2D，深蓝黑地面上的霓虹网格，角色与敌人用发光的几何形状（描边 + shadowBlur 辉光），子弹有拖尾，击杀时迸出粒子；镜头跟随玩家，地图无限平铺。${COMMON_GAME}`,
+  },
+  {
+    id: 'game-star-defense', kind: 'site', name: '星环防线', desc: '竖版射击：9 波编队、3 个多阶段 Boss、擦弹加分', nameEn: 'Star Ring Defense', descEn: 'Vertical shooter: 9 waves, 3 multi-phase bosses, graze scoring',
+    palette: ['#05060f', '#141a3a', '#7c5cff', '#e8ecff'], layout: 'film', image: '/templates/game-star-defense.webp',
+    demoUrl: '/templates/game-star-defense/',
+    prompt: `帮我做一个竖版太空射击网页游戏《[游戏名，例如 星环防线]》。
+
+玩法：玩家驾驶战机守护星环空间站，抵挡 9 波敌军，每 3 波一个 Boss。
+- 操作：方向键 / WASD 移动，自动连射；空格释放清屏炸弹（每局 2 颗）；Shift 按住进入精确移动（变慢并显示判定点）。手机上手指拖动战机（战机在手指上方一点，不被遮挡），双击放炸弹。
+- 敌人编队：直线俯冲、正弦蛇形、环绕包抄、停住扇形射击的炮台；子弹要有清晰的颜色和形状，玩家判定点小于机身。
+- Boss：三个不同的 Boss，各有 2–3 个阶段（血量过半换弹幕），有血条和入场提示。
+- 道具：火力升级（单发 → 双发 → 散射 → 激光，最多 4 级，中弹掉一级）、护盾、炸弹补给。
+- 分数：击坠得分，擦弹（子弹擦身而过）额外加分并累积倍率。HUD：分数、倍率、生命（3 条）、炸弹、波次。
+
+视觉：Canvas 2D，深空背景三层视差星空 + 缓慢漂过的星云；战机与敌机用几何造型 + 发光描边，爆炸是粒子 + 冲击波圆环 + 轻微屏幕震动；Boss 出场时背景变暗、警告条滚动。${COMMON_GAME}`,
+  },
+  {
+    id: 'game-mushroom-td', kind: 'site', name: '蘑菇森林保卫战', desc: '塔防：4 种塔各 3 级、12 波、绘本画风', nameEn: 'Mushroom Forest Defense', descEn: 'Tower defense: 4 towers with 3 levels each, 12 waves, storybook art',
+    palette: ['#cfe3a6', '#f6efd9', '#d9773a', '#3b2a1f'], layout: 'split', image: '/templates/game-mushroom-td.webp',
+    demoUrl: '/templates/game-mushroom-td/',
+    prompt: `帮我做一个塔防网页游戏《[游戏名，例如 蘑菇森林保卫战]》。
+
+玩法：一条蜿蜒的林间小路穿过地图，小怪沿路走向村庄；玩家在路边空地造塔阻挡，共 12 波，漏掉的怪会扣村庄生命（20 点）。
+- 塔（至少 4 种，各 3 级，可升级和出售返还 70%）：单体快速的弓箭塔、范围溅射的炮塔、减速的冰霜塔、对一条直线造成伤害的雷电塔。选中塔时显示射程圈和升级花费。
+- 敌人：普通、快速、重甲（物理减伤）、飞行（无视地形，只有部分塔能打）、Boss（最后一波）；每种有血条。
+- 经济：击杀得金币，每波开始前可以「提前召唤」拿额外金币；下一波的敌人构成提前预告。
+- 操作：鼠标 / 触屏点击空地弹出造塔菜单，点击塔弹出升级 / 出售；可 1× / 2× 倍速，空格暂停。手机上菜单按钮至少 44px。
+- 结算：通关显示星级（按剩余生命 3/2/1 星），失败显示坚持到第几波。
+
+视觉：Canvas 2D 俯视角，温暖的手绘绘本风——草地有斑驳的色块和小花，小路是土黄色带边缘，塔和怪物用圆润的几何造型（蘑菇屋、木塔、小史莱姆、小蝙蝠）；投射物有轨迹，命中有数字飘字。${COMMON_GAME}`,
+  },
   // ---- VibeFather 免费模板（置顶 8 个；CC BY-NC 4.0，中文重写 + 代码重绘素材） ----
   {
     id: 'perfume-product-page', kind: 'site', name: '香水单品页', desc: '腮红与琥珀的香氛页：香调金字塔、尺寸选择、体验装', nameEn: 'Perfume Product Page', descEn: 'Blush and amber fragrance page: scent pyramid, sizes, discovery set',
@@ -1018,7 +1091,7 @@ export function rememberTemplate(id: string): void {
 
 /** 按名称、简介（中英文）搜索全部模板；多个关键词用空格分开，需全部命中。 */
 export function searchTemplates(query: string): Template[] {
-  const words = query.toLowerCase().split(/s+/).filter(Boolean);
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   // 名称命中的排前面（搜「表」先出表格模板，再出简介里带「表单」的网页模板）
   const scored = TEMPLATES.flatMap((template) => {

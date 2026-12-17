@@ -222,6 +222,64 @@ async function newPage(cdp) {
   };
 }
 
+/**
+ * 3.21 试玩：只对「像游戏」的页面生效（有 ≥ 300×200 的可见 canvas，且有文字是开始 / Start / Play 的按钮）。
+ * 返回 { played, button }；不像游戏就 played:false，什么都不做。
+ */
+async function smokePlay(cdp, sid, consoleErrors) {
+  // 有大画布：开始控件可以是 button / [role=button] / a / .btn；
+  // 还没有画布（很多游戏点了开始才建 canvas）：只点真正的 <button>，不点链接，避免普通网站被点走。
+  const probe = await cdp.send('Runtime.evaluate', {
+    expression: "(() => { const hasCanvas = () => Array.from(document.querySelectorAll('canvas')).some((c) => { const r = c.getBoundingClientRect(); return r.width >= 300 && r.height >= 200; }); const big = hasCanvas(); const re = /^(开始|開始|start|play)/i; const sel = big ? 'button, [role=button], a, .btn' : 'button'; const el = Array.from(document.querySelectorAll(sel)).find((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && re.test((b.textContent || '').trim()); }); if (!el) return null; const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2, text: (el.textContent || '').trim().slice(0, 20), big }); })()",
+    returnByValue: true,
+  }, sid).catch(() => null);
+  const raw = probe && probe.result && probe.result.value;
+  if (!raw) return { played: false };
+  let target;
+  try { target = JSON.parse(raw); } catch { return { played: false }; }
+  const before = consoleErrors.length;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const click = async (x, y) => {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, sid).catch(() => {});
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }, sid).catch(() => {});
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, sid).catch(() => {});
+  };
+  const KEYS = [
+    ['ArrowUp', 'ArrowUp', 38], ['ArrowRight', 'ArrowRight', 39], ['ArrowDown', 'ArrowDown', 40], ['ArrowLeft', 'ArrowLeft', 37],
+    ['w', 'KeyW', 87], ['d', 'KeyD', 68], ['s', 'KeyS', 83], ['a', 'KeyA', 65], [' ', 'Space', 32],
+  ];
+  await click(target.x, target.y);
+  await sleep(500);
+  if (!target.big) {
+    const after = await cdp.send('Runtime.evaluate', {
+      expression: "Array.from(document.querySelectorAll('canvas')).some((c) => { const r = c.getBoundingClientRect(); return r.width >= 300 && r.height >= 200; })",
+      returnByValue: true,
+    }, sid).catch(() => null);
+    // 点了开始也没有画布：不是游戏，不继续按键（点击本身的报错照样记下）
+    if (!(after && after.result && after.result.value === true)) {
+      for (let i = before; i < consoleErrors.length; i++) {
+        consoleErrors[i] = { ...consoleErrors[i], text: '（点「' + target.text + '」后）' + consoleErrors[i].text };
+      }
+      return { played: false, button: target.text, errors: consoleErrors.length - before };
+    }
+  }
+  const size = await cdp.send('Runtime.evaluate', { expression: 'JSON.stringify([innerWidth, innerHeight])', returnByValue: true }, sid).catch(() => null);
+  let w = 800, h = 600;
+  try { [w, h] = JSON.parse(size.result.value); } catch { /* 用默认 */ }
+  for (let i = 0; i < KEYS.length; i++) {
+    const [key, code, vk] = KEYS[i];
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk }, sid).catch(() => {});
+    await sleep(350);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk }, sid).catch(() => {});
+    if (i % 3 === 2) await click(Math.round(w * (0.3 + 0.2 * (i % 2))), Math.round(h * 0.55));
+  }
+  await sleep(800);
+  for (let i = before; i < consoleErrors.length; i++) {
+    consoleErrors[i] = { ...consoleErrors[i], text: '（点「' + target.text + '」试玩后）' + consoleErrors[i].text };
+  }
+  return { played: true, button: target.text, errors: consoleErrors.length - before };
+}
+
 /** 一个视口：打开、收集、截图。 */
 async function verifyViewport(browser, vp) {
   const { cdp } = browser;
@@ -305,9 +363,14 @@ async function verifyViewport(browser, vp) {
     const screenshotPath = CONFIG.shotDir + '/' + vp.name + '.png';
     await writeFile(screenshotPath, Buffer.from(shot.data, 'base64'));
 
+    // 3.21：试玩。页面上有大画布 + 「开始 / Start / Play」按钮（网页游戏）时，像真人一样点开始、
+    // 按几秒方向键 / WASD / 空格、在画布中间点几下；这期间的报错照常记进 consoleErrors（带「试玩后」前缀）。
+    // 以前只看静态首屏：实测一个射击游戏点「开始」后立刻崩溃（Cannot read properties of undefined），验收却通过了。
+    const smoke = await smokePlay(cdp, page.sid, consoleErrors);
+
     return {
       name: vp.name, width: vp.width, height: vp.height,
-      consoleErrors, failedRequests, overflowPx, screenshotPath,
+      consoleErrors, failedRequests, overflowPx, screenshotPath, smoke,
     };
   } finally {
     off();
