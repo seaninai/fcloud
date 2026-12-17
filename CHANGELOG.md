@@ -1,5 +1,27 @@
 # 更新日志 / Changelog
 
+## 3.21.0 — 2026-12-17
+
+### 中文
+- **模板库新增 4 个网页游戏**（置顶在「网页」里）：云海信使（3D 飞行）、霓虹幸存者（割草生存）、星环防线（竖版射击）、蘑菇森林保卫战（塔防）。
+  - 玩法选的是开源社区里 AI 最常做的几类，设计全部原创。
+  - 演示就是 fcloud 自己做出来的成品，随网页一起发布，点「看演示」能直接玩。
+  - 共用一段游戏要求：完整的开始 / 暂停 / 结算流程、和帧率无关的主循环、键盘 + 触屏、现场合成音效、**先做出能玩的最小版本再逐步加功能**、交付前自己玩一遍。
+- **验收会试玩游戏**：页面上有大画布和「开始 / Start / Play」按钮时，验收会点开始、按几秒方向键 / WASD / 空格、在画面上点几下，期间的报错照常判不通过，并告诉 agent 是「点了哪个按钮之后」出的错。
+  - 画布要点了开始才出现的游戏也覆盖：这时只点真正的按钮，不点链接，普通网站不受影响。
+  - 以前只看静态首屏：一个射击游戏点「开始」立刻崩溃，验收却 10 项全过。
+- 修复模板搜索：切词正则少了反斜杠（`/s+/`），会把「saas」切成「aa」，搜不到。
+
+### English
+- **4 web games added to the template library** (pinned at the top of "Web"): Cloud Courier (3D flight), Neon Survivor (survivor-like), Star Ring Defense (vertical shooter) and Mushroom Forest Defense (tower defense).
+  - The genres are the ones the open-source community builds most with AI; every design is original.
+  - Each demo is the game fcloud itself produced, shipped with the web app, so "View demo" opens a playable game.
+  - They share one set of game requirements: a full start / pause / results flow, a frame-rate-independent main loop, keyboard + touch, live-synthesised sound, **a minimal playable version first, then features one by one**, and playing it yourself before delivering.
+- **Verification now plays games**: when a page has a large canvas and a "开始 / Start / Play" button, verification clicks it, presses arrows / WASD / Space for a few seconds and taps the screen; any error during that fails the check, and the agent is told which button it followed.
+  - Games that only create their canvas after Start are covered too: then only real buttons are clicked, never links, so ordinary websites are unaffected.
+  - Before, only the static first screen was checked: a shooter crashed the moment you clicked Start, yet passed all 10 checks.
+- Fixed template search: the word-splitting regex had lost its backslash (`/s+/`), so "saas" was split into "aa" and found nothing.
+
 ## 3.20.1 — 2026-12-17
 
 ### 中文

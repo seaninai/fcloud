@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#04060f" />
+<title>星环防线 · STAR HALO DEFENSE</title>
+  <script type="module" crossorigin src="./assets/index-DCGfMkUn.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CWC1sFPP.css">
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="game" aria-label="星环防线游戏画面"></canvas>
+
+    <!-- 顶部小按钮 -->
+    <div class="topbar" id="topbar">
+      <button class="icon-btn" id="btnMute" title="静音开关" aria-label="静音开关">
+        <span id="muteIcon">🔊</span>
+      </button>
+      <button class="icon-btn" id="btnPause" title="暂停" aria-label="暂停">❚❚</button>
+    </div>
+
+    <!-- 手机操作按钮 -->
+    <div class="touchbar">
+      <button class="round-btn" id="btnBomb" aria-label="炸弹">弹</button>
+    </div>
+
+    <!-- 开始界面 -->
+    <section class="overlay" id="scrMenu">
+      <div class="panel">
+        <div class="kicker">STAR HALO DEFENSE</div>
+        <h1>星环防线</h1>
+        <p class="lead">驾驶战机守住星环空间站，抵挡 9 波敌军 —— 每 3 波一场 Boss 战。</p>
+        <div class="controls">
+          <div class="ctrl-row"><span class="keys">WASD / ↑↓←→</span><span>移动 · 自动连射</span></div>
+          <div class="ctrl-row"><span class="keys">空格</span><span>清屏炸弹（2 颗）</span></div>
+          <div class="ctrl-row"><span class="keys">Shift</span><span>精确移动（显示判定点）</span></div>
+          <div class="ctrl-row"><span class="keys">Esc / P</span><span>暂停</span></div>
+          <div class="ctrl-row mobile"><span class="keys">手指拖动</span><span>移动战机 · 双击放炸弹</span></div>
+        </div>
+        <p class="hint">擦弹（子弹擦身而过）加分并提升倍率 · 吃 P 提升火力 · B 补炸弹 · S 护盾</p>
+        <button class="cta" id="btnStart">开始战斗</button>
+        <p class="best">最高分 <b id="bestMenu">0</b></p>
+      </div>
+    </section>
+
+    <!-- 暂停 -->
+    <section class="overlay hidden" id="scrPause">
+      <div class="panel small">
+        <div class="kicker">PAUSED</div>
+        <h2>已暂停</h2>
+        <div class="btn-row">
+          <button class="cta" id="btnResume">继续</button>
+          <button class="ghost" id="btnRestartFromPause">重新开始</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 结算 -->
+    <section class="overlay hidden" id="scrOver">
+      <div class="panel small">
+        <div class="kicker" id="overKicker">MISSION END</div>
+        <h2 id="overTitle">防线失守</h2>
+        <div class="stats">
+          <div class="stat"><span>本局分数</span><b id="overScore">0</b></div>
+          <div class="stat"><span>到达波次</span><b id="overWave">1 / 9</b></div>
+          <div class="stat"><span>最高分</span><b id="overBest">0</b></div>
+        </div>
+        <button class="cta" id="btnAgain">再来一局</button>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>
