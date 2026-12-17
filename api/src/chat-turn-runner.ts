@@ -16,6 +16,7 @@ import { ulid } from 'ulid';
 import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
 import { resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
 import { buildAnnouncement, createTurnEmitter, historyEntries, runTurn, type ToolSource } from './chat-turn.js';
+import { extractMemories, recentUserTexts, rememberedFooter, shouldExtractMemory } from './memory-extract.js';
 import { budgetHistory, historyBudget } from './history-budget.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
 import { buildUserProfile, formatSearchHits } from './memory-profile.js';
@@ -364,6 +365,9 @@ export async function runMemoryTool(
 const CREDENTIAL_PARAM = /^(?:x-amz-|x-goog-)|^(?:auth(?:orization)?|code|credential|client[_-]?(?:assertion|secret)|(?:api|access|secret)[_-]?key|jwt|sig(?:nature)?|key|password|secret|(?:(?:access|refresh|id|session)[_-]?)?token)$/i;
 
 /** 工具历史会跨刷新保留，遇到凭据或敏感值时整条参数省略。 */
+/** 3.24：主回复结束后，最多再等记忆提取多久（毫秒）。超时也会照样写库，只是不显示在这条回复下。 */
+export const MEMORY_SIDECAR_WAIT_MS = 6000;
+
 /** 记忆工具在过程里显示的结果（固定文案，不含主题 / 内容）。 */
 export const MEMORY_TOOL_OUTCOME = {
   remember: { ok: '已记住 1 条（可在设置 → 记忆里查看）', fail: '没有记录' },
@@ -501,6 +505,36 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       );
     }
     let sources: ToolSource[] = [];
+    // 3.24 主动记忆：用户说到自己（且没明确要求「记住」）→ 并行跑一个专门挑记忆的小调用，
+    // 主模型这一轮不给 remember，避免同一件事记两遍。见 memory-extract.ts。
+    const extractMemory = memoryContext.injectMemory && !opts.fakeLlm && opts.llm.apiKey !== '' && shouldExtractMemory(job.text);
+    const rememberedTopics: string[] = [];
+    const sidecarSources: ToolSource[] = [];
+    let sidecarUsage = { promptTokens: 0, completionTokens: 0 };
+    let sidecarLate = false;
+    const sidecar = extractMemory
+      ? (async () => {
+        const { calls, usage: extractUsage } = await extractMemories({ llm: opts.llm }, {
+          userTexts: recentUserTexts(historyResult.history, job.text),
+          existing: memoryContext.userProfile,
+        });
+        sidecarUsage = extractUsage;
+        const memoryInput = { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext };
+        for (const call of calls) {
+          const run = () => runMemoryTool(opts.mysql, memoryInput, { name: 'remember', call }, log);
+          // 主回复已经结束（超过等待上限）：照样写库，但不再往已结束的回合里发事件
+          const result = sidecarLate
+            ? await run()
+            : await runTimedTool('remember', undefined, run, (ok) => MEMORY_TOOL_OUTCOME.remember[ok ? 'ok' : 'fail']);
+          if (result.ok) rememberedTopics.push(call.topic);
+          if (result.sources && !sidecarLate) sidecarSources.push(...result.sources);
+        }
+        log.info({ turnId: job.turnId, picked: calls.length }, 'Memory extraction done');
+      })().catch((e: unknown) => {
+        log.warn({ turnId: job.turnId, err: String(e).slice(0, 200) }, 'Memory extraction failed');
+      })
+      : null;
+    const turnTools = chatToolsFor(memoryContext).filter((name) => !extractMemory || name !== 'remember');
     const outcome = await runTurn(
       { redis: opts.redis, llm: opts.llm, ...(opts.fakeLlm ? { fake: true } : {}) },
       {
@@ -518,7 +552,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         onFileFallback: (raw) => log.warn({ turnId: job.turnId, raw: raw.slice(0, 200) }, 'PDF file part rejected, retried with text only'),
         taskTypeHint: job.taskTypeHint,
         ...(memoryContext.userProfile ? { userProfile: memoryContext.userProfile } : {}),
-        tools: chatToolsFor(memoryContext),
+        tools: turnTools,
         isToolAvailable: (name) => name !== 'web_search' || canUseChatSearch(webUsage),
         executeTool: (call) => {
           if (call.name === 'web_search' || call.name === 'web_fetch') {
@@ -537,12 +571,16 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
           const outcome = call.name === 'remember' || call.name === 'forget'
             ? (ok: boolean): string => MEMORY_TOOL_OUTCOME[call.name as 'remember' | 'forget'][ok ? 'ok' : 'fail']
             : undefined;
-          return runTimedTool(call.name, target, () => runMemoryTool(
-            opts.mysql,
-            { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
-            call,
-            log,
-          ), outcome);
+          return runTimedTool(call.name, target, async () => {
+            const result = await runMemoryTool(
+              opts.mysql,
+              { userId: job.userId, conversationId: job.conversationId, ctx: memoryContext },
+              call,
+              log,
+            );
+            if (call.name === 'remember' && result.ok) rememberedTopics.push(call.call.topic);
+            return result;
+          }, outcome);
         },
         onSources: (next) => {
           sources = next;
@@ -567,6 +605,21 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     build = outcome.build;
     usage = outcome.usage;
     sources = outcome.sources;
+    // 3.24：主回复结束后最多再等记忆提取一小会儿，让「已记住」和记忆来源能跟这条回复一起存下
+    if (sidecar) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([sidecar, new Promise<void>((resolve) => { timer = setTimeout(resolve, MEMORY_SIDECAR_WAIT_MS); })]);
+      clearTimeout(timer);
+      sidecarLate = true;
+      sources = [...sources, ...sidecarSources];
+      usage = { promptTokens: usage.promptTokens + sidecarUsage.promptTokens, completionTokens: usage.completionTokens + sidecarUsage.completionTokens };
+    }
+    // 3.24：回复停在「现在补上：」这种冒号上、而这一轮确实记了东西 → 补一句记了哪些，不让回复看起来断了
+    const footer = rememberedFooter(reply, rememberedTopics);
+    if (footer) {
+      reply = `${reply.trimEnd()}${footer}`;
+      await emitter.text(footer);
+    }
     // 3.20：模型提了选择题 → 选项存进消息。
     // 3.22：问题由卡片显示，不再流式输出；但存库的正文里要有它（旧消息 / 模型历史用）
     const ask = outcome.ask;

@@ -7,6 +7,10 @@
 FROM node:22-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
+# 3.24：LibreOffice 用 bookworm-backports 的 25.2（bookworm 自带 7.4）。
+# 7.4 把页脚内容控件（w:sdt）里的页码域显示成「PAGE \* MERGEFORMAT2」源码，Word 实验报告模板常见；
+# 25.2 实测正常显示页码。只有 LibreOffice 走 backports，其它包不变。
+RUN echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/bookworm-backports.list
 # 循环重试：本机与 CI 到 deb.debian.org 都出现过单包 500 / unexpected EOF
 # （实测 coinor-libclp1 失败一次，整层就得重来）。--fix-missing 先跳过坏包，
 # 再 update 重拉，最多 3 轮。
@@ -15,8 +19,9 @@ RUN for attempt in 1 2 3; do \
       && apt-get install -y --no-install-recommends --fix-missing \
            ca-certificates curl git ripgrep tar gzip xz-utils unzip jq procps \
            chromium fonts-noto-cjk fonts-noto-color-emoji \
-           ffmpeg \
-           libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils \
+           ffmpeg poppler-utils \
+      && apt-get install -y --no-install-recommends --fix-missing -t bookworm-backports \
+           libreoffice-writer libreoffice-calc libreoffice-impress \
       && rm -rf /var/lib/apt/lists/* \
       && break \
       || { echo "apt 第 $attempt 轮失败，重试"; rm -rf /var/lib/apt/lists/*; }; \
@@ -33,6 +38,8 @@ RUN set -eu; \
         || { echo "沙箱镜像缺少必需的可执行文件：$bin" >&2; exit 1; }; \
       echo "OK $bin -> $(command -v "$bin")"; \
     done; \
+    soffice --version | grep -Eq "LibreOffice (2[5-9]|[3-9][0-9])\." \
+      || { echo "LibreOffice 版本太旧（需要 25.x 以上，见上面 backports 的说明）：$(soffice --version)" >&2; exit 1; }; \
     fc-list :lang=zh | head -n 1 | grep -q . \
       || { echo "沙箱镜像缺少中文字体（fc-list :lang=zh 为空）" >&2; exit 1; }
 

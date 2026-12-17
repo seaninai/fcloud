@@ -25,7 +25,7 @@ function splitForStream(text: string): string[] {
 /** 对话回合的系统提示词（先对话、不清楚就问、不自作主张）。 */
 export function chatSystemPrompt(
   taskTypeHint?: BuildType,
-  opts: { memory?: boolean; chatSearch?: boolean; web?: boolean; images?: boolean } = {},
+  opts: { memory?: boolean; rememberTool?: boolean; chatSearch?: boolean; web?: boolean; images?: boolean } = {},
 ): string {
   const lines = [
     '你是 fcloud 的助手。fcloud 能做出可交付的成果：网页（site）、演示文稿（slides）、视频（video）、',
@@ -73,16 +73,22 @@ export function chatSystemPrompt(
     // 「值得记」与「不值得记」都写清；敏感信息不给，宁可少记。
     lines.push('');
     lines.push('# 长期记忆');
-    lines.push('- 聊天过程中遇到**长期有用**的信息，主动调用 remember 记下来，不需要用户说「记住」。');
-    lines.push('- **值得记**：用户的职业 / 行业、长期偏好（风格、配色、语气、尺寸规格）、反复出现的习惯、');
-    lines.push('  常用的品牌 / 店名 / 项目名、他纠正过你的事、正在长期跟进的任务。');
-    lines.push('- **不值得记**：一次性要求（「这次用红色」「这次短一点」）、临时情绪、与你无关的闲聊、');
-    lines.push('  能从「关于这个用户」或过去对话里直接读到的重复内容。');
-    lines.push('- **绝对不记**（会被服务端拒绝，也不要尝试）：身份证号、手机号、银行卡号、密码 / 密钥 / 令牌、');
-    lines.push('  健康与医疗信息、宗教信仰、政治立场、性取向等敏感信息。这些即使他主动要求记住也不记。');
-    lines.push('- 同一主题已有相似条目时，用**同一个 topic** 再调用 remember（服务端会更新那一条，不新增）。');
-    lines.push('- 用户说「忘掉 / 别记关于 X 的事」时调用 forget（按 id 或关键词）。');
-    lines.push('- 记完不需要在正文里汇报「我记住了」——程序会自动在回复下方显示一条小提示。');
+    if (opts.rememberTool === false) {
+      // 3.24：这一轮由后台的记忆整理并行处理（memory-extract.ts），主模型不给 remember
+      lines.push('- 这一轮用户说到的个人信息，系统会在后台自动整理进长期记忆，你**不需要**调用 remember，也不要在正文里说「我记住了」。');
+      lines.push('- 用户说「忘掉 / 别记关于 X 的事」时调用 forget（按 id 或关键词）。');
+    } else {
+      lines.push('- 聊天过程中遇到**长期有用**的信息，主动调用 remember 记下来，不需要用户说「记住」。');
+      lines.push('- **值得记**：用户的职业 / 行业、长期偏好（风格、配色、语气、尺寸规格）、反复出现的习惯、');
+      lines.push('  常用的品牌 / 店名 / 项目名、他纠正过你的事、正在长期跟进的任务。');
+      lines.push('- **不值得记**：一次性要求（「这次用红色」「这次短一点」）、临时情绪、与你无关的闲聊、');
+      lines.push('  能从「关于这个用户」或过去对话里直接读到的重复内容。');
+      lines.push('- **绝对不记**（会被服务端拒绝，也不要尝试）：身份证号、手机号、银行卡号、密码 / 密钥 / 令牌、');
+      lines.push('  健康与医疗信息、宗教信仰、政治立场、性取向等敏感信息。这些即使他主动要求记住也不记。');
+      lines.push('- 同一主题已有相似条目时，用**同一个 topic** 再调用 remember（服务端会更新那一条，不新增）。');
+      lines.push('- 用户说「忘掉 / 别记关于 X 的事」时调用 forget（按 id 或关键词）。');
+      lines.push('- 记完不需要在正文里汇报「我记住了」——程序会自动在回复下方显示一条小提示。');
+    }
   }
   if (opts.chatSearch) {
     lines.push('');
@@ -363,7 +369,7 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
   const tools = opts.tools ?? ['build'];
   const hasImages = (opts.userAttachments?.images.length ?? 0) > 0;
   const messages: ChatMessage[] = [
-    { role: 'system', content: chatSystemPrompt(opts.taskTypeHint, { memory: tools.includes('remember'), chatSearch: tools.includes('search_past_chats'), web: tools.includes('web_search'), images: hasImages }) },
+    { role: 'system', content: chatSystemPrompt(opts.taskTypeHint, { memory: tools.includes('remember') || tools.includes('forget'), rememberTool: tools.includes('remember'), chatSearch: tools.includes('search_past_chats'), web: tools.includes('web_search'), images: hasImages }) },
     ...(opts.userProfile ? [{ role: 'system' as const, content: opts.userProfile }] : []),
     ...opts.history,
     // 本轮用户消息放最后：文字 + 图片（历史里已经去掉了同一条文字，不会重复）

@@ -14,7 +14,7 @@ import {
 
 describe('parseProbeOutput', () => {
   it('docx：正常输出解析出段落与表格数', () => {
-    expect(parseProbeOutput('{"paragraphs":12,"tables":2}', 'docx')).toEqual({ paragraphs: 12, tables: 2 });
+    expect(parseProbeOutput('{"paragraphs":12,"tables":2}', 'docx')).toEqual({ paragraphs: 12, tables: 2, narrow: [] });
   });
 
   it('docx：脚本报错时原样带出错误信息', () => {
@@ -38,6 +38,7 @@ describe('parseProbeOutput', () => {
     expect(parseProbeOutput('warning: something\n{"paragraphs":3,"tables":0}', 'docx')).toEqual({
       paragraphs: 3,
       tables: 0,
+      narrow: [],
     });
   });
 
@@ -47,15 +48,16 @@ describe('parseProbeOutput', () => {
   });
 
   it('字段类型不对时回落到 0，不抛错', () => {
-    expect(parseProbeOutput('{"paragraphs":"很多","tables":null}', 'docx')).toEqual({ paragraphs: 0, tables: 0 });
+    expect(parseProbeOutput('{"paragraphs":"很多","tables":null}', 'docx')).toEqual({ paragraphs: 0, tables: 0, narrow: [] });
   });
 });
 
 describe('checksForDocx', () => {
   it('有段落就通过，并说明段落 / 表格数', () => {
     const checks = checksForDocx({ paragraphs: 12, tables: 2 });
-    expect(checks).toHaveLength(1);
+    expect(checks).toHaveLength(2);
     expect(checks[0]!.ok).toBe(true);
+    expect(checks[1]).toMatchObject({ name: 'verify.docx.tables', ok: true });
     expect(checks[0]!.detail).toContain('12 个段落');
     expect(checks[0]!.detail).toContain('2 个表格');
   });
@@ -64,6 +66,22 @@ describe('checksForDocx', () => {
     const checks = checksForDocx({ paragraphs: 0, tables: 0 });
     expect(checks[0]!.ok).toBe(false);
     expect(checks[0]!.detail).toContain('没有任何段落');
+  });
+
+  it('3.24：表格窄得离谱 → 判失败，告诉 agent 单位和怎么改（线上实验报告：整张表 1.2 cm 宽）', () => {
+    const parsed = parseProbeOutput('{"paragraphs":233,"tables":4,"narrow":"2:741,3:661,4:672"}', 'docx');
+    expect(parsed.narrow).toEqual([{ index: 2, width: 741 }, { index: 3, width: 661 }, { index: 4, width: 672 }]);
+    const checks = checksForDocx(parsed);
+    const tables = checks.find((c) => c.name === 'verify.docx.tables')!;
+    expect(tables.ok).toBe(false);
+    expect(tables.detail).toContain('3 个表格');
+    expect(tables.detail).toContain('第 2 个表格总宽 1.3 cm');
+    expect(tables.detail).toContain('1 cm = 567');
+    expect(tables.detail).toContain('pct');
+  });
+
+  it('没有表格时不出表格检查', () => {
+    expect(checksForDocx({ paragraphs: 5, tables: 0, narrow: [] })).toHaveLength(1);
   });
 
   it('解析失败时给出打不开的原因', () => {

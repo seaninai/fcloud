@@ -57,6 +57,8 @@ interface ParseResult {
   paragraphs?: number;
   /** docx：表格数。 */
   tables?: number;
+  /** docx：总宽小得离谱的表格（第几个表格、总宽 dxa）。 */
+  narrow?: Array<{ index: number; width: number }>;
   /** xlsx：工作表名列表。 */
   sheets?: string[];
   /** xlsx：非空单元格总数（判断是不是空文件）。 */
@@ -80,7 +82,10 @@ const DOCX_PROBE_SCRIPT = [
   'xml=$(unzip -p "$f" word/document.xml 2>/dev/null) || { echo \'{"error":"不是有效的 docx（缺少 word/document.xml）"}\'; exit 0; }',
   'p=$(printf %s "$xml" | grep -o "<w:p[ >]" | wc -l | tr -d " ")',
   't=$(printf %s "$xml" | grep -o "<w:tbl[ >]" | wc -l | tr -d " ")',
-  'echo "{\\"paragraphs\\":$p,\\"tables\\":$t}"',
+  // 3.24 窄表格：按 <w:tblGrid> 里各列宽（dxa，1 cm = 567）求和，总宽 < 2000（约 3.5 cm）且至少两列的表格记下「第几个:总宽」。
+  // 不看单列宽：模板里合并单元格的布局表常有 0.5 cm 的细列，是正常的。
+  'narrow=$(printf %s "$xml" | awk \'BEGIN{RS="<";n=0;out=""} /^w:tbl[ >]/{n++;sum=0;cols=0} /^w:gridCol /{if(match($0,/w:w="[0-9]+"/)){sum+=substr($0,RSTART+5,RLENGTH-6);cols++}} /^\\/w:tblGrid>/{if(cols>=2&&sum<2000)out=out (out==""?"":",") n ":" sum} END{print out}\')',
+  'echo "{\\"paragraphs\\":$p,\\"tables\\":$t,\\"narrow\\":\\"$narrow\\"}"',
 ].join('\n');
 
 /**
@@ -165,6 +170,9 @@ export function parseProbeOutput(stdout: string, kind: 'docx' | 'xlsx'): ParseRe
       return {
         paragraphs: typeof raw.paragraphs === 'number' ? raw.paragraphs : 0,
         tables: typeof raw.tables === 'number' ? raw.tables : 0,
+        narrow: typeof raw.narrow === 'string'
+          ? raw.narrow.split(',').map((pair) => pair.split(':').map(Number)).filter(([i, w]) => Number.isFinite(i) && Number.isFinite(w)).map(([index, width]) => ({ index: index!, width: width! }))
+          : [],
       };
     }
     const sheets = Array.isArray(raw.sheets) ? raw.sheets.filter((s): s is string => typeof s === 'string' && s !== '') : [];
@@ -184,7 +192,7 @@ export function checksForDocx(result: ParseResult): VerifyCheck[] {
   }
   const paragraphs = result.paragraphs ?? 0;
   const tables = result.tables ?? 0;
-  return [
+  const checks: VerifyCheck[] = [
     {
       name: 'verify.docx.parse',
       ok: paragraphs > 0,
@@ -193,6 +201,19 @@ export function checksForDocx(result: ParseResult): VerifyCheck[] {
         : 'Word 文件里没有任何段落，可能是空文档',
     },
   ];
+  const narrow = result.narrow ?? [];
+  if (tables > 0) {
+    checks.push({
+      name: 'verify.docx.tables',
+      ok: narrow.length === 0,
+      detail: narrow.length === 0
+        ? '表格宽度正常'
+        : `有 ${narrow.length} 个表格窄得没法看（${narrow.slice(0, 4).map((t) => `第 ${t.index} 个表格总宽 ${(t.width / 567).toFixed(1)} cm`).join('；')}），文字会被挤成一个字一行。`
+          + '列宽单位是 dxa（1 cm = 567），A4 正文宽约 9000：把 <w:tblW> 和每个 <w:gridCol>、<w:tcW> 按比例放大到正文宽，'
+          + '或者表格宽用 w:type="pct" w:w="5000"（= 100%）。',
+    });
+  }
+  return checks;
 }
 
 /** xlsx 的结构检查（工作表、非空单元格、错误值）。 */

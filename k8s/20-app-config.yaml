@@ -24,7 +24,7 @@ data:
   LLM_MAX_OUTPUT_TOKENS: "32768"
   SANDBOX_DRIVER: k8s
   SANDBOX_NAMESPACE: fcloud-sandbox
-  SANDBOX_IMAGE: ghcr.io/seaninai/fcloud-sandbox:d1477439e9abd9c3b58da6d70ca357817c075bb5  # 钉死 sandbox 源码树 SHA，由 sandbox-image 在 main 构建时发布
+  SANDBOX_IMAGE: ghcr.io/seaninai/fcloud-sandbox:180c1347c670c02b0bf5d61cfd4fa0e7ad338139  # 钉死 sandbox 源码树 SHA，由 sandbox-image 在 main 构建时发布
   SANDBOX_IMAGE_PULL_SECRET: ghcr-pull
   # 换镜像后节点冷拉约 2.4GB 要几分钟；识别到 Pod 正在拉镜像时把等待放宽到这么久（issue #66）
   SANDBOX_IMAGE_PULL_TIMEOUT_MS: "900000"
