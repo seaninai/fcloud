@@ -21,6 +21,7 @@ import { queueLabel, useQueuePosition } from './queue-position.js';
 import { ApiRequestError } from '../api.js';
 import { translate, useI18n, type Lang, type MessageKey } from '../i18n.js';
 import { Modal } from './dialog.js';
+import type { SessionDot } from './session-dots.js';
 
 // issue #44 引入 docx / xlsx 后 TaskType 有 6 个取值；这里只补名字让 Record<TaskType> 的
 // 穷举成立（否则全仓 typecheck 失败）。**不是**恢复 #50 删掉的产物类型选择器。
@@ -238,10 +239,13 @@ export function conversationGroup(iso: string, now = Date.now()): ConversationGr
   return 'older';
 }
 
-export function SessionList({ conversations, selectedId, runningId, busy, onSelect, onDelete, onRenameRequest }: {
+const DOT_LABEL = { running: 'sessions.running', done: 'sessions.done', failed: 'sessions.failed' } as const;
+
+export function SessionList({ conversations, selectedId, dotFor, busy, onSelect, onDelete, onRenameRequest }: {
   conversations: Conversation[];
   selectedId: string | null;
-  runningId: string | null;
+  /** 3.15.10：每个会话的状态点（金色 = 在工作，绿 = 做完没看，红 = 出问题没看）。 */
+  dotFor: (conversation: Conversation) => SessionDot | null;
   busy: boolean;
   onSelect: (id: string) => void;
   onDelete: (conversation: Conversation) => void;
@@ -284,19 +288,20 @@ export function SessionList({ conversations, selectedId, runningId, busy, onSele
       <ul className="wb-list">
           {conversations.map((conversation, index) => {
             const on = conversation.id === selectedId;
+            const dot = dotFor(conversation);
             const group = conversationGroup(conversation.updatedAt, now);
             const header = index === 0 || conversationGroup(conversations[index - 1]!.updatedAt, now) !== group;
             return (
               <Fragment key={conversation.id}>
               {header && <li className="wb-grp" role="presentation">{t(GROUP_KEYS[group])}</li>}
-              <li className={`wb-row ${on ? 'on' : ''}${runningId === conversation.id ? ' running' : ''}`}>
+              <li className={`wb-row ${on ? 'on' : ''}${dot === 'running' ? ' running' : ''}`}>
                 <button
                   type="button" aria-current={on ? 'page' : undefined}
                   onClick={() => onSelect(conversation.id)}
                   onDoubleClick={() => begin(conversation)}
                 >
                   <span style={{ width: 12, flexShrink: 0, display: 'grid', placeItems: 'center' }}>
-                    {runningId === conversation.id && <span className="wb-dots sm" aria-label={t('sessions.running')}><i /><i /><i /></span>}
+                    {dot && <span className={`wb-dot ${dot}`} role="img" aria-label={t(DOT_LABEL[dot])} title={t(DOT_LABEL[dot])} />}
                   </span>
                   <TypedTitle text={conversationName(conversation, lang)} />
                   <span className="tm">{relTime(conversation.updatedAt, Date.now(), lang)}</span>

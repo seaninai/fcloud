@@ -113,6 +113,8 @@ const zh = {
 
   'sessions.aria': '会话列表',
   'sessions.running': '运行中',
+  'sessions.done': '已完成，还没看',
+  'sessions.failed': '出问题中断了',
   'sessions.moreAria': '更多操作：「{name}」',
   'sessions.more': '更多',
   'sessions.renameAria': '重命名会话「{name}」',
@@ -645,6 +647,8 @@ const en: Record<MessageKey, Message> = {
 
   'sessions.aria': 'Conversations',
   'sessions.running': 'Running',
+  'sessions.done': 'Finished, not viewed yet',
+  'sessions.failed': 'Stopped with a problem',
   'sessions.moreAria': 'More actions for “{name}”',
   'sessions.more': 'More',
   'sessions.renameAria': 'Rename conversation “{name}”',

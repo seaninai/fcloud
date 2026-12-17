@@ -1,5 +1,5 @@
-import { LIMITS, REDIS_KEYS, TASK_TYPES, isTerminal, taskMessage } from '@fcloud/shared';
-import type { ChatTurn, Conversation, Message, Task, TaskType } from '@fcloud/shared';
+import { LIMITS, REDIS_KEYS, TASK_TYPES, activityFromTaskStatus, isTerminal, taskMessage } from '@fcloud/shared';
+import type { ChatTurn, Conversation, ConversationActivity, Message, Task, TaskType } from '@fcloud/shared';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { Redis } from 'ioredis';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -111,6 +111,16 @@ function toConversation(row: ConversationRow): Conversation {
     updatedAt: row.updated_at.toISOString(),
     incognito: row.incognito === 1,
   };
+}
+
+/** 3.15.10：最新任务（「状态:id」）+ 是否有对话回复在生成 → 侧栏状态点。 */
+export function conversationActivity(lastTask: string | null | undefined, replying: boolean): ConversationActivity | null {
+  const sep = lastTask ? lastTask.indexOf(':') : -1;
+  const status = sep > 0 ? lastTask!.slice(0, sep) : null;
+  const taskId = sep > 0 ? lastTask!.slice(sep + 1) : null;
+  const state = activityFromTaskStatus(status);
+  if (state === 'running' || replying) return { state: 'running', taskId: state === 'running' ? taskId : null };
+  return state ? { state, taskId } : null;
 }
 
 function toMessage(row: MessageRow): Message {
@@ -444,11 +454,26 @@ export function registerConversationTaskRoutes(app: FastifyInstance, options: Co
   const auth = { preHandler: requireUser };
 
   app.get('/api/conversations', auth, async (request) => {
-    const [rows] = await mysql.execute<ConversationRow[]>(`
-      SELECT ${conversationColumns} FROM conversations WHERE user_id = ? AND deleted_at IS NULL
+    // 3.15.10 侧栏状态点：每个会话最新一个任务的「状态:id」（走 idx_tasks_conv 索引，每个会话一次索引查找）
+    const [rows] = await mysql.execute<Array<ConversationRow & { last_task?: string | null }>>(`
+      SELECT ${conversationColumns},
+        (SELECT CONCAT(t.status, ':', t.id) FROM tasks t WHERE t.conversation_id = conversations.id
+          ORDER BY t.created_at DESC, t.id DESC LIMIT 1) AS last_task
+      FROM conversations WHERE user_id = ? AND deleted_at IS NULL
       ORDER BY updated_at DESC, id DESC
     `, [authenticatedUser(request).id]);
-    return { conversations: rows.map(toConversation) };
+    // 纯对话回复（没有任务）正在生成：turn-active 键还在。读不到 Redis 就当没有，不影响列表本身。
+    let replying: Array<string | null> = [];
+    if (rows.length > 0) {
+      try {
+        replying = await redis.mget(...rows.map((row) => REDIS_KEYS.turnActive(row.id)));
+      } catch {
+        replying = [];
+      }
+    }
+    return {
+      conversations: rows.map((row, i) => ({ ...toConversation(row), activity: conversationActivity(row.last_task, Boolean(replying[i])) })),
+    };
   });
 
   app.post('/api/conversations', auth, async (request, reply) => {

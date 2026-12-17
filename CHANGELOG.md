@@ -1,5 +1,21 @@
 # 更新日志 / Changelog
 
+## 3.15.10 — 2026-12-17
+
+### 中文
+- **侧栏状态点**：每个会话一个点，不用切过去也能看到。
+  - 金色呼吸点：正在工作（任务排队 / 执行 / 验收，或对话回复正在生成）。
+  - 绿点：做完了还没看；红点：出问题中断了还没看。点开会话后就消失。
+  - 会话列表接口返回每个会话最新任务的状态；有会话在跑时，前端每 5 秒刷新一次状态，都停了就不再轮询。
+  - 原来的三个小点去掉了。
+
+### English
+- **Sidebar status dots**: one dot per conversation, visible without switching to it.
+  - Pulsing gold: working (a task is queued / running / being verified, or a chat reply is streaming).
+  - Green: finished and not viewed yet. Red: stopped with a problem and not viewed yet. Both clear once you open the conversation.
+  - The conversation list API now returns each conversation's latest task state. While anything is running the page refreshes the states every 5 s, and stops polling once everything is idle.
+  - The old three little dots are gone.
+
 ## 3.15.9 — 2026-12-17
 
 ### 中文

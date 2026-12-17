@@ -325,6 +325,26 @@ export interface Conversation {
   updatedAt: string;
   /** issue #82：无痕会话（不读不写记忆、不被搜索过去对话）。老响应没有这个字段。 */
   incognito?: boolean;
+  /**
+   * 3.15.10：侧栏状态点。只有会话列表接口给；没有任务、也没有进行中的回复时为 null。
+   *   running —— 最新任务在排队 / 执行 / 验收，或对话回复正在生成；
+   *   done / failed —— 最新任务的结局（前端只在用户还没看过这个结局时显示）。
+   * taskId 用来判断「这个结局看过没有」；对话回复进行中时为 null。
+   */
+  activity?: ConversationActivity | null;
+}
+
+export interface ConversationActivity {
+  state: 'running' | 'done' | 'failed';
+  taskId: string | null;
+}
+
+/** 任务状态 → 侧栏状态点（canceled 是用户自己停的，不算出问题，不显示）。 */
+export function activityFromTaskStatus(status: string | null | undefined): ConversationActivity['state'] | null {
+  if (status === 'queued' || status === 'running' || status === 'verifying') return 'running';
+  if (status === 'done') return 'done';
+  if (status === 'failed') return 'failed';
+  return null;
 }
 
 /** issue #82：一条长期记忆（主题条目）。 */

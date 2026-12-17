@@ -212,6 +212,13 @@ html:not(.dark) .wb-hdr .wb-incog { color: rgb(var(--gold)); background: rgb(var
 .wb-dots i { width: 5px; height: 5px; border-radius: 50%; background: rgb(var(--gold-soft)); animation: wb-breathe 1.25s ease-in-out infinite; }
 .wb-dots i:nth-child(2) { animation-delay: .16s; } .wb-dots i:nth-child(3) { animation-delay: .32s; }
 .wb-dots.sm { gap: 2px; } .wb-dots.sm i { width: 3px; height: 3px; }
+/* 3.15.10 侧栏状态点：一个点，金 = 在工作（呼吸），绿 = 做完没看，红 = 出问题没看 */
+.wb-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.wb-dot.running { background: rgb(var(--gold)); box-shadow: 0 0 0 0 rgb(var(--gold) / .45); animation: wb-dot-pulse 1.6s ease-out infinite; }
+.wb-dot.done { background: rgb(var(--jade)); }
+.wb-dot.failed { background: rgb(var(--red)); }
+@keyframes wb-dot-pulse { 0% { box-shadow: 0 0 0 0 rgb(var(--gold) / .45); } 70% { box-shadow: 0 0 0 5px rgb(var(--gold) / 0); } 100% { box-shadow: 0 0 0 0 rgb(var(--gold) / 0); } }
+@media (prefers-reduced-motion: reduce) { .wb-dot.running { animation: none; } }
 @keyframes wb-breathe { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: none; } }
 .wb-working .wt { color: rgb(var(--ink) / .7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .wb-working .el { font-family: var(--mono); color: rgb(var(--mute) / .6); font-variant-numeric: tabular-nums; flex-shrink: 0; }
