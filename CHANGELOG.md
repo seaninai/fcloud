@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.24.1 — 2026-12-18
+
+### 中文
+- **说「继续」一定会接着干活**：上一个任务失败或被取消后，你只回一句「继续 / 重做 / 再试」，AI 必须真的重新发起任务，不会只回一句计划就结束。
+- **长任务先交一版**：用掉约一半时间时，还没有成品就先做出能打开的版本；已有成品就在它上面改，不再推倒重写。
+- **照模板做 Word 时不再手写 XML**：验收的修改提示直接告诉 AI 用「插表格」等现成操作重建，不再教它手算列宽。
+- **左侧会话栏可以折叠**：点 logo 旁的按钮或按 Ctrl/⌘+B，刷新后保持。
+
+### English
+- **"Continue" always resumes the work**: after a failed or canceled task, replying just "continue / redo / retry" makes the AI actually start the task again instead of replying with a plan.
+- **Long tasks ship a first version early**: at about half the time budget, a task with no output must produce an openable version; one that already has output keeps improving it rather than rewriting.
+- **No more hand-written XML for Word templates**: verification fix hints now tell the AI to rebuild with the built-in table and other operations instead of computing column widths by hand.
+- **Collapsible conversation sidebar**: click the button next to the logo or press Ctrl/⌘+B; the state survives a reload.
+
 ## 3.24.0 — 2026-12-17
 
 ### 中文

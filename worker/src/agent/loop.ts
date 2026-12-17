@@ -210,6 +210,22 @@ export function firstDraftInstruction(elapsedMs: number, totalMs: number): strin
   );
 }
 
+/**
+ * 3.24.1：用掉一半时长、**已经有产物**时追加的指令。
+ *
+ * 线上一个 Word 模板任务跑满时限、最后只交了方案：中途一直在手写表格 XML，dist 里早就有文件了，
+ * 但没人告诉它「已经有能打开的版本，接下来该在它上面迭代，而不是重写一遍」。
+ * 与 firstDraftInstruction 的区别：那条是「还没有产物」，这条是「有产物了，接着在它上面改」。
+ */
+export function halfTimeInstruction(elapsedMs: number, totalMs: number): string {
+  return (
+    `[系统] 本任务已用约 ${minutes(elapsedMs)} 分钟（上限约 ${minutes(totalMs)} 分钟），产物目录里已经有可交付的文件了。` +
+    '**接下来在已有文件上迭代改进，不要从头重写成另一套方案**：后续每轮都基于它改。' +
+    '如果上一轮你用的是手写 XML 的脚本（自己拼 OOXML / 算 dxa 列宽），**现在就弃用它**，' +
+    '改用照模板做时提供的工具操作（template.mjs edit 的 setText / insertAfter / table / image / setCell）重做。'
+  );
+}
+
 /** 用掉 75% 时长、产物还不存在时追加的指令。 */
 /**
  * 3.16：模型把整次输出额度都花在思考上、一个字和一个工具调用都没产出（finish_reason=length）。
@@ -485,6 +501,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let turnLimit = maxTurns;
   let rescued = false;
   let firstDraftNoticeSent = false;
+  /** 3.24.1：已过一半时长、且当时已有产物的提醒（只发一次，与 firstDraftNoticeSent 互斥）。 */
+  let halfTimeNoticeSent = false;
   let timeNoticeSent = false;
   /** 交接用：最后一轮的思考全文、最近几步操作。 */
   let lastThought = '';
@@ -641,9 +659,15 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       const elapsed = now() - startedAt;
       if (!firstDraftNoticeSent && elapsed >= maxDurationMs * FIRST_DRAFT_AT) {
         firstDraftNoticeSent = true;
-        if ((await deliverableNow()) === false) {
+        const has = await deliverableNow();
+        if (has === false) {
           messages.push({ role: 'user', content: firstDraftInstruction(elapsed, maxDurationMs) });
           emit('step', { title: '已用时过半仍没有产物，要求先生成第一版' });
+        } else if (has === true) {
+          // 3.24.1：已经有产物 → 要求「先交一版、在它上面迭代」，并弃用手写 XML 的老脚本。
+          halfTimeNoticeSent = true;
+          messages.push({ role: 'user', content: halfTimeInstruction(elapsed, maxDurationMs) });
+          emit('step', { title: '已用时过半且已有产物，要求在已有文件上迭代' });
         }
       }
       // 3.12.1：和轮数软上限分开记。线上复测里第 13 轮先触发了轮数软上限，75% 的时间提醒就被吞掉了，

@@ -1,7 +1,7 @@
 // 对话回合编排的单测（issue #43）。
 // 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
 import { describe, expect, it, vi } from 'vitest';
-import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, runTurn, userMessageContent } from './chat-turn.js';
+import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, isContinueInstruction, REQUIRE_TOOL_INSTRUCTION, runTurn, userMessageContent } from './chat-turn.js';
 import { chatMessageText, type ChatContentPart, type ToolCallOutcome } from './chat-llm.js';
 import { startFakeLlm } from './fake-llm.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
@@ -711,5 +711,88 @@ describe('runTurn：PDF 原文件被网关拒收时退回只发文字（3.9.0）
     await expect(runTurn(deps, { turnId: 'f2', history: [], userText: '看看', onDelta: () => {} })).rejects.toThrow(/400/);
     expect(fn).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('3.24.1：用户说「继续」必须真的干活', () => {
+  it('isContinueInstruction：认短续做指令，不误伤普通提问', () => {
+    for (const t of ['继续', '继续吧', '接着做', '重做', '再试一次', '继续。', ' 继续 ', 'retry', 'continue', '麻烦继续']) {
+      expect(isContinueInstruction(t), t).toBe(true);
+    }
+    for (const t of [
+      '继续解释一下刚才那个概念是什么意思',
+      '继续',
+      ' ', '',
+      '你好',
+      '帮我做一个咖啡馆网站',
+      '继续\n另外再说说第二段',
+    ]) {
+      // '继续' 自己当然算；这里只是确认空白 / 寒暄 / 长句不会误判
+      if (t.trim() === '继续') continue;
+      expect(isContinueInstruction(t), JSON.stringify(t)).toBe(false);
+    }
+  });
+
+  it('系统提示里写明：说继续时必须调工具，不能只回计划', () => {
+    const p = chatSystemPrompt();
+    expect(p).toContain('继续');
+    expect(p).toContain('必须调用 build');
+    expect(p).toContain('不能只回复计划');
+  });
+
+  it('模型只回文字没调工具 → 自动再请求一次，并在请求里带上「必须调工具」的硬要求', async () => {
+    const fakeLlm = await startFakeLlm((n) => n === 0
+      // 第一轮：只回一句计划（线上就是这句「这次直接重新生成」）
+      ? { deltas: ['这次直接重新生成。'] }
+      // 第二轮：真的调 build
+      : { deltas: ['好的，接着做。'], build: { type: 'docx', brief: '继续做实验报告（补第 3-5 章）' } });
+    const out = await runTurn(
+      { redis: {} as never, llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'k', model: 'm', maxOutputTokens: 800 } },
+      {
+        turnId: 't-continue', history: [], userText: '继续', onDelta: () => {},
+        tools: ['build'], requireToolCall: true, executeTool: async () => ({ text: '' }),
+      },
+    );
+    expect(fakeLlm.requests).toHaveLength(2);
+    // 第二轮请求里能看到硬要求，且第一轮那句草稿已摆回上下文
+    const second = fakeLlm.requests[1]!;
+    expect(second.messages.some((m) => m.role === 'user' && chatMessageText(m.content) === `[系统] ${REQUIRE_TOOL_INSTRUCTION}`)).toBe(true);
+    expect(second.messages.some((m) => m.role === 'assistant' && chatMessageText(m.content) === '这次直接重新生成。')).toBe(true);
+    // 最终拿到的是一次真的任务，而不是一句计划
+    expect(out.build).toEqual({ type: 'docx', brief: '继续做实验报告（补第 3-5 章）' });
+    // 草稿文字不进最终回复
+    expect(out.text).toBe('好的，接着做。');
+    // 两轮请求都没有用 tool_choice:'none'（那会把 build 也禁掉，用户说继续反而做不了事）
+    for (const req of fakeLlm.requests) {
+      const tools = req.tools?.map((t) => t.function?.name) ?? [];
+      expect(tools).toContain('build');
+    }
+    await fakeLlm.close();
+  });
+
+  it('没打开 requireToolCall 时，只回文字就正常结束（不会凭空多请求一次）', async () => {
+    const fakeLlm = await startFakeLlm(() => ({ deltas: ['好的。'] }));
+    const out = await runTurn(
+      { redis: {} as never, llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'k', model: 'm', maxOutputTokens: 800 } },
+      { turnId: 't-plain', history: [], userText: '继续', onDelta: () => {}, tools: ['build'] },
+    );
+    expect(fakeLlm.requests).toHaveLength(1);
+    expect(out.text).toBe('好的。');
+    expect(out.build).toBeNull();
+    await fakeLlm.close();
+  });
+
+  it('强制重试只做一次：两轮都只回文字时不会死循环', async () => {
+    const fakeLlm = await startFakeLlm(() => ({ deltas: ['我不确定要做什么。'] }));
+    const out = await runTurn(
+      { redis: {} as never, llm: { baseUrl: fakeLlm.baseUrl, apiKey: 'k', model: 'm', maxOutputTokens: 800 } },
+      {
+        turnId: 't-once', history: [], userText: '继续', onDelta: () => {},
+        tools: ['build'], requireToolCall: true, executeTool: async () => ({ text: '' }),
+      },
+    );
+    expect(fakeLlm.requests).toHaveLength(2);
+    expect(out.text).toBe('我不确定要做什么。');
+    await fakeLlm.close();
   });
 });

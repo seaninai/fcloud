@@ -54,6 +54,11 @@ describe('照模板做（3.11.0）', () => {
     expect(docx).toContain('不要从零生成');
     expect(docx).toContain('需要填写的位置');
     expect(docx).toContain('不要读 template.mjs 源码');
+    // 3.24.1：先用一半时间交一版，之后再迭代；续做时弃用手写 XML 的旧脚本
+    expect(docx).toContain('用掉一半时间预算之前');
+    expect(docx).toContain('弃用它');
+    expect(docx).toContain('table');
+    expect(docx).toContain('image');
     const site = templatePromptSection([docxPrep], 'site');
     expect(site).not.toContain('template.mjs edit');
     expect(site).toContain('照着页面图里的版式');

@@ -209,8 +209,10 @@ export function checksForDocx(result: ParseResult): VerifyCheck[] {
       detail: narrow.length === 0
         ? '表格宽度正常'
         : `有 ${narrow.length} 个表格窄得没法看（${narrow.slice(0, 4).map((t) => `第 ${t.index} 个表格总宽 ${(t.width / 567).toFixed(1)} cm`).join('；')}），文字会被挤成一个字一行。`
-          + '列宽单位是 dxa（1 cm = 567），A4 正文宽约 9000：把 <w:tblW> 和每个 <w:gridCol>、<w:tcW> 按比例放大到正文宽，'
-          + '或者表格宽用 w:type="pct" w:w="5000"（= 100%）。',
+          + '修法：**删掉这些表格，用 template.mjs edit 的 insert 操作 `table` 重建**（不带 like 时自动占满正文宽、单线框、表头加粗、列宽按内容分配）：'
+          + '`{"op":"insertAfter","at":<编号>,"table":{"header":["列1","列2"],"rows":[["a","b"]]}}`。'
+          + '**不要手写 / 手改 XML**：不要再拼 <w:tbl>、<w:tblW>、<w:gridCol>、<w:tcW>，也不要自己算 dxa 列宽——'
+          + '这些单位很容易算错，正是表格只剩一条的原因。',
     });
   }
   return checks;

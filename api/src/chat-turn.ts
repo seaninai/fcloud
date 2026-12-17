@@ -60,6 +60,13 @@ export function chatSystemPrompt(
     '# 风格',
     '- 回答简短、直接；用用户这条消息的语言回答（英文消息用英文，中文消息用中文）；解释类问题给要点，不要长篇大论。',
     '- 决定动手时，先用一句话告诉用户你要做什么，再调用 build。',
+    '',
+    // 3.24.1：线上事故——上一个 Word 模板任务跑到时限、只交了方案没写出文件；
+    // 用户回「继续」后，模型只回了一句「这次直接重新生成」，根本没建任务。
+    '# 用户说「继续 / 接着做 / 重做 / 再试」',
+    '- 这是指**上一个没做完的任务接着做**：你**必须调用 build 工具**，不能只回复计划或一句「我重新生成」。',
+    '- brief 要写清楚接着做什么：上一轮要的产物、已经做出来的进度、还缺哪些部分（历史里有上一轮的总结）。',
+    '- 只有缺了关键信息（做哪种产物、具体主题）才先 ask_user 问一句；能推断的就直接发起任务。',
   ];
   if (taskTypeHint) {
     lines.push('');
@@ -286,6 +293,30 @@ export type ToolSource =
 /** search_past_chats 结果回灌后，最多再问模型几轮（避免工具循环打不住）。 */
 export const MAX_TOOL_ROUNDS = 2;
 
+/**
+ * 3.24.1：「继续做 / 接着做 / 重做 / 再试」这类**短**续做指令的识别。
+ *
+ * 限制长度（≤ 12 字、≤ 3 行）是为了不误伤「继续解释一下刚才那个概念」这种普通提问：
+ * 只有纯粹的一句「继续」类短指令，才属于「上个任务没做完，快接着干」的语义。
+ * 线上事故：用户只回了「继续」，聊天模型回了一句「这次直接重新生成」，根本没建任务。
+ */
+export function isContinueInstruction(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === '' || trimmed.length > 12) return false;
+  if (trimmed.split('\n').filter((l) => l.trim() !== '').length > 1) return false;
+  return /^(?:请|麻烦|那就|那就请你)?(?:继续|接着|接着做|接着弄|接着搞|续做|继续做|继续弄|继续搞|继续吧|接着吧|重做|重做一下|重新做|再来一次|再试|再试一次|再试下|再试一下|retry|continue)[\s。.!！…,，~～]*$/i.test(trimmed);
+}
+
+/**
+ * 3.24.1：用户说「继续」而模型只回了文字时，追加在对话末尾的硬要求。
+ * 放在 system 里（而不是 user）——它描述的是「你现在必须怎么回答」，不是用户说的话。
+ */
+export const REQUIRE_TOOL_INSTRUCTION =
+  '用户这句「继续 / 接着做 / 重做」指的是把**上一个没做完的任务**接着做完。' +
+  '你现在**必须调用工具**（build，必要时先 ask_user 问清缺的关键信息）：' +
+  '要根据上一轮的诉求和已有进度写一份具体的 brief，直接发起任务。' +
+  '只回复计划 / 只回复一句「这次重新生成」是无效回答，用户看到的将是没有任何任务在跑。';
+
 /** 结果需要回灌给模型再问一轮的工具：站内检索 + 联网搜索/抓取。 */
 const RAG_TOOLS = new Set<string>(['search_past_chats', 'web_search', 'web_fetch']);
 
@@ -348,6 +379,13 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
   executeTool?: (call: ToolCallOutcome) => Promise<{ text: string; sources?: ToolSource[] }>;
   /** 每次模型请求前动态过滤工具（聊天联网搜索次数 / 时间预算到期时隐藏 web_search）。 */
   isToolAvailable?: (name: ToolName) => boolean;
+  /**
+   * 3.24.1：本轮是「继续 / 接着做 / 重做」的短指令，而上一个任务失败或未完成。
+   *
+   * 打开后：模型这一轮**只回了文字、没调用任何工具**时，自动再请求一次，并把系统提示换成
+   * 「必须调用工具」的硬要求。宁可多花一次调用，也不能再把「继续」答成一句计划书。
+   */
+  requireToolCall?: boolean;
   /** 收集本轮用到的来源（记忆 id / 会话 id），写进 assistant 消息的 sources。 */
   onSources?: (sources: ToolSource[]) => void;
   onDelta: (delta: string) => void | Promise<void>;
@@ -432,6 +470,8 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
   const maxToolRounds = webToolRounds || MAX_TOOL_ROUNDS;
   let searchFeedbackChars = 0;
   let searchFeedbackTruncated = false;
+  /** 3.24.1：「只回文字没调工具」的强制工具重试已经用过（最多一次）。 */
+  let continuedOnce = false;
   for (let round = 0; round <= maxToolRounds; round += 1) {
     const webOnlyRounds = round > MAX_TOOL_ROUNDS;
     const allowedTools = webToolRounds > 0 && round === maxToolRounds ? [] : roundTools
@@ -484,7 +524,28 @@ export async function runTurn(deps: ChatTurnDeps, opts: {
       break;
     }
 
-    if (!opts.executeTool || outcome.toolCalls.length === 0) break;
+    if (!opts.executeTool || outcome.toolCalls.length === 0) {
+      // 3.24.1：用户说「继续」而上一个任务没做完，模型却只回了一句计划（没调任何工具）→
+      // 再请求一次并强制它调工具。只续一次：第二次仍不调就按原文字回答（总比死循环好）。
+      if (
+        opts.requireToolCall === true &&
+        outcome.toolCalls.length === 0 &&
+        outcome.build === null &&
+        !continuedOnce &&
+        round === 0
+      ) {
+        continuedOnce = true;
+        // 把模型刚才那句「我这次直接重新生成」摆回上下文（它是过程，不是回答），再加一条硬要求：
+        // 模型看到自己刚说过的话、又被点名必须调工具，才会真的动手。
+        if (outcome.text.trim() !== '') messages.push({ role: 'assistant', content: outcome.text });
+        // 用 user 角色加 [系统] 前缀：部分网关 / 模型不接受对话中途的 system 消息。
+        messages.push({ role: 'user', content: `[系统] ${REQUIRE_TOOL_INSTRUCTION}` });
+        // 草稿文字不算最终回答，不拼进正文。
+        text = '';
+        continue;
+      }
+      break;
+    }
 
     const feedback: string[] = [];
     for (const call of outcome.toolCalls) {

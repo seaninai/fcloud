@@ -1386,6 +1386,83 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 28. Agent tool design: long tasks that never deliver, and "continue" that only talks (fix in progress, planned v3.24.1)
+
+**Symptom**
+- A Word lab-report-from-template task hit its 19 min 51 s limit and only reported "plan settled, materials checked". Nothing new landed in `dist/`; verification flagged "3 tables are 1.2–1.4 cm wide" and "uses style af that the template doesn't have".
+- The user replied "continue". The chat model answered "this time I'll regenerate it directly…" and stopped, **without starting a task**.
+
+**Investigation**
+- The run resumed the previous workspace, which held the agent's own `build1.mjs`: hand-written table XML converting widths as `w * 57` (should be 567, off by 10×). On resume the agent kept patching that script instead of switching to the `table` / `image` operations added in 3.24.0.
+- The narrow-table verification message said "scale tblW / gridCol up proportionally", which effectively taught the agent to keep hand-editing XML.
+- There was no "ship a first version early" rule: the time went to checking material and planning, so at the deadline the output was still last round's.
+- The "continue" turn: the chat model produced text only and never called the task tool, and the server had no check for "said it would act, didn't".
+
+**Root cause**
+- Tool layer: the capability existed, but nothing steered the agent off its old path, and the error message pointed the wrong way.
+- Rule layer: no "deliver first, polish later" within the time budget.
+- Conversation layer: no check between "promised to act" and "actually acted".
+
+**Fix (in progress)**
+- Verification message now says "delete these tables and rebuild them with template.mjs insert {table}; don't hand-write or hand-edit XML"; the style-mismatch message likewise points to tool operations.
+- Prompt rule: a working file must exist in `dist/` before half the time budget is used; on resume, abandon a previous hand-written-XML script.
+- Chat layer: when the last task failed or is unfinished and the user says "continue / redo", a text-only reply triggers one more request that must call a tool (not via `tool_choice: none`, which breaks the cache).
+
+**Result**
+
+| | Before | After (prod numbers to be added after release) |
+|---|---|---|
+| Resume path | Kept patching hand-written XML | Messages and rules point to `table` / `image` |
+| Output at the deadline | Possibly nothing | A version must exist by half-time |
+| "Continue" | Might only reply with text | Always starts a task |
+
+**Lessons: general methods for agent tool design**
+
+1. **A tool is a well-written fill-in-the-blank question.** The model reads descriptions, picks a tool, fills parameters, gets a result; the tool does the hard work. The skill is in writing the question:
+
+| Technique | Example |
+|---|---|
+| Few required fields, defaults for the rest | Insert-table needs only `rows`; width defaults to full |
+| Enums instead of free text | `align: left / center / right` |
+| Description says when (not) to use it | "Use this for new tables; don't hand-write XML" |
+| One tool, one job | Tables and images are separate ops |
+
+   Trade-off: the more foolproof a tool, the more rigid, so there's usually a general escape hatch (`run_command`). This incident is the agent bypassing the foolproof tool via the escape hatch.
+
+2. **Errors should be plain language plus a next step, not just a code.**
+
+| Message | Effect |
+|---|---|
+| `error: 400` | The model guesses |
+| "Table too narrow (1.2 cm)" | Knows what, not how |
+| "Table too narrow (1.2 cm); delete it and rebuild with insert {table}" | Knows what and what to do next |
+
+   Also separate **retryable vs non-retryable** (a timeout can be retried; bad parameters can't) and **tool failure vs wrong result** (the tool succeeds but the output is bad: only verification catches it, and its message needs a next step too).
+
+3. **Recoverable state = checkpoints in three layers.**
+
+| What | Where | In fcloud |
+|---|---|---|
+| What was said and done | Database | MySQL conversation, task and event records |
+| What was produced | Object storage / disk / git | Workspace archive in S3 (sandboxes are destroyed after use) |
+| Where we are | Database | The task's `handoff` summary |
+
+   On resume you don't replay the full log into the model (too long, too costly); you give "handoff summary + recent messages + restored files". Comparable practice: LangGraph checkpoints every step to a database; Temporal records events and replays them; cloud coding agents keep chat in a database and code in container snapshots or git.
+
+4. **Backend concepts and agents are the same toolbox.**
+
+| Backend concept | In an agent |
+|---|---|
+| Retry + backoff | Retry or switch model on call failure |
+| Circuit breaker | Stop when the budget is spent or failures repeat |
+| Idempotency | "Continue" doesn't redo the same work twice |
+| Message queue | Tasks queue, workers pick them up |
+| Transactions | Task state and billing stay consistent |
+
+- Focus learning on these general methods and backend fundamentals (Redis, SQL, queues, retries/breakers); domain detail behind each tool (Word XML, Excel formulas) can be looked up when needed.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1417,3 +1494,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Pull formulas out as placeholders before escaping, KaTeX with trust:false, swap back; load the heavy dependency on demand | Extending within an existing safety model (never widening the trust boundary) / code splitting and lazy loading |
 | The agent bypassed the tool and hand-wrote XML → give the tool the capability (new tables / images) + a table-width threshold in verification; convert the same file with another LibreOffice version to tell "broken file" from "broken viewer" | Tool affordance for agents / defensive validation / environment parity when reproducing |
 | Memory moved from "main model calls it in passing" to a dedicated parallel call, split by "did the user explicitly ask", with a fallback for replies ending in a colon | Separation of concerns / sidecar processing / graceful degradation |
+| Verification messages name the tool to use next, not how to hand-edit; a first version before half-time; a text-only reply to "continue" forces a tool call | Actionable errors / tool affordance / incremental delivery / checkpoint & restore in three layers / say-do consistency check |

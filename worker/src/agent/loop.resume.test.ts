@@ -9,6 +9,7 @@ import {
   RESCUE_MAX_TURNS,
   TIME_UP_NO_ARTIFACT_INSTRUCTION,
   SOFT_LIMIT_INSTRUCTION,
+  halfTimeInstruction,
   interruptNote,
   runAgent,
 } from './loop.js';
@@ -60,6 +61,28 @@ describe('时间感知提醒（3.12.0）', () => {
     });
     const all = llm.requests.flatMap(texts);
     expect(all.some((t) => t.includes('第一版'))).toBe(false);
+    expect(texts(llm.requests[3]!)).toContain(SOFT_LIMIT_INSTRUCTION);
+  });
+
+  it('已经有产物时：不再发「先出第一版」，改为要求「在已有文件上迭代」并行弃手写 XML 的旧脚本', async () => {
+    const clock = { t: 0 };
+    const sandbox = createFakeSandbox({ 'dist/报告.docx': 'x' });
+    const llm = slowLLM([probe('echo 1'), probe('echo 2'), probe('echo 3'), { content: 'x' }], clock, 30_000);
+    await runAgent({
+      taskId: 't', taskType: 'docx', prompt: 'p', sandbox, llm,
+      maxDurationMs: 100_000, hasDeliverable: hasDocx, now: () => clock.t,
+    });
+    // 第 3 轮开始已用 60s（≥40% 的一半），这一轮应当拿到「接着在已有文件上改」的提醒
+    const atHalf = texts(llm.requests[2]!);
+    expect(atHalf).toContain(halfTimeInstruction(60_000, 100_000));
+    expect(atHalf.some((t) => t.includes('第一版'))).toBe(false);
+    // 提醒里要包含「弃用手写 XML」与「工具操作」两个关键引导
+    const instruction = halfTimeInstruction(60_000, 100_000);
+    expect(instruction).toContain('弃用它');
+    expect(instruction).toContain('template.mjs');
+    expect(instruction).toContain('table');
+    expect(instruction).toContain('image');
+    // 75% 时仍会发收尾指令（不是重复发迭代提醒）
     expect(texts(llm.requests[3]!)).toContain(SOFT_LIMIT_INSTRUCTION);
   });
 

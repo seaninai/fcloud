@@ -125,6 +125,11 @@ export function templatePromptSection(preps: TemplatePrep[], taskType: string): 
       `3. 自检：\`node ${OFFICE_TOOL} render /workspace/dist/<文件名> /tmp/out\` 出页面图，\`view_image /tmp/out/page-1.png\` 和模板对照；`,
       `   \`node ${OFFICE_TOOL} compare ${same.path} /workspace/dist/<文件名>\` 会列出和模板不一致的格式、没填的空格。验收也会跑这个对比，没填的空格会退回重做。`,
       '   总结里只写你真的做了的事（比如没填的格子不要说填了）。',
+      // 3.24.1：线上一个 Word 模板任务跑满时限、最后只交了方案没写出文件：agent 一直在手写表格 XML，
+      // 没用 3.24 已有的 table / image 操作；用户说「继续」后它又把旧脚本接着改。
+      '4. **用掉一半时间预算之前，必须先在 `dist/` 产出一个能打开的版本**（在这个模板上 edit 出来的成品），再迭代改进：',
+      '   先按 outline 的编号把该填的填上、该插的表格 / 插图插上，生成一版交差，之后每轮在这个成品上改。',
+      '   **续做时如果上一轮的脚本是手写 XML，就弃用它**，改用 template.mjs 的操作（`setText` / `insertAfter` / `table` / `image` / `setCell`）重做。',
     );
     const sameAll = preps.filter((p) => p.kind === out);
     if (sameAll.length > 1) {

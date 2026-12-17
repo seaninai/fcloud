@@ -1131,7 +1131,7 @@ async function compare(tpl, out) {
     const df = (d) => [d.eastAsia, d.ascii, d.size].join('|');
     if (df(a.defaults) !== df(b.defaults)) add('blocking', `文档默认字体不同：模板「${fmtRun(a.defaults) || '默认'}」，成品「${fmtRun(b.defaults) || '默认'}」（多半是重新生成而不是在模板上改）`);
     const foreignFonts = [...b.fonts].filter((f) => !a.fonts.has(f));
-    if (foreignFonts.length) add('minor', `成品用了模板里没有的字体：${foreignFonts.slice(0, 6).join('、')}`);
+    if (foreignFonts.length) add('minor', `成品用了模板里没有的字体：${foreignFonts.slice(0, 6).join('、')}。用 template.mjs edit 的段落格式参数（font / size）或照抄模板段落的 like 改，不要自己写 / 改 XML`);
     // 模板里要填的空格：一个都没填 → blocking；部分没填 → 提示
     const [ma, mb] = [await docxModel(tpl), await docxModel(out)];
     const slots = docxFillSlots(ma);
@@ -1152,7 +1152,7 @@ async function compare(tpl, out) {
     }
     if (docxText(ma.body).replace(/\s/g, '') === docxText(mb.body).replace(/\s/g, '')) add('blocking', '成品的文字和模板完全一样，内容没有写进去');
     const foreignStyles = [...b.usedStyles].filter((s) => s && !a.styleIds.has(s));
-    if (foreignStyles.length) add('blocking', `成品用了模板里没有的段落样式：${foreignStyles.slice(0, 6).join('、')}`);
+    if (foreignStyles.length) add('blocking', `成品用了模板里没有的段落样式：${foreignStyles.slice(0, 6).join('、')}。用 template.mjs edit 的 insert / setText 重建这些段落（不写 style 就沿用 like 指向的模板段落样式，或从格式说明里挑一个已有的样式 id），不要手写 / 手改 XML 去造样式`);
   } else if (kt === 'pptx') {
     const a = await pptxModel(tpl);
     const b = await pptxModel(out);
