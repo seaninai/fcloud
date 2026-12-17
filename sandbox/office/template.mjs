@@ -519,6 +519,191 @@ function replaceInParagraphs(doc, paragraphs, find, replace) {
   return hits;
 }
 
+// ---------------------------------------------------------------- 3.24 新表格 / 插图
+// 以前 table 只能照抄模板里现成的表格（like），模板没有数据表时 agent 只好自己写脚本拼 XML，
+// 线上出现过列宽单位算错、整张表只有 1.2 cm 宽、文字一个字一行的成品；插图同理（没有 image 操作）。
+
+/** 正文宽（twips）：页面宽 - 左右页边距。 */
+function textWidthTwips(body) {
+  const sect = child(body, 'w:sectPr') ?? all(body, 'w:sectPr').at(-1);
+  const w = Number(attr(child(sect, 'w:pgSz'), 'w:w')) || 11906;
+  const mar = child(sect, 'w:pgMar');
+  const left = Number(attr(mar, 'w:left')) || 1800;
+  const right = Number(attr(mar, 'w:right')) || 1800;
+  return Math.max(2835, w - left - right);
+}
+
+/** 显示宽度：中日韩字符按 2，其它按 1。 */
+const displayWidth = (s) => [...String(s ?? '')].reduce((n, ch) => n + (/[⺀-鿿豈-﫿＀-￯]/.test(ch) ? 2 : 1), 0);
+
+/** 列宽：按每列最长内容分配，每列至少占 8%，总和 = 正文宽。spec.widths（相对比例）优先。 */
+function columnWidths(total, n, spec) {
+  let weights = Array.isArray(spec.widths) && spec.widths.length === n ? spec.widths.map((x) => Math.max(0.01, Number(x) || 1)) : null;
+  if (!weights) {
+    weights = Array.from({ length: n }, (_, c) => {
+      const cells = [spec.header?.[c], ...(spec.rows ?? []).map((r) => r[c])];
+      return Math.min(40, Math.max(4, ...cells.flatMap((v) => String(v ?? '').split('\n')).map(displayWidth)));
+    });
+  }
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let shares = weights.map((x) => Math.max(0.08, x / sum));
+  const norm = shares.reduce((a, b) => a + b, 0);
+  shares = shares.map((x) => x / norm);
+  const widths = shares.map((x) => Math.floor(total * x));
+  widths[n - 1] += total - widths.reduce((a, b) => a + b, 0);
+  return widths;
+}
+
+function plainParagraph(doc, text, { align = 'center', bold = false, size = 10.5, keepNext = false } = {}) {
+  const p = wEl(doc, 'w:p');
+  const pPr = wEl(doc, 'w:pPr');
+  if (keepNext) pPr.appendChild(wEl(doc, 'w:keepNext'));
+  pPr.appendChild(wEl(doc, 'w:spacing', { 'w:before': 0, 'w:after': 0, 'w:line': 300, 'w:lineRule': 'auto' }));
+  pPr.appendChild(wEl(doc, 'w:jc', { 'w:val': ALIGN[align] ?? 'center' }));
+  p.appendChild(pPr);
+  for (const [i, line] of String(text ?? '').split('\n').entries()) {
+    if (i > 0) { const br = wEl(doc, 'w:r'); br.appendChild(wEl(doc, 'w:br')); p.appendChild(br); }
+    p.appendChild(makeRun(doc, null, { text: line, bold, size }));
+  }
+  return p;
+}
+
+/** 新建一张占满正文宽的表格：单线框、表头加粗并在跨页时重复、单元格居中。 */
+function newTable(doc, body, spec) {
+  const n = Math.max(spec.header?.length ?? 0, ...(spec.rows ?? []).map((r) => r.length), 1);
+  const total = textWidthTwips(body);
+  const widths = columnWidths(total, n, spec);
+  const size = spec.size ?? 10.5;
+  const tbl = wEl(doc, 'w:tbl');
+  const tblPr = wEl(doc, 'w:tblPr');
+  tblPr.appendChild(wEl(doc, 'w:tblW', { 'w:w': total, 'w:type': 'dxa' }));
+  tblPr.appendChild(wEl(doc, 'w:jc', { 'w:val': 'center' }));
+  const borders = wEl(doc, 'w:tblBorders');
+  for (const side of ['w:top', 'w:left', 'w:bottom', 'w:right', 'w:insideH', 'w:insideV']) {
+    borders.appendChild(wEl(doc, side, { 'w:val': 'single', 'w:sz': 4, 'w:space': 0, 'w:color': '000000' }));
+  }
+  tblPr.appendChild(borders);
+  tblPr.appendChild(wEl(doc, 'w:tblLayout', { 'w:type': 'fixed' }));
+  const mar = wEl(doc, 'w:tblCellMar');
+  mar.appendChild(wEl(doc, 'w:left', { 'w:w': 85, 'w:type': 'dxa' }));
+  mar.appendChild(wEl(doc, 'w:right', { 'w:w': 85, 'w:type': 'dxa' }));
+  tblPr.appendChild(mar);
+  tbl.appendChild(tblPr);
+  const grid = wEl(doc, 'w:tblGrid');
+  for (const w of widths) grid.appendChild(wEl(doc, 'w:gridCol', { 'w:w': w }));
+  tbl.appendChild(grid);
+  const addRow = (cells, header) => {
+    const tr = wEl(doc, 'w:tr');
+    if (header) { const trPr = wEl(doc, 'w:trPr'); trPr.appendChild(wEl(doc, 'w:tblHeader')); tr.appendChild(trPr); }
+    for (let c = 0; c < n; c++) {
+      const tc = wEl(doc, 'w:tc');
+      const tcPr = wEl(doc, 'w:tcPr');
+      tcPr.appendChild(wEl(doc, 'w:tcW', { 'w:w': widths[c], 'w:type': 'dxa' }));
+      tcPr.appendChild(wEl(doc, 'w:vAlign', { 'w:val': 'center' }));
+      tc.appendChild(tcPr);
+      tc.appendChild(plainParagraph(doc, cells[c] ?? '', { align: spec.align ?? 'center', bold: header, size }));
+      tr.appendChild(tc);
+    }
+    tbl.appendChild(tr);
+  };
+  if (spec.header) addRow(spec.header, true);
+  for (const r of spec.rows ?? []) addRow(r, false);
+  return tbl;
+}
+
+/** PNG / JPEG 的像素尺寸。 */
+function imageSize(buf, ext) {
+  if (ext === 'png') {
+    if (buf.readUInt32BE(12) !== 0x49484452) fail('图片不是有效的 PNG');
+    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  }
+  for (let i = 2; i < buf.length - 9;) {
+    if (buf[i] !== 0xff) { i += 1; continue; }
+    const marker = buf[i + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: buf.readUInt16BE(i + 7), h: buf.readUInt16BE(i + 5) };
+    i += 2 + buf.readUInt16BE(i + 2);
+  }
+  fail('读不出 JPEG 图片的尺寸');
+}
+
+/** SVG → PNG：用沙箱里的 Chromium 按 2 倍分辨率截图（Word 对 SVG 的支持参差，统一转 PNG 最稳）。 */
+function svgToPng(svgPath) {
+  const svg = readFileSync(svgPath, 'utf8');
+  const num = (re) => Number((svg.match(re) ?? [])[1]) || 0;
+  const vb = (svg.match(/viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/) ?? []).slice(1).map(Number);
+  let w = num(/<svg[^>]*\swidth\s*=\s*["']([\d.]+)(?:px)?["']/) || vb[0] || 800;
+  let h = num(/<svg[^>]*\sheight\s*=\s*["']([\d.]+)(?:px)?["']/) || vb[1] || 600;
+  w = Math.round(w); h = Math.round(h);
+  const dir = join(tmpdir(), `fc-svg-${process.pid}-${Date.now()}`);
+  mkdirSync(dir, { recursive: true });
+  const html = join(dir, 'i.html');
+  writeFileSync(html, `<!doctype html><html><body style="margin:0;background:#fff"><img src="${'file://' + resolve(svgPath)}" style="display:block;width:${w}px;height:${h}px"></body></html>`);
+  const png = join(dir, 'i.png');
+  const chrome = process.env.CHROME_PATH || 'chromium';
+  execFileSync(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+    '--force-device-scale-factor=2', `--window-size=${w},${h}`, '--default-background-color=ffffffff', `--screenshot=${png}`, `file://${html}`],
+  { stdio: 'ignore', timeout: 60_000 });
+  if (!existsSync(png)) fail(`SVG 转 PNG 失败：${svgPath}`);
+  const buf = readFileSync(png);
+  rmSync(dir, { recursive: true, force: true });
+  return buf;
+}
+
+const DRAW_NS = {
+  wp: 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing',
+  a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+  pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture',
+  r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+};
+
+/** 把图片放进 docx 包（media + 关系 + 内容类型），返回插图段落。 */
+async function newImageParagraph(doc, m, spec, seq) {
+  if (!spec.path || !existsSync(spec.path)) fail(`image.path 不存在：${spec.path}`);
+  let ext = extname(spec.path).slice(1).toLowerCase();
+  let buf = ext === 'svg' ? svgToPng(spec.path) : readFileSync(spec.path);
+  if (ext === 'svg') ext = 'png';
+  if (ext === 'jpg') ext = 'jpeg';
+  if (!['png', 'jpeg'].includes(ext)) fail(`image 只支持 png / jpg / svg：${spec.path}`);
+  const { w, h } = imageSize(buf, ext);
+  const maxCm = textWidthTwips(m.body) / 567;
+  const widthCm = Math.min(maxCm, Number(spec.widthCm) || Math.min(maxCm, 15));
+  const cx = Math.round(widthCm * 360000);
+  const cy = Math.round(cx * (h / w));
+
+  const name = `fcimg${Date.now().toString(36)}${seq}.${ext}`;
+  m.zip.file(`word/media/${name}`, buf);
+  const relsPath = 'word/_rels/document.xml.rels';
+  const rels = await readPart(m.zip, relsPath);
+  const root = rels.documentElement;
+  const ids = new Set(all(rels, 'Relationship').map((r) => attr(r, 'Id')));
+  let rid = `rIdFc${seq}`; let k = seq;
+  while (ids.has(rid)) rid = `rIdFc${++k}x`;
+  const rel = rels.createElementNS(root.namespaceURI, 'Relationship');
+  rel.setAttribute('Id', rid);
+  rel.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image');
+  rel.setAttribute('Target', `media/${name}`);
+  root.appendChild(rel);
+  m.zip.file(relsPath, serialize(rels));
+  const ct = await readPart(m.zip, '[Content_Types].xml');
+  if (!all(ct, 'Default').some((d) => attr(d, 'Extension').toLowerCase() === ext)) {
+    const d = ct.createElementNS(ct.documentElement.namespaceURI, 'Default');
+    d.setAttribute('Extension', ext);
+    d.setAttribute('ContentType', `image/${ext}`);
+    ct.documentElement.insertBefore(d, ct.documentElement.firstChild);
+    m.zip.file('[Content_Types].xml', serialize(ct));
+  }
+  const docPrId = 9000 + seq + all(m.doc, 'wp:docPr').length;
+  const xml = `<w:p xmlns:w="${W_NS}" xmlns:wp="${DRAW_NS.wp}" xmlns:a="${DRAW_NS.a}" xmlns:pic="${DRAW_NS.pic}" xmlns:r="${DRAW_NS.r}">`
+    + `<w:pPr><w:keepNext/><w:spacing w:before="120" w:after="60"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing>`
+    + `<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${docPrId}" name="图片 ${docPrId}"/>`
+    + '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+    + `<a:graphic><a:graphicData uri="${DRAW_NS.pic}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${docPrId}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>`
+    + `<pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+    + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>`
+    + '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+  return doc.importNode(parseXml(xml).documentElement, true);
+}
+
 async function editDocx(tpl, ops, out) {
   const m = await docxModel(tpl);
   const { doc, body } = m;
@@ -552,11 +737,21 @@ async function editDocx(tpl, ops, out) {
         made.push(cloneParagraph(doc, like, item));
       }
       if (op.table) {
-        const tLike = original(op.table.like, 'table.like');
-        if (tLike.nodeName !== 'w:tbl') fail(`第 ${k + 1} 个操作：table.like=[${op.table.like}] 不是表格`);
-        const t = tLike.cloneNode(true);
-        fillTable(doc, t, op.table);
-        made.push(t);
+        if (op.table.caption) made.push(plainParagraph(doc, op.table.caption, { bold: true, keepNext: true }));
+        if (op.table.like === undefined) {
+          // 3.24：没有 like → 新建一张占满正文宽的表格（不要再自己拼 XML）
+          made.push(newTable(doc, body, op.table));
+        } else {
+          const tLike = original(op.table.like, 'table.like');
+          if (tLike.nodeName !== 'w:tbl') fail(`第 ${k + 1} 个操作：table.like=[${op.table.like}] 不是表格`);
+          const t = tLike.cloneNode(true);
+          fillTable(doc, t, op.table);
+          made.push(t);
+        }
+      }
+      for (const [j, img] of (Array.isArray(op.image) ? op.image : op.image ? [op.image] : []).entries()) {
+        made.push(await newImageParagraph(doc, m, img, k * 10 + j));
+        if (img.caption) made.push(plainParagraph(doc, img.caption, { size: img.captionSize ?? 10.5 }));
       }
       // 新块按顺序放在参照节点前面：insertBefore=锚点，insertAfter=锚点的下一个，append=sectPr（文末）
       const ref = name === 'insertBefore' ? anchor : name === 'append' ? sectPr : anchor.nextSibling;
@@ -1003,6 +1198,10 @@ const HOWTO = {
     '  - `{"op":"setText","at":5,"text":"新内容"}`：换掉一段文字，保留这段的样式和字体',
     '  - `{"op":"insertAfter","at":5,"like":6,"paragraphs":["第一段","第二段"]}`：在 [5] 后面插入段落，格式照抄 [6]',
     '  - `{"op":"insertAfter","at":8,"table":{"like":9,"header":["列1","列2"],"rows":[["a","b"]]}}`：照 [9] 的表格样式插一个新表',
+    '  - 模板里没有合适的数据表可照抄时**不写 like**：`{"op":"insertAfter","at":8,"table":{"caption":"表 1 结果对比","header":["方法","误差"],"rows":[["高斯消去","1.2e-15"]]}}`',
+    '    自动占满正文宽、单线框、表头加粗，列宽按内容分配（可加 `"widths":[2,1]` 指定比例、`"size":9` 指定字号）。',
+    '  - 插图：`{"op":"insertAfter","at":12,"image":{"path":"/workspace/fig1.png","widthCm":14,"caption":"图 1 误差曲线"}}`（png / jpg / svg，svg 会自动转成高清 png；',
+    '    宽度超过正文宽会自动缩小；多张图写成数组）。图先用脚本画好存成文件，**不要自己往 docx 里写 XML / 改 rels**。',
     '  - `{"op":"fillTable","at":9,"rows":[["a","b"],["c","d"]]}`：保留表头，按原来的数据行格式填数据',
     '  - `{"op":"setCell","at":9,"row":1,"col":2,"text":"…"}`、`{"op":"delete","from":10,"to":12}`、`{"op":"replaceAll","find":"{{姓名}}","replace":"张三"}`',
     '  - 段落可以写成 `{"runs":[{"text":"加粗部分","bold":true},{"text":"普通部分"}]}`',

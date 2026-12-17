@@ -113,6 +113,8 @@ export function templatePromptSection(preps: TemplatePrep[], taskType: string): 
       `2. **在模板原文件上改，不要从零生成**（这一条优先于前面「用 docx 库 / pptxgenjs / build.mjs 生成」的要求）：`,
       `   \`node ${OFFICE_TOOL} outline ${same.path}\` 看编号 → 写 ops.json → \`node ${OFFICE_TOOL} edit ${same.path} ops.json /workspace/dist/<文件名>\`。`,
       '   ops 的写法、段落格式参数（对齐、首行缩进、行距、字体字号）都在格式说明末尾，**不要读 template.mjs 源码，也不要自己写脚本改 XML**。',
+      // 3.24：线上实验报告的数据表和插图是 agent 自己写脚本拼的 XML，列宽单位算错，整张表只有 1.2 cm 宽
+      '   要加数据表格就用 `table`（模板里没有可照抄的数据表时**不写 like**，自动占满正文宽）；要插图就用 `image`（png / jpg / svg）。',
       '   格式说明里「需要填写的位置」列出了表格里每个要填的空格和现成的 setCell 写法：**先把它们全部填上**（用户给了的信息一定要填进去）。',
       '   xlsx 用 exceljs 读模板、填值、另存（同样在格式说明末尾）。这样样式表、页眉页脚、编号、母版、主题配色、列宽都原样保留，你只负责内容。',
       // 3.15.1：线上反馈——实验报告模板首页是表头表格 + 一行说明，后面是给手写留的空段和一个分页符。
