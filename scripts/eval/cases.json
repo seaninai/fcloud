@@ -1,0 +1,126 @@
+[
+  {
+    "id": "web-landing",
+    "category": "web",
+    "prompt": "做一个「手冲咖啡入门」的单页网站，包含：一句主标题、三张卡片介绍器具、一个可点的「开始冲泡」按钮（点一下弹出当前步骤）。全部用静态 HTML/CSS/JS，不要后端。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["手冲", "闷蒸"]
+    }
+  },
+  {
+    "id": "web-redesign-followup",
+    "category": "web",
+    "prompt": "做一个极简的个人主页：深色背景、居中一段自我介绍、三个外链按钮。",
+    "followUp": "把背景改成米白色，主标题换成一个更大的衬线字体，按钮改圆角。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["介绍"]
+    }
+  },
+  {
+    "id": "game-2048",
+    "category": "game",
+    "prompt": "做一个可以在手机浏览器里玩的 2048 小游戏，要有分数、滑动或方向键操作、游戏结束提示和重新开始按钮。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["2048", "分数"]
+    }
+  },
+  {
+    "id": "game-snake",
+    "category": "game",
+    "prompt": "做一个贪吃蛇小游戏，方向键控制，吃到食物身体变长，撞墙或撞到自己就结束，并显示当前得分。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["贪吃蛇", "得分"]
+    }
+  },
+  {
+    "id": "docx-from-attachment",
+    "category": "docx",
+    "prompt": "附件是一份季度工作汇报的样例（sample-report.docx）。请按它的章节结构写一份《2026 Q4 工作汇报》，补充「三、风险与对策」这一节，输出可下载的 Word 文档。",
+    "attachments": ["sample-report.docx"],
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "docx",
+      "keywords": ["工作汇报", "风险"]
+    }
+  },
+  {
+    "id": "pptx-pitch",
+    "category": "pptx",
+    "prompt": "做一个 6 页的产品推介 PPT：封面、痛点、方案、竞品对比、路线图、结尾行动号召。每页都要有标题。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "pptx",
+      "keywords": ["痛点", "路线图"]
+    }
+  },
+  {
+    "id": "xlsx-budget",
+    "category": "xlsx",
+    "prompt": "做一个家庭月度预算表 Excel：收入、固定支出、浮动支出三块，带合计公式，并把超出预算的行标红。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "xlsx",
+      "keywords": ["预算", "合计"]
+    }
+  },
+  {
+    "id": "xlsx-from-attachment",
+    "category": "xlsx",
+    "prompt": "附件 sample-sheet.xlsx 是一份三个月的开支表。请在它的基础上加一列「环比」并算出每月合计，输出新的 Excel 文件。",
+    "attachments": ["sample-sheet.xlsx"],
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "xlsx",
+      "keywords": []
+    }
+  },
+  {
+    "id": "report-chart",
+    "category": "report-chart",
+    "prompt": "做一个数据报告网页，用图表展示这组数据：一月 120、二月 98、三月 143、四月 176（单位：万）。要有标题、结论段落和至少一个柱状图。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["结论"]
+    }
+  },
+  {
+    "id": "chat-solve-math",
+    "category": "chat-answer",
+    "prompt": "解这道题：一个长方形长 8 厘米、宽 5 厘米，如果把长增加 2 厘米，面积增加多少平方厘米？直接算出答案并说明理由。",
+    "expect": {
+      "mustBuild": false,
+      "keywords": ["10"]
+    }
+  },
+  {
+    "id": "chat-explain-concept",
+    "category": "chat-answer",
+    "prompt": "用三句话解释什么是「幂等」，再举一个日常例子。不要做网页，我只要文字回答。",
+    "expect": {
+      "mustBuild": false,
+      "keywords": ["幂等"]
+    }
+  },
+  {
+    "id": "image-color-followup",
+    "category": "image-followup",
+    "prompt": "看看附件 sample-image.png 的主色是什么？只用文字回答颜色和大致色值。",
+    "attachments": ["sample-image.png"],
+    "followUp": "就用这个主色，做一个配色展示的小网页：一块大色块、旁边写色值和色名。",
+    "expect": {
+      "mustBuild": true,
+      "deliverableType": "site",
+      "keywords": ["色值"],
+      "firstMustBuild": false
+    }
+  }
+]

@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.25.0 — 2026-12-19
+
+### 中文
+- **Agent 评测对照脚本（`scripts/eval`）**：新增 12 道固定题库（建站、小游戏、Word/PPT/Excel、图表报告、看图追问与反例题）以及一键跑测和对比脚本（`run.mjs` / `compare.mjs`），在改动工具、提示词或上下文后可量化对比改前与改后的成功率、平均耗时、平均轮数、平均工具调用次数、平均 token 和需要「继续」的比例。
+- **单任务只读指标接口**：新增 `GET /api/tasks/:id/metrics`（仅限查询本人任务），返回轮数、工具调用次数、token、耗时及验收摘要。
+
+### English
+- **Agent evaluation & comparison harness (`scripts/eval`)**: added a 12-case benchmark suite (web, games, Word/PPT/Excel, chart report, image follow-up, and chat-only negative cases) plus runner and comparison scripts (`run.mjs` / `compare.mjs`) to measure before-vs-after success rate, average duration, model turns, tool calls, tokens, and auto-continue rate.
+- **Read-only task metrics endpoint**: added `GET /api/tasks/:id/metrics` (scoped to the authenticated owner) returning turns, tool calls, tokens, duration, and verification summary.
+
 ## 3.24.3 — 2026-12-18
 
 ### 中文

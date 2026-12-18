@@ -25,6 +25,9 @@ web/e2e/.runtime/
 # 重活令牌压测报告（scripts/stress/heavy-token.sh）
 .stress/
 
+# agent 评测结果（scripts/eval）：可能含任务 id / 成品链接，属于每次跑的产物，不进仓库
+/results/
+
 # 本地工具状态（安全扫描插件 / agent 自用），不是仓库内容
 .mimosa/
 web/dist-ssr/
