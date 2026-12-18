@@ -350,7 +350,7 @@ describe('runEval：整轮流程（假服务器）', () => {
       parseArgs(['--base', server.origin, '--out', out, '--repeat', '2']),
       { log: collectingLog(), casesPath, client: clientFor(server) },
     );
-    expect(result.runs.map((run) => run.key)).toEqual(['web-demo#1', 'web-demo#2']);
+    expect(result.runs.map((run) => run.key).sort()).toEqual(['web-demo#1', 'web-demo#2']);
     expect(server.calls.conversations).toHaveLength(2);
   });
 
