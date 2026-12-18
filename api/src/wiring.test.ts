@@ -371,6 +371,7 @@ describe('api 启动接线（#97）：buildServer 覆盖全部路由前缀', () 
       ['GET', '/api/conversations'], // conversations
       ['GET', '/api/tasks/01m90z7zq9c26v6p6h7pb3ctkv'], // conversations / progress
       ['GET', '/api/tasks/01m90z7zq9c26v6p6h7pb3ctkv/queue'], // queue-position
+      ['GET', '/api/tasks/01m90z7zq9c26v6p6h7pb3ctkv/metrics'], // task-metrics（评测脚本用）
       ['GET', '/api/tasks/01m90z7zq9c26v6p6h7pb3ctkv/events'], // progress（SSE）
       ['GET', '/api/turns/01m90z7zq9c26v6p6h7pb3ctkv/events'], // turn-events
       ['GET', '/api/memory'], // memory-routes
