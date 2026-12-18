@@ -1,6 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MISSING_LLM_CONFIG_INTERVAL_MS, shouldConsumeAfterReconnect, startInMode, startMissingLlmConfigReporter } from './startup.js';
+import { MISSING_LLM_CONFIG_INTERVAL_MS, REAP_MAX_INTERVAL_MS, reapIntervalFromConfig, shouldConsumeAfterReconnect, startInMode, startMissingLlmConfigReporter } from './startup.js';
 import { checkLlmConfig } from './config.js';
+
+describe('reapIntervalFromConfig（遗留沙箱回收周期）', () => {
+  it('默认配置（心跳 20s / 失主 2min）→ 20 秒扫一次（不再是 15 分钟）', () => {
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: 20_000, workerOwnerGoneMs: 120_000 })).toBe(20_000);
+  });
+
+  it('心跳配置大了也不能超过 30 秒上限', () => {
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: 120_000, workerOwnerGoneMs: 600_000 })).toBe(REAP_MAX_INTERVAL_MS);
+  });
+
+  it('失主阈值比分心跳还小时取它（扫得比阈值慢等于多一个中间状态）', () => {
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: 20_000, workerOwnerGoneMs: 5_000 })).toBe(5_000);
+  });
+
+  it('非法值 / 缺值不参与（否则会变成忙循环或永不扫描）', () => {
+    expect(reapIntervalFromConfig({})).toBe(REAP_MAX_INTERVAL_MS);
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: 0, workerOwnerGoneMs: -1 })).toBe(REAP_MAX_INTERVAL_MS);
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: Number.NaN, workerOwnerGoneMs: Number.POSITIVE_INFINITY })).toBe(REAP_MAX_INTERVAL_MS);
+  });
+
+  it('下限 1 秒（防配成 0 变成忙循环）', () => {
+    expect(reapIntervalFromConfig({ workerHeartbeatMs: 100, workerOwnerGoneMs: 200 })).toBe(1_000);
+  });
+});
 
 describe('checkLlmConfig', () => {
   it('两项都缺时同时列出', () => {

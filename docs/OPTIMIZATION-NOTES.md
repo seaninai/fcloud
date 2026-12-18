@@ -1516,14 +1516,133 @@ CLOSED（正常）──致命错误──▶ OPEN（冷却期：新任务原样
 
 ---
 
-## 学习路线：这些优化对应的通用方法
+## 31. 一条消息超时，整个 worker 陪葬（3.24.4）
+
+**现象**
+- 一个任务在「等沙箱容量（最多 30 分钟）+ 运行」上耗得太久，超过 30 分钟没有 ack，RabbitMQ 直接关掉了整个 channel（`PRECONDITION_FAILED: delivery acknowledgement timed out`），这个 channel 上**所有**未 ack 的消息一起被退回。
+- worker 的 `abortAll` 把「channel 断了」当成「什么都坏了」：channel 一断就中止进程内所有进行中的任务、连同沙箱一起销毁。于是**一个任务超时，同一个 worker 上的任务全部陪葬**，用户看到几个毫不相干的任务在同一刻失败。
+- 被退回的消息重投后，新沙箱和旧沙箱同名（`sbx-<taskId>`），旧沙箱晚到的异步 destroy 把**新**沙箱也删掉了。k8s 事件里看得到：新 Pod 创建 4 秒后就被 Killing。
+- 新任务的 agent 不知道沙箱已经没了，十几分钟反复 exec，每次都拿到「exec 连接失败：Received network error or non-101 status code」，模型把这当成普通的命令报错，一直换命令重试。
+
+**排查**
+- broker 日志：`PRECONDITION_FAILED - delivery acknowledgement timed out`，紧接着同一个 channel 上的另外几条消息也被退回。查 `consumer_timeout`，是默认的 30 分钟——而容量等待上限本来就写的是 30 分钟，任务光是排队就把这份预算用光了，再跑起来必然超时。
+- worker 日志：channel 报错之后 `abortAll` 立刻执行，进程内所有 run 一起 abort、所有沙箱一起 destroy。几个不相关的任务在同一秒失败，这是「连坐」的直接证据。
+- 重投的那一次：k8s 事件显示新 `sbx-<taskId>` Pod 创建 4 秒后被杀，删除方是旧尝试收尾时的异步 destroy——名字一样、uid 没校验，它删的是别人的 Pod。
+- 新任务这边：agent 的 exec 日志里几十次 `Received network error or non-101 status code`，中间还夹着写文件这类会成功的操作，所以模型一直没意识到「沙箱没了」，只会不停地换命令试。
+
+**根因**
+
+| 问题 | 根因 |
+|---|---|
+| 一个任务超时，整个 worker 陪葬 | 外层保底（broker 的 ack 超时）比内层预算（容量等待 + 任务时长）短，到点就必然误杀；而 worker 又把「channel 断了」当成「任务卡死」 |
+| 断线杀死正在执行的任务 | 断线和任务卡死是两件事，却被同一个 `abortAll` 处理：broker 的断线语义去决定了沙箱生死 |
+| 新沙箱被旧 destroy 删掉 | 沙箱名只由 taskId 决定，重试建出来的 Pod 和上一次同名；`destroy()` 不带 uid precondition，晚到的删除能命中别人的 Pod |
+| agent 十几分钟不知道沙箱没了 | exec 的连接失败被当普通工具错误回给模型，模型拿不到「沙箱失联」这个信号，只能无限重试 |
+| 多 worker 可能重复接管 | 进程内没有「这个任务正在我这里跑」的登记，`tasks` 上也没有心跳列 |
+
+**修复**
+1. **MQ 的 ack 超时调到 2 小时**（`charts/fcloud/values.yaml` 的 `rabbitmq.consumerTimeoutMs`，默认 `7200000`），只当最后一道保底。注释里写清「必须大于容量等待上限 + 看门狗上限」：30 分钟等待 + 65 分钟看门狗（15 × (1 + 2 轮修复) + 20 分钟余量）= 95 分钟，2 小时盖得住；rabbitmq StatefulSet 加 configmap checksum 注解，配置改了会滚动生效（否则 `conf.d` 只在启动时读，upgrade 后新值不生效）。
+2. **channel / 连接断开不再连坐**：不中止正在执行的任务，只停止领新消息、重连。任务结束时若原 delivery 已失效（channel 已关闭）就不 ack，状态照常写库；broker 重投过来的那条由 lifecycle 第一步的「终态直接 ack 跳过」吃掉。**只有 worker 进程真要退出（SIGTERM / 优雅退出）时才中止全部任务。**
+3. **重投不重做**：重投消息到达时如果该任务正在本进程运行（进程内 `Map<taskId, run>` 登记），不接管重做，把新 delivery 挂到正在运行的那次上，运行结束后 ack 新 delivery。**多 worker 防重**靠 `tasks.heartbeat_at` 租约：运行中每 30 秒更新，重投接管（`redelivered` 且状态还是 `running`）只在 heartbeat 超过 2 分钟没更新时才允许。
+4. **单任务看门狗**：每个任务一个计时器，运行超过 `maxDurationMs × (1 + 修复轮上限) + 20 分钟`（普通类型修复轮上限 2，`slides` 是 1；默认 15 × 3 + 20 = 65 分钟）仍未结束，只中止这一个任务、只销毁它自己的沙箱，按现有失败 / 重试流程走（先尝试保存检查点、重试消息带 `resume`），其他任务不受影响。
+   两个关键细节：**计时从沙箱建好之后才开始**（等容量最多 30 分钟不算执行时间，算进去会把还在排队的任务当成「跑太久」杀掉）；**看门狗用自己的中止信号**（不能复用用户取消的 `cancelCtl`，否则任务会被写成「已取消」而不是失败 / 重试），agent 返回 `stopReason='watchdog'`，用户看到的文案是「任务运行时间过长，已中止」。
+5. **沙箱名带尝试次数**：`sbx-<taskId>-a<attempt>`（k8s 名字 ≤ 63）；`destroy()` 带 `DeleteOptions.preconditions.uid`（创建时记下 uid），uid 对不上就不删。晚到的异步 destroy 再也删不到新沙箱。
+6. **沙箱失联立刻发现**：k8s exec 遇到连接失败（非 101 / 网络错误）时查一次 Pod 状态，Pod 不存在 / 正在删除 / 不是 `Running` → 抛 `SandboxLostError`，不再当普通工具错误回给模型。agent loop 收到就立即结束本次执行，lifecycle 按可重试错误从最近一次 S3 检查点重试（沙箱没了就不再尝试在里面存检查点）。保险：同一任务连续 3 次工具调用都是 exec 连接失败，也按失联处理。
+7. **用户点「停止」时先存档**：取消时先尝试保存一次检查点（最多等 15 秒，超时或失败就跳过）再销毁沙箱，这样「继续」能从停止那一刻接着做。为此：存档的 promise 存进变量，收尾销毁之前先等它（它有 15 秒上限，不会把沙箱赖住）；取消 watcher 与收尾共用同一个 `destroyOnce()`，同一次执行只销毁一次。
+
+**效果**
+
+| | 之前 | 之后 |
+|---|---|---|
+| 任务隔离（一个超时是否连坐） | 一个任务 ack 超时，同 worker 上所有进行中的任务一起中止、沙箱一起销毁 | 断线不中止任务；超时交给按任务计时的看门狗，只中止那一个 |
+| 断线时的任务结局 | channel 一断就 abort，做了一半的活全丢 | 继续跑；结束时 delivery 已失效就不 ack、状态照常落库，重投回来被「终态跳过」消化 |
+| 沙箱名字冲突 | 重投的新沙箱和旧沙箱同名 `sbx-<taskId>`，旧尝试晚到的 destroy 把新 Pod 删掉（创建 4 秒后被 Killing） | `sbx-<taskId>-a<attempt>` + uid precondition，uid 对不上不删 |
+| 沙箱失联发现时间 | agent 十几分钟反复 exec 报「exec 连接失败」，始终以为沙箱还在 | 第一次 exec 连接失败就查 Pod 状态 → `SandboxLostError` → 立即结束并从最近检查点重试（保险：连续 3 次连接失败也按失联） |
+| 用户点停止后「继续」的起点 | 最多丢 3 分钟（只有每 3 分钟一次的定期检查点） | 从停止那一刻接着做（取消时先最多等 15 秒存一次检查点） |
+| MQ ack 超时 | 默认 30 分钟，等于容量等待上限，任务一跑就超 | 2 小时（`consumerTimeoutMs` = 7200000），只当最后一道保底 |
+| 多 worker 防重 | 没有租约，靠「谁先领到消息」 | `heartbeat_at` 每 30 秒更新，重投接管只在 2 分钟没更新时才允许；本进程正在跑就把新 delivery 挂上去、结束后 ack |
+
+**经验**
+- **外层保底必须比内层长**：MQ 的 ack 超时是外层，「容量等待 + 任务时长」是内层。外层短于内层就必然误杀，而且杀的还是本来会成功的任务。凡是「兜底超时」都要和它保护的最大预算对一遍。
+- **连接断了和任务卡死是两回事**：断线只该停止领新任务、重连，不该杀正在执行的任务。只有进程真的要退出（SIGTERM / 优雅退出）才中止全部。
+- **MQ 管 worker、worker 管沙箱**：别让 broker 的断线语义去决定沙箱生死。谁的资源谁负责生命周期，跨层复用同一个「中止」动作迟早出连坐。
+- **超时只杀超时的那一个**：看门狗按任务计时，不是全局 abort；再配上租约（lease / heartbeat）和沙箱名里的 attempt + uid 前置条件，多 worker、重复投递、晚到的异步删除才不会互相踩。
+
+---
+
+## 33. 重活令牌的四个漏洞（3.24.5）
+
+**现象**
+- 沙箱内存是超卖的：14 个沙箱的上限加起来 9GB，机器只有 4GB。重活令牌（共 6 份，按权重扣）就是防止大家同时到达内存高峰的闸门。
+- 但闸门有四个漏洞，线上分别表现为：
+  1. 拿不到令牌 120 秒后「降级照跑」，高峰时内存在此被顶穿；
+  2. 等令牌的时间算进任务 15 分钟预算，重活还没开始干就到点了；
+  3. 续约失败后不再续，60 秒后租约被收回，但沙箱里的重活还在跑 —— 同一份内存被用了两次；
+  4. worker 崩溃后沙箱里的渲染继续跑，要等遗留沙箱定时清理（30 分钟）才被删。
+
+**排查**
+- 漏洞 1：读 `heavy-gate.ts` 的 `acquire`，拿不到就 `log('令牌未取得，本次照旧执行')` 并 `return null`；`ops.ts` 里还有一层「acquire 抛错 → release = null → 照旧执行」的兼容处理。两处合起来就是后门。
+- 漏洞 2：`loop.ts` 的 `deadlineAt = startedAt + maxDurationMs`，纯墙钟；而 `withOp` 等令牌发生在 agent 干活**中途**，等待直接吃点预算。没有任何「暂停计时」的机制。
+- 漏洞 3：`makeLease().schedule()` 里写着「没续上就不再排：令牌已被回收」——续不上就不管了，而 `fn` 还在跑。另外重活命令没有 `setsid`，中止时只是 `kubectl exec` 断开，**远端进程不死**。
+- 漏洞 4：`reapStale()` 只看 `phase` 与存活时长，Pod 上没有任何「谁创建的」标记。
+
+**根因**
+- 「令牌代表内存」这件事没有被当回事：它被当成「优化」，所以拿不到就算、续不上就算。于是账（Redis 里的租约）和实物（沙箱里占的内存）各算各的。
+- 「等待」与「干活」共用同一个时间预算，而等待发生在中途 —— 内层预算没有为外层的排队留出位置。
+- 中止一个重活只中止了「等待」，没有中止「进程」：`kubectl exec` 断开不会杀远端进程，这个事实在代码里没被处理。
+- 遗留资源的回收依据是「活了多久」，而不是「还有没有人在管它」。
+
+**修复**
+- **漏洞 1：删掉放行后门**
+  - 拿不到令牌就一直排队；排队总上限 `HEAVY_MAX_QUEUE_MS`（默认 10 分钟）到了就抛 `HeavyBusyError`，这一步**不执行**。
+  - 存储层报错也按「拿不准就不放行」处理（同样排队），不再 catch 成降级。
+  - lifecycle 把 `HeavyBusyError` 当可重试错误：存检查点 → `requeueTask` → `publishRetry({ attempt: n+1, resume: true })`；超重试上限写 failed，文案「服务器繁忙，已保存进度，稍后自动重试」。
+  - 取值依据：单轮任务上限 15 分钟，排队 10 分钟后还剩约 5 分钟真干活。
+- **漏洞 2：暂停时钟**
+  - 新增 `queue/pause-clock.ts`：`pause()` / `resume()` / `pausedMs()` / `elapsedSince()`，可重入（计数），按任务创建。
+  - lifecycle 造一份，**同时**交给 `createOpsRecorder` 与 `runAgent`（不用全局变量：同进程里多任务会互相污染）。
+  - `withOp` 在 `acquire` 前后 `pause()` / `resume()`；`runAgent` 的 `deadlineAt`、40%/75% 时间提醒、单任务看门狗全部改成按「有效已用 = 墙钟 − 累计暂停」判断。
+  - 不传时钟时 `pausedMs()` 恒为 0，行为与接入前一字不差（老调用方与单测不用改）。
+- **漏洞 3：续约失败也要对账**
+  - `makeLease` 加 `renewOrLose()`：续约失败 → 立刻重试 3 次（间隔 2 秒）→ 仍失败就用同样权重重新申请一次（不排队）→ 再失败就 `onLost()`。
+  - `withOp` 收到 `onLost` 后中止这一步：新增 `sandbox/process-group.ts` —— 重活命令用 `setsid` 起新进程组、把 pgid 写进 `/tmp/heavy-<opId>.pgid`；中止时 `kill -TERM -<pgid>`，5 秒后还在就 `kill -KILL`。pgid 必须校验成 >1 的整数（`kill -1` 会杀光沙箱）。
+  - 向 agent 返回：「服务器内存繁忙，这一步被中止，请稍后重试这一步」。
+  - 新增告警规则 g：某个租约被连续续约超过 `HEAVY_HOLD_ALERT_MS`（默认 15 分钟）就告警，带 taskId / kind / 已占时长。
+- **漏洞 4：按「主人还活着吗」回收**
+  - worker 启动生成 `workerId`，每 20 秒写两个键：`worker:heartbeat:<id>`（TTL 60 秒）与 `worker:lastbeat:<id>`（值 = 时间戳，TTL 5 分钟）。
+  - 建沙箱时贴 label `fcloud.dev/worker=<workerId>`。
+  - reap loop 多一道判断：Pod 带 worker label，且 owner 心跳键已消失超过 `WORKER_OWNER_GONE_MS`（2 分钟）→ 删掉这个 Pod，**删除带 uid precondition**。
+  - 原来的存活时长判断**保留**作为最后一道保险；没 label 的老 Pod 只走它。
+  - worker 重启后 workerId 会变 → 旧沙箱被判为孤儿提前回收，那些任务由 broker 重投、在新沙箱里接管，这是预期行为。
+
+**结果**
+
+| | 之前 | 之后 |
+|---|---|---|
+| 拿不到令牌 | 120 秒后降级照跑（高峰时内存被顶穿） | 排队最多 10 分钟；超限抛 `HeavyBusyError`，存检查点重排（不放行） |
+| 存储层报错 | catch 成降级照跑 | 按「拿不准」处理，继续排队 |
+| 等令牌的时间 | 算进 15 分钟任务预算 | 暂停时钟：deadline / 提醒 / 看门狗全部顺延（排队 3 分钟 → 截止时间 +3 分钟） |
+| 续约失败 | 只记一条日志，租约 60 秒后被收回、重活还在跑 | 重试 3 次 → 重新申请 → 仍失败则 kill 进程组并中止这一步 |
+| 中止一个重活的粒度 | 只断开 exec（远端进程还在） | `setsid` 进程组 + `kill -TERM` → 5 秒 → `kill -KILL` |
+| 持有过久 | 无感知 | 规则 g 告警（taskId / kind / 已占时长） |
+| worker 崩溃后的遗留沙箱 | 等 30 分钟存活时长阈值 | owner 心跳消失超 2 分钟后即回收（带 uid precondition）；老 Pod 仍走时长阈值 |
+| 测试 | — | worker 新增 5 个测试文件（33 个用例），另改 8 处旧断言（降级 → 不放行） |
+
+**经验**
+- **「放行后门」会让闸门形同虚设**：只要有一条路径在拿不到额度时照旧执行，高峰时大家都会走那条路径。闸门的价值在于「拿不到就真的不执行」，而不是「尽量执行」。
+- **令牌代表内存，账和实物必须对得上**：租约（账）被收回时，沙箱里的进程（实物）必须同时停下。只记一条日志不算对账 —— 账上少了 1 份、实物上还占着，等于同一份内存卖两次。
+- **进程要能被真正杀掉**：`kubectl exec` 断开不会杀远端进程，所以要 `setsid` 建进程组、用 pgid 杀整个组。中止的粒度必须到进程，而不是到「等待」。
+- **遗留资源要按「主人还活着吗」回收**，而不只看存活时长：活多久不能说明还有没有人管它。心跳 + owner label 才是「收尸」的正确依据。
 
 | 这里做的事 | 行业里的叫法 |
 |---|---|
 | 先装监控、再优化 | Observability first / USE 方法（Utilization 利用率、Saturation 饱和度、Errors 错误） |
 | 逐秒画像、找峰值出在哪 | Profiling / 容量规划（capacity planning） |
 | 按内存给重活分份额 | 加权信号量（weighted semaphore）/ 准入控制（admission control） |
-| 拿不到令牌就降级照跑 | 优雅降级（graceful degradation） |
+| 拿不到令牌就排队、超限就存检查点重排（不再降级照跑） | 严格准入控制（fail-closed admission）/ 检查点与恢复（checkpoint/restore） |
+| 等额度的时间不算进任务预算 | 暂停计时（pausable clock/计时器）/ 截止期限分层 |
+| 额度被收回时杀掉进程组 | 进程组与信号升级（process groups, TERM→KILL）/ 账实对账 |
+| 遗留资源按主人心跳回收 | 租约与心跳（lease & heartbeat）/ 孤儿回收（orphan detection） |
 | request 低、limit 高 | 资源超卖（overcommit），k8s 的 Burstable QoS |
 | 先开开关不动配额，再压测放量 | 渐进式发布（progressive rollout） |
 | 外部接口有并发上限，就在自己这边排队 | 客户端限流（client-side throttling）/ 分布式信号量 |
@@ -1550,3 +1669,4 @@ CLOSED（正常）──致命错误──▶ OPEN（冷却期：新任务原样
 | 沙箱补 Python 运行时：apt 装不引 pip、全局字体配置 + 缓存目录、构建时断言 import 与中文渲染；提示词里去掉与镜像相反的说法 | 可复现的运行时（reproducible runtime, PEP 668）/ 构建期断言（build-time assertions）/ 提示词与事实一致（prompt matches environment）/ 依赖体积 vs 运行时占用分开评估 |
 | 验收提示写「下一步用哪个工具」而不是「怎么手改」；过半时间前必须先交一版；用户说「继续」而模型只回文字时强制调用工具 | 可执行的错误信息（actionable errors）/ 工具可供性（tool affordance）/ 增量交付 / 检查点与恢复（三层存档）/ 言行一致校验 |
 | 解题 / 答作业直接回答、只有明确要文件才动手；追问时自动带上最近一条消息里的图片（窗口 + 张数上限） | 意图识别的正反规则 / 多模态上下文的携带策略（窗口 + 上限）/ token 预算 |
+| 外层保底（MQ ack 超时）调到长于内层（容量等待 + 任务时长）、断线只停止领新消息不中止任务、按任务计时的看门狗 + `heartbeat_at` 租约、沙箱名带 attempt 且删除带 uid 前置条件 | 分层截止期限（外层超时必须大于内层预算）/ 断线与失败分离（disconnect ≠ failure）/ 租约与心跳（lease & heartbeat）/ 按粒度设最后期限（per-task watchdog）/ 带前置条件的删除（conditional delete / compare-and-delete） |

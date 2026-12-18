@@ -4,7 +4,7 @@
 //   - `HEAVY_TOKEN_ENABLED=false`（默认）→ 返回 undefined，lifecycle 完全跳过闸门，
 //     **线上行为与接入前一字不差**；
 //   - 打开 → 返回一个基于 Redis 加权信号量的闸门：只拦 verify_browser / verify_document /
-//     render_video，别的 kind 直接放行；拿不到令牌就返回 null（withOp 会照旧执行）。
+//     render_video，别的 kind 直接放行；拿不到令牌就排到上限后抛 HeavyBusyError（**不再降级执行**）。
 //
 // 注意：这一版是「先接入、不上线」的框架。打开开关之前要先确认：
 //   1. Redis 里 heavy:* 几个键没人手工改过；
@@ -26,8 +26,10 @@ export interface HeavyTokenConfig {
   leaseMs: number;
   /** 心跳间隔（毫秒）。 */
   heartbeatMs: number;
-  /** 排队等令牌的上限（毫秒）。拿到不到就降级执行。 */
+  /** 排队等令牌的上限（毫秒）。**拿不到就抛 HeavyBusyError，绝不放行**。 */
   acquireTimeoutMs: number;
+  /** 排队总上限（毫秒）；与 acquireTimeoutMs 同义（新名字）。 */
+  maxQueueMs?: number;
   /** 排队轮询间隔（毫秒，默认 250）。压测 / 联调可调小。 */
   pollMs: number;
   /** 排队者存活键有效期（毫秒，默认 30s）。worker 被 kill -9 后靠它清掉僵尸队首。 */
@@ -54,7 +56,9 @@ export function heavyGateFromConfig(
     weights: config.weights as HeavyTokenOptions['weights'],
     leaseMs: config.leaseMs,
     heartbeatMs: config.heartbeatMs,
-    acquireTimeoutMs: config.acquireTimeoutMs,
+    // 2026-12：以前的「拿不到就放行」后门已删除。现在超限就抛 HeavyBusyError，
+    // 由 lifecycle 存检查点后重排（宁可晚一点，不能超卖内存）。
+    maxQueueMs: config.maxQueueMs ?? config.acquireTimeoutMs,
     pollMs: config.pollMs,
     queueAliveMs: config.queueAliveMs,
     log,
@@ -63,15 +67,11 @@ export function heavyGateFromConfig(
   return {
     tokens,
     isHeavy: (kind) => isHeavyKind(kind),
-    async acquire(kind) {
+    async acquire(kind, acquireOpts) {
       // isHeavyKind 与 HeavyKind 的集合一致；这里再判一次是为了类型安全
       if (!isHeavyKind(kind)) return null;
-      const lease = await tokens.acquire(kind);
-      if (!lease) {
-        // 拿不到（超时 / Redis 挂了）：返回 null，withOp 会照旧执行 —— 降级优先于卡任务
-        log(`重活令牌未取得（${kind}），本次照旧执行`);
-        return null;
-      }
+      // 拿不到（排队超限 / Redis 挂了）：**抛 HeavyBusyError**，不再降级执行。
+      const lease = await tokens.acquire(kind, acquireOpts);
       return async () => {
         await lease.release();
       };

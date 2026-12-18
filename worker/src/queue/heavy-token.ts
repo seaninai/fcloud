@@ -22,9 +22,14 @@
 //      （finally 不会执行、条目永远留在队首）会让它需要的份额被永久预留，后面的请求全部等满超时。
 //   5. **队首在 Lua 里读**（审查意见 3）：队首的 id 与权重都在 Lua 内取，调用方不再传 headWeight，
 //      多副本口径一致、也不会出现「读到队首之后队首变了」的窗口。
+//   6. **排队可取消**（审查阻塞项 7）：`acquire(kind, { signal })` 的退避 sleep 与 abort 竞速，
+//      abort 立刻抛 `HeavyCanceledError`（不是 `HeavyBusyError`，上层据此当「任务被取消」而不是
+//      「服务器忙」去重排），并在 finally 里主动 dequeue 自己那条（不等存活键过期）。
 //
-// **所有失败都按「拿不到」处理，绝不抛**：调用方拿 null 时照旧执行（降级），
-// 最坏情况等于开关关闭（行为与今天完全一样）。
+// **拿不到就抛，绝不降级放行**（2026-12 已删掉「拿不到就返回 null、调用方照旧执行」的后门）：
+//   - 排队到上限仍没拿到 → `HeavyBusyError`（服务器忙 → 上层存检查点后重排）；
+//   - 排队（含退避 sleep）期间被 AbortSignal 取消 → `HeavyCanceledError`（任务被取消 / worker 退出）；
+//   - 已经干到一半、令牌被彻底收回 → `HeavyAbortedError`（中止这一步，由 agent 决定后续）。
 
 /**
  * 各 kind 的默认权重（issue 第 1 条：截图 1 / PDF 1 / 视频 3）。
@@ -51,8 +56,107 @@ export const DEFAULT_HEAVY_TOKENS_TOTAL = 3;
 export const DEFAULT_HEAVY_LEASE_MS = 60_000;
 /** 默认心跳间隔：约租约的 1/3，留两次容错。 */
 export const DEFAULT_HEAVY_HEARTBEAT_MS = 20_000;
-/** 默认排队上限：等这么久还拿不到就放弃（由调用方决定要不要照旧跑）。 */
-export const DEFAULT_HEAVY_ACQUIRE_TIMEOUT_MS = 120_000;
+/** 默认排队上限：等这么久还拿不到就抛 HeavyBusyError（由 lifecycle 存检查点后重试）。
+ *
+ * 2026-12：以前这里是「等 HEAVY_ACQUIRE_TIMEOUT_MS 拿不到就返回 null，调用方照旧执行」——
+ * 等于高峰期额度满了还往里挤，闸门形同虚设。现在除了租约到期自动回收（见第 3 条的告警），
+ * 不再有任何「放行」后门。
+ *
+ * 取 10 分钟：单轮任务时长上限是 15 分钟，排队 10 分钟之后还剩约 5 分钟真干活；
+ * 再久就宁可存检查点重排一次，比“卡在排队里把预算耗光”划算。
+ */
+export const DEFAULT_HEAVY_MAX_QUEUE_MS = 10 * 60_000;
+/** 默认排队超时（兼容旧名：排队上限就是这个值）。 */
+export const DEFAULT_HEAVY_ACQUIRE_TIMEOUT_MS = DEFAULT_HEAVY_MAX_QUEUE_MS;
+/** 续约失败后立刻重试几次（间隔 DEFAULT_HEAVY_RENEW_RETRY_GAP_MS）。 */
+export const DEFAULT_HEAVY_RENEW_RETRY_TIMES = 3;
+/** 续约重试间隔。 */
+export const DEFAULT_HEAVY_RENEW_RETRY_GAP_MS = 2_000;
+/**
+ * 持有超过这么久告警（默认 15 分钟）：说明这个重活可能卡住了。
+ *
+ * 依据：一个重活正常最长的就是视频渲染 10 分钟上限，15 分钟还没结束基本就是卡死。
+ */
+export const DEFAULT_HEAVY_HOLD_ALERT_MS = 15 * 60_000;
+
+/**
+ * 排队到上限仍拿不到令牌（服务器内存繁忙）。
+ *
+ * **这是可重试错误**：调用方（lifecycle）必须存检查点、带 resume 进 retry、attempt 加一；
+ * 超过重试上限写 failed，文案「服务器繁忙，已保存进度，稍后自动重试」。
+ */
+export class HeavyBusyError extends Error {
+  readonly kind: string;
+  /** 排队了多久（毫秒）。 */
+  readonly waitedMs: number;
+  /** 当时队列里还有几个在等（观测用）。 */
+  readonly queued: number;
+
+  constructor(input: { kind: string; waitedMs: number; queued?: number }) {
+    super(
+      `服务器内存繁忙：重活 ${input.kind} 排队 ${Math.round(input.waitedMs / 1000)} 秒仍未拿到额度，已放弃这一步`,
+    );
+    this.name = 'HeavyBusyError';
+    this.kind = input.kind;
+    this.waitedMs = input.waitedMs;
+    this.queued = input.queued ?? 0;
+  }
+}
+
+/**
+ * 续约失败、重新申请也没拿到 → 这一步被中止（进程组已 kill）。
+ *
+ * 与 HeavyBusyError 的区别：
+ *   - HeavyBusyError = **还没开始干**（排队就超限）→ 任务存检查点重排；
+ *   - HeavyAbortedError = **干到一半令牌被收回**→ 中止这一步，但不一定重排整个任务
+ *     （agent 会看到「请稍后重试这一步」，由它自己决定下一步）。
+ */
+export class HeavyAbortedError extends Error {
+  constructor() {
+    super('服务器内存繁忙，这一步被中止，请稍后重试这一步');
+    this.name = 'HeavyAbortedError';
+  }
+}
+
+/**
+ * 排队（或刚拿到令牌的那一刻）被 AbortSignal 取消：任务被取消 / worker 正在退出。
+ *
+ * 与另外两个错误的区别（上层靠它决定下一步，不能混）：
+ *   - `HeavyBusyError` = **服务器忙**（排队到上限）→ 可重试：存检查点、带 resume 重排、attempt +1；
+ *   - `HeavyCanceledError` = **任务被取消了**（signal abort）→ **不要重排**，直接按取消收尾；
+ *   - `HeavyAbortedError` = **已经干到一半**令牌被彻底收回 → 中止这一步（kill 进程组），
+ *     由 agent 决定下一步。
+ *
+ * 为什么必须分开：把「取消」当成「忙」会让已经取消的任务又被重排、白跑一遍；
+ * 反过来把「忙」当成「取消」会让本该重试的任务被误判成取消。
+ */
+export class HeavyCanceledError extends Error {
+  readonly kind: string;
+  /** 已经排队多久（毫秒）；0 = 还没进队列就被取消。 */
+  readonly waitedMs: number;
+
+  constructor(input: { kind: string; waitedMs?: number }) {
+    super(
+      `重活 ${input.kind} 排队时任务被取消，不再等待令牌` +
+        (input.waitedMs ? `（已排队 ${Math.round(input.waitedMs / 1000)} 秒）` : ''),
+    );
+    this.name = 'HeavyCanceledError';
+    this.kind = input.kind;
+    this.waitedMs = Math.max(0, input.waitedMs ?? 0);
+  }
+}
+
+/**
+ * 判断一个错误是不是「排队时任务被取消」。
+ *
+ * 上层（lifecycle / ops）用它把「取消」与「服务器忙」分开：取消 → 直接按取消收尾（不重排）；
+ * 忙 → 存检查点后重试。用函数而不是到处写 `instanceof`：错误跨界（序列化 / 另一份模块实例）时
+ * 只有 name 还靠得住，这里两者都接受。
+ */
+export function isHeavyCanceledError(e: unknown): e is HeavyCanceledError {
+  return e instanceof HeavyCanceledError || (e instanceof Error && e.name === 'HeavyCanceledError');
+}
+
 /** 排队时重新尝试的间隔。 */
 export const DEFAULT_HEAVY_POLL_MS = 250;
 /**
@@ -98,8 +202,19 @@ export interface HeavyTokenOptions {
   leaseMs?: number;
   /** 心跳间隔（毫秒）。 */
   heartbeatMs?: number;
-  /** 排队等令牌的上限（毫秒）。 */
+  /** 排队等令牌的上限（毫秒）；超过就抛 HeavyBusyError（不放行）。 */
   acquireTimeoutMs?: number;
+  /** 排队总上限（毫秒）；acquireTimeoutMs 的别名（新名字，语义更清楚）。 */
+  maxQueueMs?: number;
+  /** 续约失败后立刻重试几次。 */
+  renewRetryTimes?: number;
+  /** 续约重试间隔（毫秒）。 */
+  renewRetryGapMs?: number;
+  /**
+   * 租约彻底拿不回来时回调（续约重试 + 重新申请都失败）。
+   * 调用方据此中止重活（kill 进程组），向 agent 返回「服务器内存繁忙，这一步被中止」。
+   */
+  onLost?: (lease: { id: string; kind: string; weight: number }) => void;
   /** 轮询间隔（毫秒）。 */
   pollMs?: number;
   /** 排队者存活键的有效期（毫秒）。 */
@@ -158,17 +273,73 @@ export interface HeavyTokenLease {
   readonly id: string;
   readonly kind: HeavyKind;
   readonly weight: number;
+  /** 拿到令牌的时刻（毫秒）：告警用它算「已经占了多久」。 */
+  readonly grantedAt: number;
   /** 主动归还（幂等，会停掉心跳）。 */
   release(): Promise<void>;
   /** 续租一次（心跳会自动调；手动调用用于测试）。返回 false = 令牌已被回收。 */
   heartbeat(): Promise<boolean>;
+  /**
+   * 2026-12：续约失败后的完整补救流程。
+   *
+   *   1. 立刻重试 renewRetryTimes 次（间隔 renewRetryGapMs）；
+   *   2. 仍失败 → 用同样权重重新申请一次（不排队）；
+   *   3. 仍失败 → 调 onLost（调用方中止重活 / kill 进程组）。
+   *
+   * 返回 true = 令牌彻底没了（调用方必须中止这一步）；false = 续约或重申请成功，可以继续。
+   */
+  renewOrLose(): Promise<boolean>;
+}
+
+/** 一条活着的租约（告警用）。 */
+export interface HeavyHold {
+  id: string;
+  kind: string;
+  weight: number;
+  /** 已经持有多久（毫秒）。 */
+  heldMs: number;
+  /**
+   * 这个租约属于哪个任务（「单令牌占用超 15 分钟」告警靠它定位到具体任务）。
+   *
+   * 空串 = 调用方没传（acquire 的 `opts.taskId` 是可选的，旧调用方不传也能跑，
+   * 告警里就只有 kind 没有 task）。
+   */
+  taskId: string;
+}
+
+/** acquire 的可选参数。全部可选：一个都不传时行为与以前完全一致。 */
+export interface HeavyAcquireOptions {
+  /**
+   * 续约重试 + 重新申请都失败时回调（调用方据此中止重活 / kill 进程组）。
+   * 按次传，不挂在构造参数上 —— 同一进程里多个重活各管各的。
+   */
+  onLost?: () => void;
+  /**
+   * 取消信号（任务被取消 / worker 要退出时传进来）。
+   *
+   * 排队（含退避 sleep）期间 abort → 立刻抛 `HeavyCanceledError`，并把自己的队列条目清掉；
+   * 进来时就已经 aborted → 直接抛，不入队。
+   */
+  signal?: AbortSignal;
+  /**
+   * 这个租约属于哪个任务：会写进 `holds()`（供「单令牌占用超 15 分钟」告警定位）。
+   * 不传 = 空串（向后兼容）。
+   */
+  taskId?: string;
 }
 
 export interface HeavyTokens {
-  /** 申请一份；拿不到（超时 / 出错）返回 null。**从不抛**。 */
-  acquire(kind: HeavyKind): Promise<HeavyTokenLease | null>;
+  /** 申请一份。**拿不到就排队；超过排队上限抛 HeavyBusyError**（绝不放行）。
+   *
+   * `onLost`：续约重试 + 重新申请都失败时回调（调用方据此中止重活 / kill 进程组）。
+   * `signal`：排队可被打断，abort 时抛 `HeavyCanceledError`（不是 HeavyBusyError）。
+   * `taskId`：写进 holds()，供告警定位到具体任务。
+   */
+  acquire(kind: HeavyKind, opts?: HeavyAcquireOptions): Promise<HeavyTokenLease>;
   used(): Promise<number>;
   queued(): Promise<number>;
+  /** 当前活着的租约快照（告警用：判断有没有重活卡住）。 */
+  holds(): Promise<HeavyHold[]>;
 }
 
 /**
@@ -257,21 +428,76 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
 });
 
 /**
+ * 一次 acquire 的取消监听（review 阻塞项 7）。
+ *
+ * 用法：`watchAbort(signal, makeError)` → 用 `sleepUnlessCanceled(ms, watcher)` 等退避，
+ * 结束时**必须** `watcher.dispose()`：不移除 listener 每来一次 acquire 就在调用方的 signal
+ * 上挂一个，长时间跑会泄漏（signal 通常活到整个任务结束）。
+ */
+interface AbortWatcher {
+  /** abort 时以 makeError() 的结果 reject；dispose 之后不会再 reject。 */
+  readonly promise: Promise<never>;
+  dispose(): void;
+}
+
+function watchAbort(signal: AbortSignal | undefined, makeError: () => Error): AbortWatcher | null {
+  if (!signal) return null;
+  if (signal.aborted) {
+    // 已经 abort 过了：addEventListener 不会补发，只能直接造一个 rejected promise
+    const rejected: Promise<never> = Promise.reject(makeError());
+    rejected.catch(() => {}); // 万一调用方还没 race 它，不要变成 unhandled rejection
+    return { promise: rejected, dispose() {} };
+  }
+  let disposed = false;
+  let onAbort: (() => void) | null = null;
+  const promise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      if (disposed) return;
+      reject(makeError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  // abort 可能发生在「没人在 race」的窗口（比如正卡在 store 调用里）：别让它变成 unhandled rejection
+  promise.catch(() => {});
+  return {
+    promise,
+    dispose() {
+      disposed = true;
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+      onAbort = null;
+    },
+  };
+}
+
+/** sleep，但 abort 时立刻以取消错误 reject（不再干等一个轮询周期）。 */
+function sleepUnlessCanceled(ms: number, watcher: AbortWatcher | null): Promise<void> {
+  const timer = sleep(ms);
+  return watcher ? Promise.race([timer, watcher.promise]) : timer;
+}
+
+/**
  * 建一个令牌调度器。
  *
- * acquire 的语义：会排队、会超时、可能返回 null，但**永不抛**。
+ * acquire 的语义：会排队；排队到上限抛 `HeavyBusyError`（**绝不降级放行**）；
+ * 传了 `signal` 时排队可被打断，abort 抛 `HeavyCanceledError`。
  */
 export function createHeavyTokens(store: HeavyTokenStore, options: HeavyTokenOptions = {}): HeavyTokens {
   const total = options.total ?? DEFAULT_HEAVY_TOKENS_TOTAL;
   const weights = options.weights ?? (DEFAULT_HEAVY_WEIGHTS as Record<HeavyKind, number>);
   const leaseMs = options.leaseMs ?? DEFAULT_HEAVY_LEASE_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEAVY_HEARTBEAT_MS;
-  const acquireTimeoutMs = options.acquireTimeoutMs ?? DEFAULT_HEAVY_ACQUIRE_TIMEOUT_MS;
+  const acquireTimeoutMs = options.maxQueueMs ?? options.acquireTimeoutMs ?? DEFAULT_HEAVY_MAX_QUEUE_MS;
   const pollMs = options.pollMs ?? DEFAULT_HEAVY_POLL_MS;
   const queueAliveMs = options.queueAliveMs ?? DEFAULT_HEAVY_QUEUE_ALIVE_MS;
+  const renewRetryTimes = options.renewRetryTimes ?? DEFAULT_HEAVY_RENEW_RETRY_TIMES;
+  const renewRetryGapMs = options.renewRetryGapMs ?? DEFAULT_HEAVY_RENEW_RETRY_GAP_MS;
+  const onLost = options.onLost;
   const makeId = options.makeId ?? defaultMakeId;
   const now = options.now ?? (() => Date.now());
   const log = options.log ?? (() => {});
+
+  /** 本进程里活着的租约（告警用：判断有没有重活卡住）。taskId 供告警定位到具体任务。 */
+  const holds = new Map<string, { kind: string; weight: number; grantedAt: number; taskId: string }>();
 
   /** 权重被 clamp 过的 kind（只 warn 一次，避免每个请求刷一行）。 */
   const clampWarned = new Set<string>();
@@ -290,27 +516,104 @@ export function createHeavyTokens(store: HeavyTokenStore, options: HeavyTokenOpt
     return effective;
   };
 
-  /** 造租约对象：自动心跳 + 幂等 release。 */
-  function makeLease(id: string, kind: HeavyKind, weight: number): HeavyTokenLease {
+  /** 造租约对象：自动心跳 + 幂等 release + 续约失败的补救流程。 */
+  function makeLease(
+    id: string,
+    kind: HeavyKind,
+    weight: number,
+    leaseOnLost?: () => void,
+    taskId = '',
+  ): HeavyTokenLease {
     let released = false;
     let timer: NodeJS.Timeout | null = null;
+    /** 当前租约 id（重新申请成功后会换新的）。 */
+    let currentId = id;
+    const grantedAt = now();
+    holds.set(currentId, { kind, weight, grantedAt, taskId });
+
+    const dropHold = (): void => {
+      holds.delete(currentId);
+    };
 
     const heartbeat = async (): Promise<boolean> => {
       if (released) return false;
       try {
-        return await store.heartbeat(id, now(), leaseMs);
+        return await store.heartbeat(currentId, now(), leaseMs);
       } catch (e) {
         log(`续租失败（${kind}）：${(e as Error).message}`);
         return false;
       }
     };
 
+    /**
+     * 2026-12：续约失败后的补救（详情见 HeavyTokenLease.renewOrLose）。
+     *
+     * 为什么不能「续不上就不管」：租约 60 秒后被回收，但沙箱里的重活还在跑，
+     * 内存没释放，同一份额度会被别人再用一次 —— 账和实物必须对得上。
+     */
+    const renewOrLose = async (): Promise<boolean> => {
+      if (released) return false;
+      // 1. 常规续期一次（正常情况走这里）。
+      if (await heartbeat()) return false;
+
+      // 2. 立刻重试（等两轮心跳周期太慢，租约就到期了）。
+      for (let attempt = 1; attempt <= renewRetryTimes; attempt += 1) {
+        await sleep(renewRetryGapMs);
+        if (released) return false;
+        if (await heartbeat()) return false;
+      }
+
+      // 3. 重试仍失败 → 用同样权重重新申请一次（不排队）。
+      try {
+        const granted = await store.tryAcquire({
+          id: currentId, weight, total, nowMs: now(), leaseMs,
+        });
+        if (granted >= 1) {
+          // **release 与续约的竞态**（review 小问题 2）：这一串 await 里，调用方可能已经
+          // release 了（正常收工 / 任务被取消），release() 也已经删掉了旧租约。此时 tryAcquire
+          // 又按同一个 id 写回一份新租约 —— 那是白拿的：没人会用它，却要占满 leaseMs 的份额。
+          // 所以再查一次「是否已释放」：已释放就把刚拿到的租约立刻还回去，并且**不触发 onLost**
+          // （onLost 的语义是「干到一半令牌被收回、要中止这一步」，而这里是我们自己不要了，
+          // 调 onLost 会去 kill 一个已经结束的重活）。
+          if (released) {
+            log(`续约期间已被释放（${kind}），把刚重新申请到的租约还回去，不中止这一步`);
+            try {
+              await store.release(currentId);
+            } catch {
+              // 释放失败也没关系：租约到期会自动回收
+            }
+            return false;
+          }
+          log(`续约失败后用同权重重新申请成功（${kind}），继续执行`);
+          return false;
+        }
+      } catch (e) {
+        log(`重新申请令牌失败（${kind}）：${(e as Error).message}`);
+      }
+
+      // 4. 彻底拿不回来 → 告诉调用方中止这一步（kill 进程组）。
+      log(`令牌彻底丢失（${kind}），中止这次重活`);
+      dropHold();
+      try {
+        await store.release(currentId);
+      } catch {
+        // 租约到期会自动回收
+      }
+      try {
+        onLost?.({ id: currentId, kind, weight });
+        leaseOnLost?.();
+      } catch (e) {
+        log(`onLost 回调抛错（不影响中止）：${(e as Error).message}`);
+      }
+      return true;
+    };
+
     const schedule = (): void => {
       if (released) return;
       const t = setTimeout(() => {
-        void heartbeat().then((ok) => {
-          // 没续上就不再排：令牌已被回收，这次重活该尽快结束
-          if (ok) schedule();
+        void renewOrLose().then((lost) => {
+          // 令牌没了就不再续：这次重活已经在被中止
+          if (!lost) schedule();
         });
       }, heartbeatMs);
       t.unref?.();
@@ -319,58 +622,107 @@ export function createHeavyTokens(store: HeavyTokenStore, options: HeavyTokenOpt
     schedule();
 
     return {
-      id,
+      get id() {
+        return currentId;
+      },
       kind,
       weight,
+      grantedAt,
       async release() {
         if (released) return;
         released = true;
         if (timer) clearTimeout(timer);
         timer = null;
+        dropHold();
         try {
-          await store.release(id);
+          await store.release(currentId);
         } catch (e) {
           // 释放失败也没关系：租约到期会自动回收（这正是租约的意义）
           log(`释放令牌失败（${kind}）：${(e as Error).message}`);
         }
       },
       heartbeat,
+      renewOrLose,
     };
   }
 
-  const acquire = async (kind: HeavyKind): Promise<HeavyTokenLease | null> => {
+  const acquire = async (kind: HeavyKind, acquireOpts?: HeavyAcquireOptions): Promise<HeavyTokenLease> => {
+    const leaseOnLost = acquireOpts?.onLost;
+    const signal = acquireOpts?.signal;
+    const taskId = acquireOpts?.taskId ?? '';
     const id = makeId();
     const weight = weightOf(kind);
-    const deadline = now() + acquireTimeoutMs;
+    const waitStartedAt = now();
+    const deadline = waitStartedAt + acquireTimeoutMs;
     // 双保险：既看时钟也数轮询次数。
     // 只依赖 now() 的话，时钟不走（测试注入固定时钟 / 系统时间被冻结）就会死循环；
     // 只数次数的话，真实场景里 pollMs 抖动会让等待时长不准。两个都设上限。
     const maxPolls = Math.max(1, Math.ceil(acquireTimeoutMs / Math.max(1, pollMs)) + 1);
     let polls = 0;
     let queued = false;
+    let lastQueued = 0;
+
+    /**
+     * 排队到上限仍没拿到：**抛错不放行**（2026-12）。
+     * 以前的实现是 return null，调用方照旧执行 —— 那是闸门的后门，已删除。
+     */
+    const busy = (): HeavyBusyError => new HeavyBusyError({
+      kind,
+      waitedMs: Math.max(0, now() - waitStartedAt),
+      queued: lastQueued,
+    });
+
+    /**
+     * 被 AbortSignal 取消（review 阻塞项 7）。与 busy() 严格分开：
+     * 上层看到 `HeavyCanceledError` 就按「任务被取消」收尾，不能当服务器忙去重排
+     * （否则已经取消的任务会被重排、再白跑一遍）。
+     */
+    const canceled = (): HeavyCanceledError => new HeavyCanceledError({
+      kind,
+      waitedMs: Math.max(0, now() - waitStartedAt),
+    });
+
+    // 进来就已经被取消：立刻抛，**不入队**（先占一个队列位再清理，等于白挡别人一跳）。
+    if (signal?.aborted) throw canceled();
 
     // 快速路径：还装得下就直接拿（多数情况走这里，不入队）
     try {
       const granted = await store.tryAcquire({ id, weight, total, nowMs: now(), leaseMs });
-      if (granted >= 1) return makeLease(id, kind, weight);
+      if (granted >= 1) {
+        // 拿到的这一刻被取消：把刚拿到的租约还回去，别让一份没人用的租约占住份额。
+        if (signal?.aborted) {
+          await store.release(id).catch(() => {});
+          throw canceled();
+        }
+        return makeLease(id, kind, weight, leaseOnLost, taskId);
+      }
     } catch (e) {
-      log(`申请令牌失败（${kind}），按拿不到处理：${(e as Error).message}`);
-      return null;
+      // 取消是结论，不能被下面的兜底换成 HeavyBusyError
+      if (e instanceof HeavyCanceledError) throw e;
+      // 2026-12：存储判断失败也不能「当拿不到、放行」——那是同一个后门。
+      // 拿不准就不放行：让任务存检查点重试（宁可晚一点，不能超卖内存）。
+      log(`申请令牌失败（${kind}）：${(e as Error).message}；按「暂时拿不到」处理，继续排队`);
     }
 
     // 慢路径：入队等。入队带权重，后来者会为队首预留份额。
+    if (signal?.aborted) throw canceled();
     try {
       await store.enqueue({ id, kind, weight }, { nowMs: now(), aliveMs: queueAliveMs });
       queued = true;
+      lastQueued = await store.queueLength().catch(() => 0);
     } catch (e) {
-      log(`入队失败（${kind}），按拿不到处理：${(e as Error).message}`);
-      return null;
+      log(`入队失败（${kind}），不放行：${(e as Error).message}`);
+      throw busy();
     }
 
+    // 取消监听只覆盖「排队 + 退避 sleep」这一段（入队成功之后才有条目要能被打断）。
+    // 监听在 finally 里 dispose，避免在调用方的 signal 上堆 listener。
+    const watcher = watchAbort(signal, canceled);
     try {
       while (now() < deadline && polls < maxPolls) {
         polls += 1;
-        await sleep(pollMs);
+        // 退避 sleep 必须能被 abort 立刻唤醒：否则任务取消 / worker 退出要卡满排队上限（默认 10 分钟）。
+        await sleepUnlessCanceled(pollMs, watcher);
         // 每次轮询都刷新存活键：崩溃后不再刷新 → 会在 queueAliveMs 之后被清出队首。
         // 刷新失败不致命（最坏是被当成僵尸清掉，之后重新入队）。
         await store.touchQueue(id, queueAliveMs).catch(() => {});
@@ -378,15 +730,25 @@ export function createHeavyTokens(store: HeavyTokenStore, options: HeavyTokenOpt
         if (granted >= 1) {
           await store.dequeue(id).catch(() => {});
           queued = false;
-          return makeLease(id, kind, weight);
+          if (signal?.aborted) {
+            // 同上：拿到的瞬间被取消 → 还回去，别占着份额
+            await store.release(id).catch(() => {});
+            throw canceled();
+          }
+          return makeLease(id, kind, weight, leaseOnLost, taskId);
         }
       }
-      log(`等令牌超时（${kind}，${acquireTimeoutMs}ms / ${polls} 次重试）`);
-      return null;
+      log(`等令牌超限（${kind}，${acquireTimeoutMs}ms / ${polls} 次轮询），不放行，交给上层重试`);
+      throw busy();
     } catch (e) {
-      log(`等待令牌时出错（${kind}），按拿不到处理：${(e as Error).message}`);
-      return null;
+      // 忙 / 取消都是「有意义的结论」，原样抛给上层（别被兜底折成 HeavyBusyError）
+      if (e instanceof HeavyBusyError || e instanceof HeavyCanceledError) throw e;
+      log(`等待令牌时出错（${kind}），不放行：${(e as Error).message}`);
+      throw busy();
     } finally {
+      watcher?.dispose();
+      // 取消 / 超时 / 出错都主动把自己那条删掉：僵尸清理靠存活键（默认 30 秒），
+      // 主动 dequeue 更及时 —— 否则自己那条还会当队首替别人预留份额。
       if (queued) await store.dequeue(id).catch(() => {});
     }
   };
@@ -407,6 +769,16 @@ export function createHeavyTokens(store: HeavyTokenStore, options: HeavyTokenOpt
       } catch {
         return 0;
       }
+    },
+    async holds() {
+      const t = now();
+      return [...holds.entries()].map(([id, h]) => ({
+        id,
+        kind: h.kind,
+        weight: h.weight,
+        heldMs: Math.max(0, t - h.grantedAt),
+        taskId: h.taskId,
+      }));
     },
   };
 }

@@ -21,11 +21,18 @@ kind: ConfigMap
 metadata:
   name: rabbitmq-config
   namespace: fcloud
+# 注意：改了这里的 20-fcloud.conf 要 kubectl -n fcloud rollout restart sts/rabbitmq 才生效
+# （Helm 那边靠 pod 模板的 checksum/config 注解自动滚动；这边是直接 apply，没有 checksum）。
 data:
   # 内存水位用绝对值：容器里按比例算会读到宿主机总内存
   20-fcloud.conf: |
     vm_memory_high_watermark.absolute = 256MiB
     disk_free_limit.absolute = 1GB
+    # 消费者 ack 超时（毫秒）。RabbitMQ 默认 30 分钟，而任务「等沙箱容量（最多 30 分钟）+ 运行」
+    # 会超过它；超时后 broker 关掉整个 channel（PRECONDITION_FAILED: delivery acknowledgement timed out），
+    # 该 channel 上所有未 ack 的消息全被退回。必须大于「容量等待上限 + 任务时长上限 + 验收 + 余量」，
+    # 2h = 30min 容量等待 + 15min 任务时长 + 验收 + 余量。
+    consumer_timeout = 7200000
 ---
 apiVersion: apps/v1
 kind: StatefulSet

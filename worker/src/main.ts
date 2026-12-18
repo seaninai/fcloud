@@ -1,6 +1,7 @@
 // worker 主进程：连 MySQL / Redis / RabbitMQ / S3，声明队列，开始消费，带优雅退出。
 // 运行：npm run -w worker start（或 tsx src/main.ts）
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadDotEnv } from './env.js';
 import { loadConfig, checkLlmConfig } from './config.js';
@@ -24,7 +25,14 @@ import { withLlmRetry } from './llm/retry.js';
 import { createLlmGate } from '@fcloud/shared';
 import { createFakeLLM } from './llm/fake.js';
 import { createSandboxDriverFromEnv } from './sandbox/index.js';
-import { shouldConsumeAfterReconnect, startInMode, startMissingLlmConfigReporter } from './startup.js';
+import { reapIntervalFromConfig, shouldConsumeAfterReconnect, startInMode, startMissingLlmConfigReporter } from './startup.js';
+import {
+  WORKER_HEARTBEAT_MS,
+  WORKER_HEARTBEAT_TTL_SECONDS,
+  WORKER_LASTBEAT_TTL_SECONDS,
+  workerHeartbeatKey,
+  workerLastBeatKey,
+} from './sandbox/k8s.js';
 import { SandboxFailureTracker } from './alerts/sandbox-failures.js';
 import { startAlertsFromConfig } from './alerts/start.js';
 import type { AlertLoop } from './alerts/loop.js';
@@ -102,6 +110,84 @@ const llm = withLlmRetry(gateLlmClient(rawLlm, llmGate), {
 const driver = createOrExit('沙箱驱动配置', () => createSandboxDriverFromEnv(process.env, cfg.sandbox));
 
 /**
+ * 2026-12（漏洞 4）：worker 的心跳。
+ *
+ * 两个键（写法在 sandbox/k8s.ts 的 workerHeartbeatKey / workerLastBeatKey）：
+ *   - `worker:heartbeat:<id>`（TTL 60s）：存活标志，reap 先查它；
+ *   - `worker:lastbeat:<id>`（值 = 时间戳，TTL 5 分钟）：能算出「已经消失多久」。
+ *
+ * 为什么要区分：心跳刚消失（比如 worker 正在重启）不能马上删它的沙箱，
+ * 要过了 OWNER_GONE_THRESHOLD_MS（2 分钟）才能确定它是真死了。
+ */
+const workerId = `worker-${randomUUID().slice(0, 12)}`;
+
+/** 写心跳：存活标志 + 最后心跳时间。两个键一起写。 */
+const workerHeartbeat = async (): Promise<void> => {
+  try {
+    const nowMs = Date.now();
+    await redis.raw.multi()
+      .set(workerHeartbeatKey(workerId), '1', 'EX', WORKER_HEARTBEAT_TTL_SECONDS)
+      .set(workerLastBeatKey(workerId), String(nowMs), 'EX', WORKER_LASTBEAT_TTL_SECONDS)
+      .exec();
+  } catch (e) {
+    // 心跳写失败只 warn：Redis 抖动一会儿不该把 worker 打死（reap 那边会按「还活着」处理）。
+    log.warn(`写 worker 心跳失败：${(e as Error).message}`);
+  }
+};
+let workerHeartbeatTimer: NodeJS.Timeout | null = null;
+const startWorkerHeartbeat = (): void => {
+  void workerHeartbeat(); // 启动立即写一次
+  workerHeartbeatTimer = setInterval(() => void workerHeartbeat(), cfg.workerHeartbeatMs);
+  workerHeartbeatTimer.unref?.();
+};
+
+/**
+ * 2026-12（漏洞 4）：把 owner 检查接到 k8s 驱动上（只有 k8s 驱动有这两个钩子）。
+ *
+ * ownerAlive：心跳键还在 = 主人活着；
+ * ownerGoneMs：心跳键已不在时，用 lastbeat 时间戳算「已经多久没心跳了」。
+ *   lastbeat 也没了（超过 5 分钟）→ 返回一个大值（肯定超阈值）。
+ * 任何失败 → 抛错由 reap 当「还活着」处理（宁可晚点删，不能误删）。
+ */
+{
+  const k8s = driver as unknown as {
+    ownerAlive?: (id: string) => Promise<boolean>;
+    ownerGoneMs?: (id: string) => Promise<number | null>;
+    opts?: { workerId?: string };
+  };
+  k8s.ownerAlive = async (id: string) => (await redis.raw.exists(workerHeartbeatKey(id))) === 1;
+  /**
+   * 2026-12 修正：**不能**在 heartbeat 与 lastbeat 同时缺失时直接返回一个大值。
+   *
+   * Redis 重启 / 被清空后所有心跳键一起消失，那时如果立刻算出「已消失 5 分钟」
+   * 就会把**还活着的 worker 的沙箱全部删掉**（线上隐患）。
+   * 处理方式：缺失时记下「本进程第一次观测到它失联的时刻」，拿 now - firstMissingAt 当已消失时长，
+   * 不到 workerOwnerGoneMs 就不删 —— 这样正常运行的 worker 有机会在 20 秒内写回心跳。
+   * 心跳恢复就把这条观察记录删掉。
+   */
+  const missingSince = new Map<string, number>();
+  k8s.ownerGoneMs = async (id: string) => {
+    const raw = await redis.raw.get(workerLastBeatKey(id));
+    if (raw !== null) {
+      missingSince.delete(id);
+      const beatAt = Number(raw);
+      if (!Number.isFinite(beatAt) || beatAt <= 0) return null;
+      return Math.max(0, Date.now() - beatAt);
+    }
+    // 键真的不在：先看是不是 Redis 側一起没了（restart），按本地观测起点累计。
+    const now = Date.now();
+    const first = missingSince.get(id);
+    if (first === undefined) {
+      missingSince.set(id, now);
+      return 0;
+    }
+    return Math.max(0, now - first);
+  };
+  // 建沙箱时贴 label：k8s 驱动把 opts.workerId 传给 buildSandboxPod。
+  if (k8s.opts) k8s.opts.workerId = workerId;
+}
+
+/**
  * 全局中止开关（issue #5 审查要求）：worker 与 RabbitMQ 的连接/通道断开时，
  * 进行中的任务立即中止（agent 每轮检查 signal），沙箱在 lifecycle 的 finally 里销毁。
  * 消息不会 ack，broker 重投后由新 worker 以 redelivered 接管重做。
@@ -123,7 +209,7 @@ let stopping = false;
  * 同一个实例同时交给 lifecycle（埋点）和告警循环（读取），不经过 Redis。
  */
 const sandboxFailures = new SandboxFailureTracker();
-const { lifecycle, budgetAllowsWork } = buildWorkerRuntime(cfg, {
+const { lifecycle, budgetAllowsWork, heavyGate } = buildWorkerRuntime(cfg, {
   db,
   redis,
   store,
@@ -234,17 +320,26 @@ const onDelivery = async (delivery: Parameters<typeof lifecycle.handle>[0]): Pro
 };
 
 /**
- * 与 broker 失联：立刻中止进行中的任务（agent 下一轮检查点停下），沙箱随 lifecycle 的 finally 销毁。
- * 不 ack，消息由 broker 重投，新 worker 以 redelivered 接管重做。
- * 不在这里退出进程：重连走指数退避一直重试（见 reconnectConsumers）。
+ * 与 broker 失联（2026-12 事故：**不再中止进行中的任务**）。
  *
- * issue #101：connection 与 channel 的 close / error 都会调到这里（rabbit.ts 里都挂了监听）。
+ * 以前这里 abortAll：channel 一断就把进程内所有任务中止、沙箱一起销毁，等 broker 重投。
+ * 后果：一个任务 ack 超时（consumer_timeout），同一个 worker 上的任务全部陪葬。
+ *
+ * 现在只做两件事：
+ *   1. 停止领新消息（重连自己会重新 consume）；
+ *   2. 重连。
+ * 进行中的任务继续跑；结束后若原 delivery 已失效（channel 已关）就不 ack，
+ * 状态照常落库，重投回来的那条由 lifecycle 第一步的「终态直接 ack 跳过」吃掉。
+ *
+ * 真正要中止全部任务的只剩进程退出（SIGTERM / 优雅退出，见 shutdown）。
+ * issue #101：connection 与 channel 的 close / error 都会调到这里。
  */
 queue.onDisconnect((reason) => {
-  if (!abortAll.signal.aborted) {
-    log.warn(`与 RabbitMQ 断开（${reason}），中止 ${inflight} 个进行中的任务并销毁沙箱`);
-    abortAll.abort();
-  }
+  log.warn(
+    `与 RabbitMQ 断开（${reason}），停止领新任务并重连；进行中的 ${inflight} 个任务继续执行（不再中止）`,
+  );
+  // 不中止 abortAll（保持原样）；只停消费者、走重连。
+  void queue.cancelConsumers().catch((e: Error) => log.warn(`断线后停消费者失败：${e.message}`));
   // 不在这里 setTimeout(3000)：直接进退避循环，让重连自己掌握节奏。
   void reconnectConsumers().catch((e: Error) => log.error(`重连循环异常：${e.message}`));
 });
@@ -324,23 +419,39 @@ const reapStale = async (): Promise<void> => {
 };
 const startReapLoop = (): void => {
   void reapStale(); // 启动时先扫一次
-  reapTimer = setInterval(() => void reapStale(), cfg.sandbox.staleMs / 2);
+  // 2026-12 修正：回收周期改成按配置驱动。以前是 staleMs / 2（默认 15 分钟），
+  // 遗留沙箱最长能活将近一小时。现在按 worker 心跳 / 失主判定阈值里的**较小者**算，
+  // 并用 30 秒作上限：至少每个心跳周期扫一次，失主沙箱能在一分钟内回收。
+  const reapIntervalMs = reapIntervalFromConfig(cfg);
+  reapTimer = setInterval(() => void reapStale(), reapIntervalMs);
   reapTimer.unref?.();
 };
 
 /** 告警循环（URL 为空 = null，不装计时器）。 */
 let alertLoop: AlertLoop | null = null;
 
-/** 优雅退出：停止领新消息 → 等进行中的任务结束（有上限）→ 关连接。 */
+/**
+ * 优雅退出：停止领新消息 → 等进行中的任务结束（有上限）→ 关连接。
+ *
+ * 2026-12 事故：**只有这里才中止全部任务**。断线（onDisconnect）不再中止，
+ * 因为进程还活着、沙箱还在跑，杀了只会让一堆本来能成功的任务失败。
+ * 进程真的要走（SIGTERM）时才是对的：容器马上没了，沙箱留着也没用。
+ */
 const shutdown = async (signal: string): Promise<void> => {
   if (stopping) return;
   stopping = true;
   log.info(`收到 ${signal}，停止领新任务（进行中 ${inflight} 个）`);
+  // 2026-12 事故：进程真要退出才中止全部任务（沙箱随 lifecycle 的 finally 销毁）。
+  if (!abortAll.signal.aborted) {
+    log.warn(`进程退出，中止 ${inflight} 个进行中的任务（消息不 ack，重启后由 broker 重投）`);
+    abortAll.abort();
+  }
   // 先停告警：不要在关闭连接的过程中再发起新的 DB / HTTP 请求。
   alertLoop?.stop();
   if (budgetTimer) clearInterval(budgetTimer);
   if (reapTimer) clearInterval(reapTimer);
   if (healthTimer) clearInterval(healthTimer);
+  if (workerHeartbeatTimer) clearInterval(workerHeartbeatTimer);
   try {
     await queue.cancelConsumers();
   } catch (e) {
@@ -387,9 +498,21 @@ const main = async (): Promise<void> => {
   // 注意：这个分支里 startReapLoop 也要跑——沙箱 Pod 可能还留着，与领不领任务无关；
   // 提示定时器不 unref，是它保证进程活着（见 startup.ts）。
   startReapLoop();
+  // 2026-12（漏洞 4）：worker 心跳（reap 靠它判断「我的沙箱主人还在不在」）。
+  startWorkerHeartbeat();
   // 告警循环与「是否在领任务」无关：缺 LLM 配置 / 预算暂停时也要继续检查。
   // ALERT_WEBHOOK_URL 为空时 startAlertsFromConfig 直接返回 null，不建 K8s 客户端。
-  alertLoop = startAlertsFromConfig(cfg, { db, redis, failures: sandboxFailures, llmBreaker, logger: log });
+  alertLoop = startAlertsFromConfig(cfg, {
+    db,
+    redis,
+    failures: sandboxFailures,
+    llmBreaker,
+    // 规则 g：单令牌占用超 15 分钟。数据源是**同一个**令牌器的 holds()
+    // （heavy-gate 里那份与限制共用状态），阈值来自 cfg.heavyHoldAlertMs。
+    ...(heavyGate ? { heavyHolds: () => heavyGate.tokens.holds() } : {}),
+    heavyHoldAlertMs: cfg.heavyHoldAlertMs,
+    logger: log,
+  });
   // issue #101：消费者自检要一直跑（不只是在开始消费之后）——
   // 缺 LLM 配置 / 预算暂停时它的 reset 分支会跳过判断，不会误报。
   startConsumerHealthLoop();

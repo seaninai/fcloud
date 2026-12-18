@@ -27,7 +27,7 @@ task id 会出现在产物网址里：`<FILES_BASE_URL>/<taskId>/`。
 | `invite_codes` | 邀请码。`used_count < max_uses` 且未过期才可用 |
 | `conversations` | 会话（左侧列表里的一项），一个会话包含多轮 |
 | `messages` | 对话消息。`content` 是 JSON，见 §6 |
-| `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1） |
+| `tasks` | 每次用户发消息触发一个任务。`handoff` 是本任务的交接摘要（issue #81，见 §8.1）。`heartbeat_at`（3.24.4）是任务租约：运行中 worker 每 30 秒更新一次，语义见 §3 规则 8 |
 | `artifacts` | 任务产物索引（对象存储中的文件）。`kind` 含 `site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot` |
 | `uploads` | 用户上传附件的元数据（2026-12）：`id`（= uploadId，ULID 小写）、`user_id`、`name`、`size`、`content_type`、`object_key`、`created_at`。消息里的 uploadIds 靠它还原文件名 / 大小，worker 靠它拿到对象 key（见 §8） |
 
@@ -81,9 +81,18 @@ queued ──▶ running ──▶ verifying ──▶ done
   1. 收到消息先查 MySQL：任务已是终态 → 直接 ack 并跳过（保证幂等）。
   2. 任务结束（写入终态）之后才 ack。
   3. 沙箱容量不足（`SandboxCapacityError`，issue #109）：**不 ack**，消息留在 worker 手里；任务状态回到 `queued`（`started_at` 清空，`/api/tasks/:id/queue` 因此仍显示排队位置），worker 内按退避（5s→30s）原地重试创建沙箱，同一队列内先来先做。超过上限（默认 30 分钟）才退回旧流程：`attempt` 保持不变发到 `fcloud.retry`，然后 ack 原消息。
+     **MQ 的 `consumer_timeout` 必须大于这个上限加上任务时长上限**（还要算上验收和余量）：容量口径见 `docs/CAPACITY-JOURNEY.md`，具体值见 charts 的 `rabbitmq.consumerTimeoutMs`（默认 7200000 = 2 小时）。外层（broker 的 ack 超时）短于内层（容量等待 + 任务时长）就必然误杀：到点后 broker 关掉整个 channel，该 channel 上所有未 ack 的消息一起退回（见 `docs/OPTIMIZATION-NOTES.md` §31）。
   4. 其他异常：`attempt < 3` → `attempt+1` 发到 `fcloud.retry`；否则写 `failed`。
   5. **崩溃重投（broker redelivery）也计入尝试次数**（2026-12-06 崩溃实验）：worker 被 SIGKILL 后消息回队列、`redelivered=true`，新 worker 接管重做时把 `tasks.attempt` **加一**（`GREATEST(attempt, 消息attempt) + 1`）。累计超过 `MAX_TASK_ATTEMPTS`（3）时**不再建沙箱、直接写 `failed`**（错误文案「任务多次中断、自动重做了几次仍未完成，已停止重试」）。
      不加这一条时：崩溃重投不走上面第 4 条，`attempt` 一直是 1，`attempt < 3` 永远成立 → worker 反复崩就能无限重跑、无限烧 token（线上崩溃实验复现）。
+  6. **channel / 连接断开不连坐**（3.24.4）：broker 关 channel（如 ack 超时）、连接断开、心跳丢失时，**不中止**正在执行的任务，只停止领新消息并按退避重连。任务结束时若原 delivery 已失效（channel 已关闭）就不 ack、状态照常写库；broker 重投过来的消息由第 1 条「终态直接 ack 跳过」吃掉。**只有 worker 进程真的要退出（SIGTERM / 优雅退出）时才中止进程内的全部任务。**
+  7. **同一任务正在本进程运行时又收到重投**（3.24.4）：不接管重做，把新 delivery 挂到正在运行的那次运行上（进程内 `Map<taskId, run>` 登记），该次运行结束后 ack 新 delivery。
+  8. **多 worker 防重：`tasks.heartbeat_at` 租约**（3.24.4）：任务运行中每 30 秒更新一次 `heartbeat_at`；重投接管（`redelivered=true` 且任务状态仍是 `running`）**只在 `heartbeat_at` 超过 2 分钟没更新时**才允许，否则按第 7 条挂到正在运行的那次上。
+  9. **单任务看门狗**（3.24.4）：每个任务一个计时器，运行超过 `maxDurationMs × (1 + 修复轮上限) + 20 分钟` 仍未结束（普通类型修复轮上限 2，`slides` 是 1，即默认 15 × 3 + 20 = 65 分钟），**只中止这一个任务、只销毁它自己的沙箱**，按第 4 条的失败 / 重试流程走（中止前先尝试保存检查点，重试消息带 `resume`），其他任务不受影响。
+     **计时从沙箱建好之后才开始**：等容量（最多 30 分钟）不算执行时间，算进去会把还在排队的任务当成「跑太久」杀掉。
+     **看门狗不是用户取消**：它用自己的中止信号，agent 返回 `stopReason='watchdog'`，任务走重试 / 写 `failed`（文案「任务运行时间过长，已中止」），**绝不能写成 `canceled`**。上限只算「1 次 agent + 修复轮」，因为每轮修复都有完整的 `maxDurationMs`。
+  10. **沙箱失联（`SandboxLostError`）按可重试错误处理**（3.24.4）：见 §9。它不当普通工具错误回给模型：agent loop 收到立即结束本次执行，生命周期按第 4 条重试，并从最近一次 S3 检查点恢复（沙箱已经没了，就不再尝试在里面存检查点）。
+      **保险**：同一个沙箱实例上连续 3 次 exec 连接失败、而 k8s API 又查不到 Pod 状态（Pod 活着则清零计数）时，也按失联处理 —— 不然模型会对着已经消失的沙箱反复重试十几分钟。
 
 `fcloud.retry` 的声明：`{ durable: true, arguments: { "x-message-ttl": 30000, "x-dead-letter-exchange": "", "x-dead-letter-routing-key": "fcloud.tasks" } }`。（视频任务重试也回 `fcloud.tasks`，worker 收到 `type=video` 时再转发到 `fcloud.render`。）
 
@@ -98,7 +107,7 @@ queued ──▶ running ──▶ verifying ──▶ done
 | `progress-log:<taskId>` | list | worker | 同样的事件 `RPUSH` 一份，`LTRIM -500 -1`，TTL 1 天。SSE 连接时先回放它，再订阅频道 |
 | `running:<userId>` | int | api `INCR` / worker `DECR` | 进行中的任务数。上限 = `users.max_running`，NULL 时用 2（`LIMITS.maxRunningPerUser`）。worker 在任务进入终态时 `DECR`；api 取消排队中的任务时 `DECR` |
 | `rl:submit:<userId>:<YYYYMMDDHHmm>` | int | api | 每分钟提交次数。上限 = `users.submits_per_minute`，NULL 时用 6（`LIMITS.submitsPerMinute`）；TTL 120s |
-| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每秒检查，命中后 abort 模型请求并销毁沙箱 |
+| `cancel:<taskId>` | string `"1"` | api | 用户取消进行中的任务，TTL 1 天。worker 每秒检查，命中后**先尝试保存一次检查点（最多等 15 秒，超时或失败就跳过）**，再 abort 模型请求并销毁沙箱——这样「继续」能从停止那一刻接着做（3.24.4） |
 | `tokens:<YYYYMMDD>` | int | api / worker | 当日 token 总用量（`INCRBY`），超过 `DAILY_TOKEN_BUDGET`（全站总闸）后 worker 暂停领新任务 |
 | `tokens:<YYYYMMDD>:u:<userId>` | int | api / worker | **单个用户**当日用量（issue #77），超过该用户的 `daily_token_budget`（NULL 时用 `DAILY_TOKEN_BUDGET_PER_USER`）只拦这个用户。TTL = 次日 UTC 零点 + 1 小时，跨天自动过期 |
 | `turn-active:<conversationId>` | string(turnId) | api | 该会话**当前仍在跑**的对话回合（§5.1 的刷新续接）。创建回合时在 202 返回前写入，TTL 2 小时（`LIMITS.turnActiveTtlSeconds`，只是崩溃兜底）。回合结束（done / failed）时用 Lua **compare-and-delete**：值仍是本回合才删，避免旧回合删掉新回合的指针；删除会话时无条件 `DEL` |
@@ -279,7 +288,7 @@ interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string |
 | GET | `/api/tasks/:id` | — | `{ task }` |
 | GET | `/api/tasks/:id/events` | — | SSE（§5） |
 | GET | `/api/tasks/:id/queue` | — | 200 `{ position, etaMinutes }`（#84）。position = 同一队列（video 走 render，其余走 tasks）里比本任务早创建、仍 queued 的任务数；etaMinutes = position × 最近 20 个 done 任务平均运行时长，无样本为 null；本任务不在 queued 时两者都为 null。只给数字，不含别人任务内容 |
-| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每秒检查，命中后 abort 当前模型请求并销毁沙箱（完全停止） |
+| POST | `/api/tasks/:id/cancel` | — | 200 `{ task }`。queued 直接取消；running 写 Redis `cancel:<taskId>`=1，worker 每秒检查，命中后先尝试存一次检查点（最多等 15 秒）再 abort 当前模型请求并销毁沙箱（完全停止，见 §4 的 `cancel:<taskId>`） |
 | POST | `/api/uploads` | `{ filename, size, contentType }` | 201 `{ uploadId, putUrl, expiresIn, name, size, contentType }`（预签名 PUT，单个 ≤ 50MB；`contentType` 只收图片与常见文件，未知 400；`expiresIn` 单位秒）。一条消息最多带 `LIMITS.maxUploadsPerMessage`（8）个 |
 | GET | `/api/uploads?ids=<id,id,...>` | — | `{ uploads: [{ uploadId, name, size, contentType, url, downloadUrl }] }`（只返回当前用户自己的；`url` 内联、`downloadUrl` 带 attachment，都是预签名 GET。一次最多 50 个） |
 | GET | `/api/admin/stats` | — | 用户数、今日任务数、各状态数量、今日 token、存储占用 |
@@ -401,6 +410,11 @@ interface Sandbox {
    * 都会体现在 exitCode 上。之前的 `sh -c` 只取管道最后一段的状态，于是
    * `python3 ... | tail` 在 python3 不存在时也报 exit 0，模型误以为成功。
    * 不含管道的命令仍走 `sh`（`grep` 无匹配仍是 1、`cmd || true` 仍是 0，行为不变）。
+   *
+   * **k8s 驱动在连接失败时（`Received network error or non-101 status code`）会查一次 Pod 状态**（3.24.4）：
+   * Pod 不存在 / 正在删除 / 不是 `Running` → 抛 `SandboxLostError`，不再当普通工具错误回给模型。
+   * agent loop 收到就立即结束本次执行，生命周期按可重试错误从最近一次 S3 检查点重试。
+   * 保险：同一任务连续 3 次工具调用都是 exec 连接失败，也按失联处理。
    */
   exec(cmd: string, opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }): Promise<ExecResult>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
@@ -424,6 +438,8 @@ interface ExecResult { exitCode: number; stdout: string; stderr: string; duratio
 
 - 沙箱工作目录 `/workspace`，以非 root 用户运行，可访问公网（npm），**不能**访问任何内部服务。
 - 沙箱里**没有任何密钥**。LLM 调用、S3 上传都在 worker 进程里做。
+- 沙箱命名（k8s 驱动）`sbx-<taskId>-a<attempt>`（任务 ID 是小写 ULID，k8s 名字 ≤ 63 字符）：**名字里带尝试次数**，重试建出来的 Pod 不再和上一次同名。
+- `destroy()` 带 `DeleteOptions.preconditions.uid`：创建时记下 Pod 的 uid，删除时 uid 对不上就不删（旧尝试晚到的异步 destroy 删不掉新尝试的沙箱）。
 - `site`、`review` 使用 `build`（512Mi / 0.5 核），`docx`、`xlsx`、`slides` 使用 `office`（**512Mi** / 0.5 核；`slides` 要跑 LibreOffice Impress 转 PDF），`video` 使用 `render`（1.5Gi / 1.5 核）。
   - `office` 原为 1Gi，2026-12-06 按线上 `task_ops` 分位数降到 512Mi：docx max 385.6 / slides max 268 / xlsx max 244.6 MiB，合并 P99 = 386 MiB（1Gi 时只用 38%）。降到 512Mi 后 P99 用到 75%，配额能同时开的沙箱数从 3（3072/1024）提到 6（3072/512），与 `build` 一致，**ResourceQuota / LimitRange 都不用改**。理由与数据见 `docs/CAPACITY-JOURNEY.md` §9。
 

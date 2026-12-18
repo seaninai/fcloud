@@ -79,8 +79,23 @@ export interface Db {
    */
   markRunning(
     taskId: string,
-    opts?: { allowTakeover?: boolean; attempt?: number; bumpOnTakeover?: boolean },
+    opts?: { allowTakeover?: boolean; attempt?: number; bumpOnTakeover?: boolean; requireStaleHeartbeatMs?: number },
   ): Promise<boolean>;
+  /**
+   * 运行中的心跳（2026-12 事故的租约）。每 30 秒调一次。
+   *
+   * 只改 running 的行（已进终态 / 被取消后不复活心跳）；失败不影响任务（调用方吞掉 warn）。
+   */
+  heartbeat(taskId: string): Promise<void>;
+  /**
+   * 这个任务的租约是否仍然新鲜（即：是不是另一个 worker 正在跑它）。
+   *
+   * 重投接管前问一句：回来了 true 就不接管，把消息推迟再问一次，而不是抢过来重做。
+   * 字段 NULL（老数据 / 从没跑过）算「不新鲜」，允许接管（与迁移前行为一致）。
+   *
+   * 可选方法：单测里的假 db 可以不给，此时 lifecycle 退回「直接接管」（老行为）。
+   */
+  isHeartbeatFresh?(taskId: string, staleMs: number): Promise<boolean>;
   /** verifying。 */
   markVerifying(taskId: string): Promise<void>;
   /** 写终态 + url + error + token 用量；终态不可再改，所以带 status <> 终态 的条件。 */
@@ -232,6 +247,57 @@ export function markRunningAttemptClause(opts?: { attempt?: number; bumpOnTakeov
   return opts.bumpOnTakeover === true ? ', attempt = GREATEST(attempt, ?) + 1' : ', attempt = GREATEST(attempt, ?)';
 }
 
+/**
+ * markRunning 的租约片段（导出便于单测）。
+ *
+ * 传了 requireStaleHeartbeatMs 就多一个条件：只有 heartbeat_at 为空（从没跑过）或已过期才能接管。
+ * 用参数化而不是把数字拼进 SQL（值来自配置，不该进字符串）。
+ */
+export function markRunningLeaseClause(opts?: { requireStaleHeartbeatMs?: number }): string {
+  return opts?.requireStaleHeartbeatMs != null
+    ? ' AND (heartbeat_at IS NULL OR heartbeat_at < CURRENT_TIMESTAMP(3) - INTERVAL ? MICROSECOND)'
+    : '';
+}
+
+/**
+ * markRunning 的完整 SQL（导出便于单测数 `?`）。
+ *
+ * 只有这一处拼 SQL：占位符个数必须等于 markRunningParams 的长度，改任一半都要同步改另一半。
+ */
+export function markRunningSql(opts?: {
+  allowTakeover?: boolean;
+  attempt?: number;
+  bumpOnTakeover?: boolean;
+  requireStaleHeartbeatMs?: number;
+}): string {
+  const where = markRunningWhere(opts?.allowTakeover === true);
+  const attemptClause = markRunningAttemptClause(opts);
+  const leaseClause = markRunningLeaseClause(opts);
+  return `UPDATE tasks SET status = 'running', started_at = CURRENT_TIMESTAMP(3), heartbeat_at = CURRENT_TIMESTAMP(3)${attemptClause}
+         WHERE id = ? AND ${where}${leaseClause}`;
+}
+
+/**
+ * markRunning 的参数顺序（导出便于单测）。顺序必须与 SQL 里的 ? 一一对应：
+ *  attempt ? → id ? → INTERVAL ? MICROSECOND
+ *
+ * 曾经用 `params.unshift(staleUs)` 把租约参数塞到最前面，三参场景下 attempt / id / staleUs
+ * 全错位（taskId 被当成 attempt、staleUs 被当成 id），租约条件永远不成立 —— 必须用 push。
+ */
+export function markRunningParams(
+  taskId: string,
+  opts?: { attempt?: number; bumpOnTakeover?: boolean; requireStaleHeartbeatMs?: number },
+): unknown[] {
+  const params: unknown[] = [];
+  // 与 attemptClause 里的 GREATEST(attempt, ?) 对应
+  if (opts?.attempt != null) params.push(opts.attempt);
+  // 与 WHERE id = ? 对应
+  params.push(taskId);
+  // 与 INTERVAL ? MICROSECOND 对应：毫秒 → 微秒（push 而不是 unshift，不能抢到最前面）
+  if (opts?.requireStaleHeartbeatMs != null) params.push(Math.round(opts.requireStaleHeartbeatMs) * 1000);
+  return params;
+}
+
 export function createDb(url: string): Db {
   const pool = mysql.createPool({
     uri: url,
@@ -268,15 +334,32 @@ export function createDb(url: string): Db {
       // attempt（issue #26）：把这条消息的 attempt 写回库里，任务跑了几次一眼能看出来。
       // 用 GREATEST 不让它回退：崩溃重投时消息里的 attempt 可能比库里的小（那是同一轮重做，不是新一轮）。
       // bumpOnTakeover（2026-12-06）：重投接管时 +1，见 Db.markRunning 的说明。
-      const where = markRunningWhere(opts?.allowTakeover === true);
-      const attemptClause = markRunningAttemptClause(opts);
-      const params = opts?.attempt != null ? [opts.attempt, taskId] : [taskId];
+      // SQL 与参数都走导出的纯函数：顺序只在一处定义（禁止在这里再拼一套，
+      // 否则「SQL 加了 ? 但忘了加参数」这类错位又会复发）。
       const [res] = await pool.query<mysql.ResultSetHeader>(
-        `UPDATE tasks SET status = 'running', started_at = CURRENT_TIMESTAMP(3)${attemptClause}
-         WHERE id = ? AND ${where}`,
-        params,
+        markRunningSql(opts),
+        markRunningParams(taskId, opts),
       );
       return res.affectedRows === 1;
+    },
+
+    async heartbeat(taskId) {
+      // 只刷 running 的行：已终态 / 被取消的不应该再有心跳。
+      // 失败不抛（这里有调用方的 catch 兜，但多一层也无害：心跳挂掉不该毁任务）。
+      await pool.query(`UPDATE tasks SET heartbeat_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND status IN ('running','verifying')`, [
+        taskId,
+      ]);
+    },
+
+    async isHeartbeatFresh(taskId, staleMs) {
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        // TIMESTAMPDIFF 算毫秒差；heartbeat_at 为 NULL 时结果是 NULL，IFNULL 当「不新鲜」（允许接管）
+        'SELECT IFNULL(TIMESTAMPDIFF(MICROSECOND, heartbeat_at, CURRENT_TIMESTAMP(3)), 999999999) AS gap_us FROM tasks WHERE id = ?',
+        [taskId],
+      );
+      const gap = (rows[0] as { gap_us?: number } | undefined)?.gap_us;
+      if (typeof gap !== 'number') return false; // 查不到行：按「不新鲜」（允许接管，行为同前）
+      return gap < Math.round(staleMs) * 1000;
     },
 
     async markVerifying(taskId) {

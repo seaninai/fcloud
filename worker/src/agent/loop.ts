@@ -9,6 +9,9 @@ import { findTool, TOOL_SCHEMAS, type AgentTool, type ToolContext } from '../too
 import { LLMEmptyResponseError, type ChatMessage, type LLMClient, type TokenUsage, type ToolCall, type UserContentPart } from '../llm/types.js';
 import { compactThreshold, compactZone, estimateMessagesTokens, microcompact } from './compact.js';
 import { clampHandoff, extractHandoff, renderHandoffContext, renderNotesContext } from './notes.js';
+import { NO_PAUSE, type PauseClock } from '../queue/pause-clock.js';
+import { HeavyAbortedError, HeavyBusyError } from '../queue/heavy-token.js';
+import { SandboxLostError } from '../sandbox/errors.js';
 import { BUDGET_STOP_TEXT, FINAL_TURN_INSTRUCTION, systemPromptForTask } from './prompts.js';
 
 /**
@@ -21,9 +24,11 @@ import { BUDGET_STOP_TEXT, FINAL_TURN_INSTRUCTION, systemPromptForTask } from '.
  *   - aborted  = worker 自己中止（RabbitMQ 断线 / 优雅退出，AbortSignal），
  *                任务**不能**写终态：不写库、不 requeue、不 publishRetry、不 ack，
  *                留给 broker 重投后由 redelivered 的 worker 接管重做。
- * 把两者混成 canceled 会让一次 broker 抖动把所有进行中任务永久标成「任务已取消」。
+ *   - watchdog = 单任务看门狗（运行超过 watchdogLimitMs），既不是用户取消也不是 worker 退出：
+ *                任务按**可重试错误**走重试 / 写 failed，绝不能写成「已取消」。
+ * 把前两者混成 canceled 会让一次 broker 抖动把所有进行中任务永久标成「任务已取消」。
  */
-export type StopReason = 'final' | 'max-turns' | 'token-budget' | 'duration-budget' | 'canceled' | 'aborted' | 'empty-response';
+export type StopReason = 'final' | 'max-turns' | 'token-budget' | 'duration-budget' | 'canceled' | 'aborted' | 'watchdog' | 'empty-response';
 
 export interface RunAgentOptions {
   taskId: string;
@@ -101,6 +106,13 @@ export interface RunAgentOptions {
   checkpointEveryMs?: number;
   /** 时钟（单测注入），默认 Date.now。 */
   now?: () => number;
+  /**
+   * 2026-12：暂停时钟（等重活令牌期间暂停计时）。
+   *
+   * 不传 = 行为与接入前完全一致（deadlineAt = startedAt + maxDurationMs 纯墙钟）。
+   * 传了之后 deadlineAt / 时间提醒 / 看门狗全部按「有效已用 = 墙钟 - 累计暂停」算。
+   */
+  clock?: PauseClock;
   /** 上下文窗口（估算压缩阈值用），默认 200000。 */
   contextWindow?: number;
   /** 模型单次输出上限（决定压缩阈值里的输出预留），默认 8192。 */
@@ -115,6 +127,12 @@ export interface RunAgentOptions {
    * 命中后 abort 它并销毁沙箱。它只用来打断正在进行的 LLM / 工具，最终 stopReason 仍是 canceled。
    */
   cancelSignal?: AbortSignal;
+  /**
+   * 单任务看门狗的即时信号（与 cancelSignal / signal 都不同）：
+   * 看门狗触发时 abort 它。收到后 stopReason 是 'watchdog'，生命周期按可重试错误处理；
+   * 绝不能复用 cancelSignal —— 那会把「运行时间过长」写成「任务已取消」。
+   */
+  watchdogSignal?: AbortSignal;
   signal?: AbortSignal;
 }
 
@@ -200,6 +218,47 @@ export const CALL_GRACE_MS = 2 * 60_000;
 export const CHECKPOINT_EVERY_MS = 3 * 60_000;
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
+
+/**
+ * 2026-12：按「有效已用」判断到点（墙钟 - 暂停）。
+ *
+ * 暂停只发生在等重活令牌时（见 queue/pause-clock.ts）。不传时钟时 pausedMs() 恒为 0，
+ * 与以前的 `now() >= deadlineAt` 一字不差。
+ */
+export function isPastDeadline(input: {
+  nowMs: number;
+  /** 本任务的起点（挂在时间轴上，不是「有效已用」）。 */
+  startedAt: number;
+  /** 时长上限；0 / 非有限 = 不限。 */
+  maxDurationMs: number;
+  /** 累计暂停毫秒数（不传 = 0）。 */
+  pausedMs?: number;
+}): boolean {
+  const { nowMs, startedAt, maxDurationMs } = input;
+  if (!Number.isFinite(maxDurationMs) || maxDurationMs <= 0) return false;
+  const effective = Math.max(0, nowMs - startedAt - (input.pausedMs ?? 0));
+  return effective >= maxDurationMs;
+}
+
+/**
+ * 2026-12：delegate 到 isPastDeadline 的便捷版（runAgent 主循环里每轮用）。
+ * 把「起点 + 上限 + 累计暂停」收在一处，避免多个判断点口径不一致。
+ */
+function pastDeadline(opts: {
+  nowMs: number;
+  startedAt: number;
+  maxDurationMs: number;
+  pausedMs: number;
+  /** 抢救阶段把上限放宽过一次：放宽后的上限（不传 = 用 maxDurationMs）。 */
+  overrideMs?: number;
+}): boolean {
+  return isPastDeadline({
+    nowMs: opts.nowMs,
+    startedAt: opts.startedAt,
+    maxDurationMs: opts.overrideMs ?? opts.maxDurationMs,
+    pausedMs: opts.pausedMs,
+  });
+}
 
 /** 用掉 40% 时长还没有产物时追加的指令。 */
 export function firstDraftInstruction(elapsedMs: number, totalMs: number): string {
@@ -394,6 +453,16 @@ async function runToolCall(
     });
     return { content: result.content, ok: result.ok, ...(result.images?.length ? { images: result.images } : {}) };
   } catch (e) {
+    // 2026-12 事故：沙箱已经没了（exec 连接失败 + Pod 不在了）不是「命令报错」，
+    // 不能当普通工具错误回给模型 —— 模型拿到这个只会反复换命令试，实测白跑十几分钟。
+    // 这里原样抛出，runAgent 的循环会立即结束本次执行，lifecycle 把它当可重试错误从检查点恢复。
+    //
+    // 2026-12 重活令牌的两种错误同样**必须穿透**，否则重试链路走不通：
+    //   - HeavyBusyError = 排队到上限都没拿到令牌。吞成工具报错的话，模型会以为
+    //     「这条命令失败了」，改写命令/重试，而真正该做的是**存检查点 + 重排整个任务**；
+    //   - HeavyAbortedError = 干到一半令牌被收回（进程组已 kill）。吞成工具报错的话，
+    //     模型会拿着一个假的「命令失败」继续磨，而这一步已经不该再执行了。
+    if (e instanceof SandboxLostError || e instanceof HeavyBusyError || e instanceof HeavyAbortedError) throw e;
     const message = (e as Error).message ?? String(e);
     opts.emit('tool', { name, summary: message.slice(0, 300), ok: false, durationMs: Date.now() - started });
     return { ok: false, content: JSON.stringify({ error: `工具执行异常：${message.slice(0, 500)}` }) };
@@ -456,6 +525,8 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     log,
   } = options;
   const now = options.now ?? Date.now;
+  /** 2026-12：暂停时钟（等重活令牌期间暂停计时）。不传 = 与接入前完全一致。 */
+  const clock = options.clock ?? NO_PAUSE;
   // 默认工具清单保持 6 个（issue #114 审查意见：render_video 由调用方按任务类型传，
   // 视频任务用 toolsForTask('video')；不传 tools 的调用方不应该白拿一个视频专用工具）。
   const toolList = tools.length > 0 ? tools : [findTool('read_file')!, findTool('write_file')!, findTool('edit_file')!, findTool('list_dir')!, findTool('grep')!, findTool('exec')!];
@@ -497,6 +568,25 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const startedAt = now();
   /** 时长截止点：抢救阶段会把它往后挪一次。 */
   let deadlineAt = maxDurationMs > 0 ? startedAt + maxDurationMs : Number.POSITIVE_INFINITY;
+  /**
+   * 2026-12：等重活令牌的暂停时间要顺延 deadline（否则重活还没开始干就到点了）。
+   *
+   * 实现：deadlineAt 仍是「含抢救顺延的截止点」（抢救把它挪到 now() + rescueMs）；
+   * 真实判断统一走 deadlineWithPaused()：把 clock.pausedMs() 加回去，等价于截止时间顺延同样多。
+   * 不传时钟时 pausedMs() 恒为 0，行为与接入前一致。
+   */
+  const pausedMs = (): number => clock.pausedMs();
+  /**
+   * 抢救阶段重设 deadlineAt 时的**暂停基准**。
+   *
+   * 抢救把 deadlineAt 挪到 `now() + rescueMs`，那是从「现在」重新算的 ——
+   * 如果此时把过去累计的 pausedMs 也加回去（`+ pausedMs()`），等于把抢救前
+   * 已经用掉的暂停时间**又白送一遍**，任务实际能多跑一大截。
+   * 所以记下当时的 pausedMs 作基准，之后只顺延「抢救之后新增的暂停」。
+   */
+  let pauseBaseAtDeadline = 0;
+  /** 当前实际生效的截止点（含暂停顺延）。 */
+  const deadlineWithPaused = (): number => deadlineAt + (pausedMs() - pauseBaseAtDeadline);
   /** 轮数上限：抢救阶段同样会放宽一次。 */
   let turnLimit = maxTurns;
   let rescued = false;
@@ -528,13 +618,18 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const aborted = (): boolean => options.signal?.aborted === true;
   /** 用户取消的即时信号：给 LLM / 工具用；不会改变 aborted 的语义。 */
   const canceledNow = (): boolean => options.cancelSignal?.aborted === true;
-  const toolSignal = options.signal && options.cancelSignal
-    ? AbortSignal.any([options.signal, options.cancelSignal])
-    : options.signal ?? options.cancelSignal;
+  /** 看门狗触发的信号（运行时间过长）：与用户取消 / worker 中止都区分开。 */
+  const watchdogNow = (): boolean => options.watchdogSignal?.aborted === true;
+  const signals = [options.signal, options.cancelSignal, options.watchdogSignal].filter(
+    (s): s is AbortSignal => s !== undefined,
+  );
+  const toolSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
 
   /** 预算检查：时长优先（挂死比烧 token 更常见），其次按「成本」而非裸 token。 */
   const budgetStop = (): StopReason | null => {
-    if (now() >= deadlineAt) return 'duration-budget';
+    // 2026-12：有效已用（墙钟 − 累计暂停）。暂停只发生在等重活令牌时，
+    // 把 pausedMs 加回来 = 截止点顺延同样多，否则重活还没开始干任务就到点了。
+    if (now() >= deadlineWithPaused()) return 'duration-budget';
     if (usageCost(usage) >= maxTokens) return 'token-budget';
     return null;
   };
@@ -559,6 +654,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     if ((await deliverableNow()) !== false) return false;
     rescued = true;
     deadlineAt = now() + rescueMs;
+    // 抢救后的截止点从「现在」重新算：把当时的 pausedMs 记作基准，
+    // 之后只顺延抢救之后新增的暂停 —— 否则把之前累计的暂停时间又白送一遍。
+    pauseBaseAtDeadline = pausedMs();
     turnLimit = turns + RESCUE_MAX_TURNS;
     messages.push({ role: 'user', content: RESCUE_INSTRUCTION });
     emit('step', { title: '已到执行上限但还没有产物：抢救一次，先把已有内容生成出来' });
@@ -567,13 +665,15 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   };
 
   /**
-   * 带硬截止的模型请求：超过 deadlineAt + callGraceMs 还没返回就中止这次请求。
+   * 带硬截止的模型请求：超过「当前生效截止点 + callGraceMs」还没返回就中止这次请求。
    * 返回 null 表示被截止打断（不是基础设施异常，不往上抛）。
    */
   const completeWithDeadline = async (
     req: Parameters<LLMClient['complete']>[0],
   ): Promise<Awaited<ReturnType<LLMClient['complete']>> | null> => {
-    const hardAt = deadlineAt + callGraceMs;
+    // 2026-12：硬截止也要加暂停顺延（等令牌的时间不吞任务时长）。
+    // 用相对量写：绝对长度仍是 callGraceMs，但起点是当前生效的截止点。
+    const hardAt = deadlineWithPaused() + callGraceMs;
     if (!Number.isFinite(hardAt)) return await llm.complete(req);
     const ctl = new AbortController();
     let hit = false;
@@ -584,7 +684,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     try {
       return await llm.complete({ ...req, signal: req.signal ? AbortSignal.any([req.signal, ctl.signal]) : ctl.signal });
     } catch (error) {
-      if (hit && !aborted() && !canceledNow()) return null;
+      if (hit && !aborted() && !canceledNow() && !watchdogNow()) return null;
       throw error;
     } finally {
       clearTimeout(timer);
@@ -603,6 +703,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     if (canceledNow() || await userCanceled()) {
       stopReason = 'canceled';
       summary = '任务已取消。';
+      break;
+    }
+    if (watchdogNow()) {
+      stopReason = 'watchdog';
+      summary = '任务运行时间过长，已中止。';
       break;
     }
     const budget = turn > turnLimit ? 'max-turns' : budgetStop();
@@ -656,7 +761,9 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     }
     // 3.12.0：按已用时长提醒（见 FIRST_DRAFT_AT / WRAP_UP_AT 的注释）。抢救阶段有自己的指令，不再叠加。
     if (maxDurationMs > 0 && options.hasDeliverable && !rescued) {
-      const elapsed = now() - startedAt;
+      // 2026-12：按「有效已用 = 墙钟 - 累计暂停」算（用 now() 而不是 clock 自带的时钟：
+      // 单测注入的 now 必须生效，否则所有时间相关用例都失去可控性）。
+      const elapsed = Math.max(0, now() - startedAt - clock.pausedMs());
       if (!firstDraftNoticeSent && elapsed >= maxDurationMs * FIRST_DRAFT_AT) {
         firstDraftNoticeSent = true;
         const has = await deliverableNow();
@@ -705,6 +812,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     };
     let res!: Awaited<ReturnType<typeof llm.complete>>;
     let canceledRequest = false;
+    let watchdogStop = false;
     let emptyOutput: LLMEmptyResponseError | null = null;
     let overDeadline = false;
     try {
@@ -733,8 +841,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (got) res = got;
       else overDeadline = true;
     } catch (error) {
-      // 3.16：思考吃光输出额度 → 就地提醒后接着做，不让整条任务重跑
-      if (error instanceof LLMEmptyResponseError && !canceledNow() && emptyNudges < EMPTY_OUTPUT_MAX_NUDGES) {
+      // 看门狗触发（运行时间过长）：打断在途请求后按 watchdog 收尾，不当基础设施异常往上抛。
+      if (watchdogNow()) {
+        watchdogStop = true;
+        // 3.16：思考吃光输出额度 → 就地提醒后接着做，不让整条任务重跑
+      } else if (error instanceof LLMEmptyResponseError && !canceledNow() && emptyNudges < EMPTY_OUTPUT_MAX_NUDGES) {
         emptyOutput = error;
       } else {
         // 用户取消时 lifecycle 会 abort cancelSignal；这里不要当成基础设施异常往上抛。
@@ -744,6 +855,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     } finally {
       if (reasoning) sendThought();
       if (reasoning.trim()) lastThought = reasoning;
+    }
+    if (watchdogStop) {
+      stopReason = 'watchdog';
+      summary = '任务运行时间过长，已中止。';
+      break;
     }
     if (canceledRequest) {
       stopReason = 'canceled';
@@ -794,6 +910,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         stopReason = 'canceled';
         break;
       }
+      if (watchdogNow()) {
+        stopReason = 'watchdog';
+        break;
+      }
       emit('step', { title: `调用工具 ${call.function.name}` });
       if (call.function.name === 'view_image' && ++imageViews > MAX_IMAGE_VIEWS_PER_RUN) {
         const error = `view_image 已经用了 ${MAX_IMAGE_VIEWS_PER_RUN} 次，本任务不能再看图了。不要靠看图挑素材或自查效果：直接完成并交付，FinalCheck 会截图做视觉检查。`;
@@ -815,21 +935,23 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     // 3.10.0：工具返回的图片 —— 等这一轮所有 tool 消息都回填完，再追加一条带图片的 user 消息
     // （tool_calls 后面必须紧跟对应的 tool 消息，中间不能插 user）。之前轮的图片换成一句占位，
     // 只保留最新一组，避免每轮都重复付图片的 token。
-    if (roundImages.length > 0 && stopReason !== 'canceled' && stopReason !== 'aborted') {
+    if (roundImages.length > 0 && stopReason !== 'canceled' && stopReason !== 'aborted' && stopReason !== 'watchdog') {
       attachToolImages(messages, roundImages);
     }
-    if (stopReason === 'canceled' || stopReason === 'aborted') {
+    if (stopReason === 'canceled' || stopReason === 'aborted' || stopReason === 'watchdog') {
       // 审查意见 #5：assistant 的 tool_calls 每条都必须有对应的 tool 消息，
       // 否则这段历史存库后下一轮拼请求会被网关以 400 拒绝（悬空 tool_call）。
       // 没来得及执行的调用在这里补一条结果（中止与取消分别是不同原因）。
-      const reason = stopReason === 'aborted' ? 'aborted' : 'canceled';
+      const reason = stopReason === 'aborted' ? 'aborted' : stopReason === 'watchdog' ? 'watchdog' : 'canceled';
       for (const call of res.toolCalls.slice(handled)) {
         messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: reason }) });
       }
       summary =
         stopReason === 'aborted'
           ? 'worker 已中止（连接断开或正在退出），任务留给 broker 重投后重做。'
-          : '任务已取消。';
+          : stopReason === 'watchdog'
+            ? '任务运行时间过长，已中止。'
+            : '任务已取消。';
       break;
     }
     if (allFailed && res.toolCalls.length > 0) {
@@ -857,7 +979,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     messages.push({ role: 'user', content: `${FINAL_TURN_INSTRUCTION}\n${BUDGET_STOP_TEXT}` });
     try {
       // 收尾请求也受时长约束：已经超时就不再等一次可能很慢的收尾。
-      const overDeadline = now() >= deadlineAt;
+      const overDeadline = now() >= deadlineWithPaused();
       if (overDeadline) {
         summary = `${BUDGET_STOP_TEXT}（已到总时长上限，跳过收尾请求）`;
       } else {

@@ -101,5 +101,5 @@ export function buildWorkerRuntime(cfg: WorkerConfig, deps: WorkerDeps) {
     return used < cfg.queue.dailyTokenBudget;
   };
 
-  return { lifecycle, budgetAllowsWork };
+  return { lifecycle, budgetAllowsWork, heavyGate };
 }

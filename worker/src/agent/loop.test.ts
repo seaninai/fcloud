@@ -144,6 +144,46 @@ describe('runAgent 取消', () => {
   });
 });
 
+describe('runAgent 看门狗信号（2026-12 事故第 3 条的审查意见）', () => {
+  it('watchdogSignal 已经 aborted 时一个请求都不发，stopReason 是 watchdog（不是 canceled）', async () => {
+    const sandbox = createFakeSandbox();
+    const llm = createFakeLLM([]);
+    const ctl = new AbortController();
+    ctl.abort();
+    const result = await runAgent({
+      taskId: 't6c', taskType: 'site', prompt: 'p', sandbox, llm, watchdogSignal: ctl.signal,
+    });
+    // 看门狗既不是用户取消也不是 worker 退出：lifecycle 据此走重试 / 写 failed
+    expect(result.stopReason).toBe('watchdog');
+    expect(result.summary).toBe('任务运行时间过长，已中止。');
+    expect(llm.requests).toHaveLength(0);
+  });
+
+  it('请求进行中 abort watchdogSignal：打断 LLM，按 watchdog 收尾而不是抛普通错误', async () => {
+    const sandbox = createFakeSandbox();
+    const ctl = new AbortController();
+    let requested = false;
+    const llm = {
+      requests: [] as unknown[],
+      async complete(req: { signal?: AbortSignal }) {
+        requested = true;
+        return await new Promise((_resolve, reject) => {
+          req.signal?.addEventListener('abort', () => reject(Object.assign(new Error('watchdog'), { name: 'AbortError' })), { once: true });
+          setTimeout(() => ctl.abort(), 0);
+        });
+      },
+    };
+    const result = await runAgent({
+      taskId: 't6d', taskType: 'site', prompt: 'p', sandbox,
+      llm: llm as never, watchdogSignal: ctl.signal,
+    });
+    expect(requested).toBe(true);
+    expect(result.stopReason).toBe('watchdog');
+    // 不能冒充用户取消：文案与 stopReason 都不一样
+    expect(result.summary).not.toBe('任务已取消。');
+  });
+});
+
 describe('runAgent 空回复与非法参数', () => {
   it('模型只调工具不回答时，靠轮数上限收尾', async () => {
     const sandbox = createFakeSandbox();

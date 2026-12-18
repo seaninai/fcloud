@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## 3.26.0 — 2026-12-19
+
+### 中文
+- **任务隔离与看门狗（§31）**：
+  - RabbitMQ 消费超时调至 2 小时；通道断开不再连坐中止同进程其余任务；MySQL 新增原子心跳租约（`015_task_lease.sql`）防止重复接管；沙箱 Pod 名带执行次数防旧执行异步误删新沙箱；单任务看门狗调整为 65 分钟（建好沙箱起算，触发后进入重试而非标成取消）；取消任务时先存检查点再删沙箱。
+- **Redis 重活令牌 4 个漏洞修复与遗留沙箱快回收（§33）**：
+  - 删除“排队 2 分钟拿不到令牌即强行放行”的后门，改为排队上限 10 分钟（`HEAVY_MAX_QUEUE_MS`），超限抛 `HeavyBusyError` 存检查点后重排；排队支持 `AbortSignal`，取消/退出立即唤醒。
+  - 等令牌期间暂停任务计时（每任务独立 `PauseClock`），同步顺延 agent deadline、LLM 调用超时与看门狗。
+  - 续约失败立刻重试 3 次并尝试单次重申；仍失败则通过 `setsid` 进程组强杀沙箱内重活进程（`wrapWithProcessGroup` / `killHeavyProcessGroup`）；单令牌连续占用超过 15 分钟（`HEAVY_HOLD_ALERT_MS`）触发告警。
+  - Worker 每 20 秒写 Redis 心跳并为沙箱打 `fcloud.dev/worker` 标签；owner 失联超 2 分钟按 UID 前置条件快速回收遗留沙箱（带本地观察表防 Redis 重启误杀）。
+
+### English
+- **Task isolation & watchdog (§31)**:
+  - Raised RabbitMQ consumer timeout to 2h; channel drops no longer abort sibling tasks; added atomic MySQL heartbeat lease (`015_task_lease.sql`); included attempt in sandbox Pod names to prevent stale deletes; adjusted per-task watchdog to 65m (from sandbox ready, retriable); checkpoint before destroying sandbox on cancellation.
+- **Redis heavy-token hardening & fast orphan-sandbox reaping (§33)**:
+  - Removed the 2-minute bypass fallback; queue up to `HEAVY_MAX_QUEUE_MS` (10m) then checkpoint and requeue on `HeavyBusyError`; added `AbortSignal` support to cancel queued waits immediately.
+  - Added per-task `PauseClock` so heavy-token wait time does not consume agent deadline, LLM call deadline, or watchdog budget.
+  - On lease renewal failure, retry 3x and attempt one re-acquire; if still lost, abort and kill the sandbox process group (`setsid` + `killHeavyProcessGroup`); alert when a token hold exceeds `HEAVY_HOLD_ALERT_MS` (15m).
+  - Workers emit Redis heartbeats and label sandboxes with `fcloud.dev/worker`; reap loop deletes orphaned sandboxes after owner disappearance > 2m with UID preconditions and a local observation guard against Redis restarts.
+
 ## 3.24.3 — 2026-12-18
 
 ### 中文

@@ -103,7 +103,7 @@ describe('loadConfig', () => {
     expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 1, render_video: 3, preview_video: 3, exec_build: 1 });
     expect(cfg.heavyTokens.leaseMs).toBe(60_000);
     expect(cfg.heavyTokens.heartbeatMs).toBe(20_000);
-    expect(cfg.heavyTokens.acquireTimeoutMs).toBe(120_000);
+    expect(cfg.heavyTokens.acquireTimeoutMs).toBe(600_000); // 2026-12：HEAVY_MAX_QUEUE_MS 默认 10 分钟
     expect(cfg.heavyTokens.pollMs).toBe(250);
     expect(cfg.heavyTokens.queueAliveMs).toBe(30_000);
   });
@@ -127,9 +127,12 @@ describe('loadConfig', () => {
       HEAVY_WEIGHT_EXEC_BUILD: '1',
       HEAVY_LEASE_MS: '30000',
       HEAVY_HEARTBEAT_MS: '10000',
-      HEAVY_ACQUIRE_TIMEOUT_MS: '60000',
+      HEAVY_MAX_QUEUE_MS: '60000',
       HEAVY_POLL_MS: '50',
       HEAVY_QUEUE_ALIVE_MS: '5000',
+      HEAVY_HOLD_ALERT_MS: '600000',
+      WORKER_HEARTBEAT_MS: '10000',
+      WORKER_OWNER_GONE_MS: '90000',
     });
     expect(cfg.heavyTokens.total).toBe(2);
     expect(cfg.heavyTokens.weights).toEqual({ verify_browser: 1, verify_document: 2, render_video: 4, preview_video: 2, exec_build: 1 });

@@ -47,6 +47,13 @@ export class K8sApiError extends Error {
 
 /** Pod 的可读子集（只声明启动判定要用的字段，见 k8s-wait.ts）。 */
 export interface PodLike {
+  metadata?: {
+    name?: string;
+    /** 创建时由 kubelet 分配；destroy 的 uid precondition 靠它（2026-12 事故）。 */
+    uid?: string;
+    /** 非空 = 正在删除（k8s 的 graceful deletion）。 */
+    deletionTimestamp?: string;
+  };
   status?: {
     phase?: string;
     containerStatuses?: Array<{

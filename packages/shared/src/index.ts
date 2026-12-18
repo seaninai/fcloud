@@ -537,6 +537,14 @@ export interface SandboxCreateOptions {
   /** 任务类型：k8s 驱动贴成 Pod 标签 fcloud.type，监控看板按它区分「网页 / 视频 …」。可选，不影响调度。 */
   taskType?: TaskType;
   /**
+   * 这是第几次执行（2026-12 事故）：k8s 驱动把它拼进 Pod 名（`sbx-<taskId>-a<attempt>`）。
+   *
+   * 为什么需要：以前名字只由 taskId 决定，重投后新建的沙箱和上一次同名，
+   * 旧沙箱晚到的异步 destroy 会把新的也删掉（k8s 事件：新 Pod 创建 4 秒后被 Killing）。
+   * 可选：不传时驱动退回不带后缀的老名字（单测 / 老调用方）。
+   */
+  attempt?: number;
+  /**
    * 慢启动阶段的进度提示。返回 Promise 时驱动会等它落盘再继续轮询
    * （保证进度事件的 seq 顺序与真实先后一致）。
    */

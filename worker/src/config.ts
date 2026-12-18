@@ -100,6 +100,17 @@ export interface WorkerConfig {
    * 这一版只做接入 + 框架，开关留给后续任务打开并观察。
    */
   heavyTokens: HeavyTokenConfig;
+  /**
+   * 2026-12（漏洞 3）：重活令牌持有过久的告警阈值（毫秒）。
+   * 取 15 分钟：视频渲染上限 10 分钟，再长基本就是卡住。
+   */
+  heavyHoldAlertMs: number;
+  /**
+   * 2026-12（漏洞 4）：worker 心跳节奏与「owner 真的死了」的阈值。
+   * 心跳 20 秒一次、键 TTL 60 秒；owner 心跳消失超过 2 分钟才回收它的沙箱。
+   */
+  workerHeartbeatMs: number;
+  workerOwnerGoneMs: number;
   /** 告警推送（ALERT_WEBHOOK_URL 为空 = 整个功能关闭）。 */
   alerts: AlertConfig;
 }
@@ -300,10 +311,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
       },
       leaseMs: num(env.HEAVY_LEASE_MS, 60_000),
       heartbeatMs: num(env.HEAVY_HEARTBEAT_MS, 20_000),
-      acquireTimeoutMs: num(env.HEAVY_ACQUIRE_TIMEOUT_MS, 120_000),
+      /**
+       * 2026-12：排队总上限（毫秒）。**超限就抛 HeavyBusyError，不放行**。
+       *
+       * 以前叫 acquireTimeoutMs，那时候超限是「返回 null、照旧执行」—— 那是闸门的后门，已删除。
+       * 取 10 分钟：单轮任务时长上限是 15 分钟，排队 10 分钟后还剩约 5 分钟真干活；
+       * 再久就宁可存检查点重排一次，比「卡在排队里把预算耗光」划算。
+       */
+      acquireTimeoutMs: num(env.HEAVY_MAX_QUEUE_MS, 10 * 60_000),
       pollMs: num(env.HEAVY_POLL_MS, 250),
       queueAliveMs: num(env.HEAVY_QUEUE_ALIVE_MS, 30_000),
     },
+    /**
+     * 2026-12（漏洞 3）：重活令牌持有过久的告警阈值（毫秒）。
+     *
+     * 依据：一个重活正常最长的就是视频渲染 10 分钟上限，15 分钟还在续约 → 基本就是卡住了。
+     * 它占着内存名额，其他任务只能排队；告警会带 taskId / kind / 已占时长。
+     */
+    heavyHoldAlertMs: num(env.HEAVY_HOLD_ALERT_MS, 15 * 60_000),
+    /**
+     * 2026-12（漏洞 4）：worker 心跳（reap 靠它判断「我建的沙箱主人还活着吗」）。
+     * 心跳键 TTL 60 秒（3 个周期，容忍两次丢包）；owner 心跳消失超过 2 分钟才回收它的沙箱。
+     */
+    workerHeartbeatMs: num(env.WORKER_HEARTBEAT_MS, 20_000),
+    workerOwnerGoneMs: num(env.WORKER_OWNER_GONE_MS, 2 * 60_000),
     alerts: parseAlertConfig(env),
   };
 }

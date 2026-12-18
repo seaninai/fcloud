@@ -9,6 +9,7 @@ import type { ExecResult, Sandbox, TaskType } from '@fcloud/shared';
 import type { ToolSchema } from '../llm/types.js';
 import type { SandboxSample } from '../sandbox/usage.js';
 import { isHeavyExec, type OpKind, type OpMetrics } from '../agent/ops.js';
+import { wrapWithProcessGroup } from '../sandbox/process-group.js';
 import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
 import { webFetch, webSearch } from '@fcloud/web-tools';
 import { reviewDiffTool } from './review-diff-tool.js';
@@ -47,7 +48,7 @@ export interface ToolContext {
       /** 削峰（3.2）：令牌按哪一类重活算（不传 = kind）。 */
       gateKind?: string;
     },
-    fn: () => Promise<T>,
+    fn: (opCtx?: { signal?: AbortSignal | null; opId?: string | null }) => Promise<T>,
   ) => Promise<T>;
   /** worker 日志（issue #114：渲染的耗时 / CPU 要进日志）。可选，不传就静默。 */
   log?: (message: string) => void;
@@ -568,7 +569,7 @@ export const execTool: AgentTool = {
           detail: cmd,
           ok: (result) => (result as ExecResult).exitCode === 0,
         },
-        () => ctx.sandbox.exec(cmd, { cwd, timeoutMs }),
+        (opCtx) => ctx.sandbox.exec(opCtx?.opId ? wrapWithProcessGroup(cmd, opCtx.opId) : cmd, { cwd, timeoutMs }),
       );
       return execResultToTool(cmd, cwd, gated);
     }
@@ -760,8 +761,8 @@ export const renderVideoTool: AgentTool = {
     // 用对象接：TS 的控制流分析认为「只在回调里赋值的 let」始终是初始值 null。
     const captured: { metrics: OpMetrics | null } = { metrics: null };
 
-    const execute = async (): Promise<RenderRun> => {
-      const exec = await ctx.sandbox.exec(cmd, { timeoutMs: RENDER_VIDEO_TIMEOUT_MS });
+    const execute = async (opCtx?: { signal?: AbortSignal | null; opId?: string | null }): Promise<RenderRun> => {
+      const exec = await ctx.sandbox.exec(opCtx?.opId ? wrapWithProcessGroup(cmd, opCtx.opId) : cmd, { timeoutMs: RENDER_VIDEO_TIMEOUT_MS });
       return { exec, sizeBytes: exec.exitCode === 0 ? await renderedSize(ctx, target.output) : null };
     };
 
@@ -1103,7 +1104,8 @@ export const previewFramesTool: AgentTool = {
       return fail('preview_frames 准备失败', `写不进 ${PREVIEW_SCRIPT_PATH}：${(e as Error).message}。先按提示词建好 ${RENDER_VIDEO_DIR} 工程`);
     }
     const cmd = previewFramesCommand(composition.composition, frames.frames);
-    const execute = (): Promise<ExecResult> => ctx.sandbox.exec(cmd, { timeoutMs: PREVIEW_TIMEOUT_MS });
+    const execute = (opCtx?: { signal?: AbortSignal | null; opId?: string | null }): Promise<ExecResult> =>
+      ctx.sandbox.exec(opCtx?.opId ? wrapWithProcessGroup(cmd, opCtx.opId) : cmd, { timeoutMs: PREVIEW_TIMEOUT_MS });
     // 记成 exec_heavy（detail 标明 preview_frames）：本质就是一条较重的命令，统计口径与 exec 一致。
     const run = ctx.withOp
       ? await ctx.withOp(
