@@ -96,7 +96,7 @@ describe('RabbitMQ consumer_timeout', () => {
   });
 
   it('模板真的引用了这个值（防止只改 values 不改模板）', () => {
-    expect(dataTemplate).toMatch(/^\s*consumer_timeout = \{\{\s*\.Values\.rabbitmq\.consumerTimeoutMs\s*\}\}\s*$/m);
+    expect(dataTemplate).toMatch(/^\s*consumer_timeout = \{\{\s*\.Values\.rabbitmq\.consumerTimeoutMs\s*\|\s*int64\s*\}\}\s*$/m);
   });
 
   it('rabbitmq 的 pod 模板带 configmap checksum 注解（配置改了要能滚动生效）', () => {
