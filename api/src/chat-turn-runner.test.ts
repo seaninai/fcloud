@@ -23,8 +23,12 @@ const CONVERSATION_ID = '01m90z7zq9c26v6p6h7pb3ctkv';
 const TURN_ID = '01m90z7zq9c26v6p6h7pb3ctkw';
 const SESSION_TOKEN = 'a'.repeat(43);
 
-/** 只回答 executeTurn 会碰到的查询；其它一律空结果。 */
-function fakeMysql(opts: { incognito?: boolean; memoryEnabled?: boolean } = {}) {
+/** 只回答 executeTurn 会碰到的查询；其它一律空结果。
+ *
+ * `opts.messageRows`：模拟 messages 表里的**历史消息**（按 id 升序）。
+ * 只用到其中的 uploads 类消息（与真实查询一致）。
+ */
+function fakeMysql(opts: { incognito?: boolean; memoryEnabled?: boolean; messageRows?: Array<Record<string, unknown>> } = {}) {
   const queries: string[] = [];
   const assistantMessages: Array<Extract<MessageContent, { type: 'text' }>> = [];
   const pool = {
@@ -44,8 +48,15 @@ function fakeMysql(opts: { incognito?: boolean; memoryEnabled?: boolean } = {}) 
       if (/COUNT\(\*\) AS active FROM tasks/i.test(sql)) return [[{ active: 0 }]];
       if (/SELECT.*FROM tasks/i.test(sql)) return [[]];
       if (/FROM conversations/i.test(sql)) return [[{ id: CONVERSATION_ID, incognito: opts.incognito === false ? 0 : 1 }]];
-      // 历史：本用例没有更早的消息（本轮消息已落库，这里故意返回空，走「新会话」路径）
-      if (/FROM messages/i.test(sql) && /SELECT/i.test(sql)) return [[]];
+      // 历史：默认没有更早的消息（本轮消息已落库，这里故意返回空，走「新会话」路径）。
+      // 最近几条消息查询（找带图的附件消息）单独走 messageRows（新的在前）。
+      if (/FROM messages/i.test(sql) && /SELECT/i.test(sql)) {
+        if (/SELECT content FROM messages/i.test(sql) && /ORDER BY id DESC LIMIT/i.test(sql) && opts.messageRows) {
+          // 真实 SQL 是 `SELECT content FROM messages ... ORDER BY id DESC LIMIT 6`：新的在前，每行包一层 content。
+          return [[...opts.messageRows].reverse().map((row) => ({ content: row }))];
+        }
+        return [[]];
+      }
       if (/INSERT INTO messages/i.test(sql)) {
         assistantMessages.push(JSON.parse(String(params[1])));
         return [{ insertId: 1 }];
@@ -145,9 +156,11 @@ async function runWith(opts: {
   job?: Partial<TurnJob>;
   records?: UploadRecord[];
   signer?: { getUrl: (objectKey: string, disposition: 'inline' | 'attachment', name: string, contentType: string) => Promise<string> } | null;
+  /** 历史消息（含 uploads 类）：验证历史图片接力。 */
+  messageRows?: Array<Record<string, unknown>>;
 }): Promise<{ out: Awaited<ReturnType<typeof executeTurn>>; fakeLlm: FakeLlm; log: ReturnType<typeof fakeLog> }> {
   const fakeLlm = await startFakeLlm(() => ({ deltas: ['图里是一只猫。'] }));
-  const mysql = fakeMysql();
+  const mysql = fakeMysql(opts.messageRows ? { messageRows: opts.messageRows } : {});
   const redis = fakeRedis();
   const log = fakeLog();
   const records = opts.records ?? [];
@@ -163,6 +176,64 @@ async function runWith(opts: {
   const out = await executeTurn(options, { ...baseJob, ...(opts.job ?? {}) }, log.logger);
   return { out, fakeLlm, log };
 }
+
+describe('executeTurn：历史消息里的图片接力（2026-12）', () => {
+  it('当前消息没带图、前一条带图 → 把前一条的图附到本轮消息上', async () => {
+    const { out, fakeLlm, log } = await runWith({
+      // 用户上一条传了作业照片，这一条只说「直接写出答案」
+      job: { text: '不用做文件，直接写出答案给我', uploadIds: [] },
+      messageRows: [
+        { type: 'text', text: '打勾的写了，过程简短一点' },
+        { type: 'uploads', uploadIds: ['hw'] },
+      ],
+      records: [uploadRecord({ id: 'hw', name: '作业.png', objectKey: 'hw/hw.png' })],
+    });
+    expect(out.status, out.error ?? 'no error').toBe('done');
+    const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
+    expect(Array.isArray(last.content)).toBe(true);
+    expect(last.content).toEqual([
+      { type: 'text', text: expect.stringContaining('不用做文件，直接写出答案给我') },
+      { type: 'image_url', image_url: { url: SIGNED_IMAGE_URL } },
+    ]);
+    // 文字说明里要告诉模型图来自前面的消息（否则它会说「图片没传上来」）
+    expect(JSON.stringify(last.content)).toContain('来自前面消息');
+    // 日志仍然只有张数
+    expect(JSON.stringify(log.records)).not.toContain(SIGNED_IMAGE_URL);
+    await fakeLlm.close();
+  });
+
+  it('当前消息自己带了图 → 不再把历史图片也附上（只一张）', async () => {
+    const { out, fakeLlm } = await runWith({
+      job: { text: '这张呢', uploadIds: ['now'] },
+      messageRows: [
+        { type: 'text', text: '上一题' },
+        { type: 'uploads', uploadIds: ['hw'] },
+      ],
+      records: [
+        uploadRecord({ id: 'hw', name: '作业.png', objectKey: 'hw/hw.png' }),
+        uploadRecord({ id: 'now', name: '现在.png', objectKey: 'now/now.png' }),
+      ],
+    });
+    expect(out.status, out.error ?? 'no error').toBe('done');
+    const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
+    expect(Array.isArray(last.content)).toBe(true);
+    const images = (last.content as Array<{ type: string }>).filter((part) => part.type === 'image_url');
+    expect(images).toHaveLength(1);
+    await fakeLlm.close();
+  });
+
+  it('历史里没有附件消息（超过窗口 / 从没传过图）→ 本轮仍是纯文字', async () => {
+    const { out, fakeLlm } = await runWith({
+      job: { text: '你好', uploadIds: [] },
+      messageRows: [{ type: 'text', text: '在吗' }],
+      records: [],
+    });
+    expect(out.status, out.error ?? 'no error').toBe('done');
+    const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
+    expect(Array.isArray(last.content)).toBe(false);
+    await fakeLlm.close();
+  });
+});
 
 describe('executeTurn：uploadIds → 预签名图片 → image_url', () => {
   it('本人的图片进入最后一条 user 消息；别人的 / 不存在的 id 跳过', async () => {

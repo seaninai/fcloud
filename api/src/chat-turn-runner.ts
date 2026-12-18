@@ -14,7 +14,7 @@ import type { Redis } from 'ioredis';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { ulid } from 'ulid';
 import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
-import { resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
+import { EARLIER_IMAGE_MAX, EARLIER_IMAGE_WINDOW_MESSAGES, resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
 import { buildAnnouncement, createTurnEmitter, historyEntries, isContinueInstruction, runTurn, type ToolSource } from './chat-turn.js';
 import { extractMemories, recentUserTexts, rememberedFooter, shouldExtractMemory } from './memory-extract.js';
 import { budgetHistory, historyBudget } from './history-budget.js';
@@ -142,10 +142,47 @@ export async function readEarlierUploadIds(mysql: Pool, conversationId: string):
     const ids: string[] = [];
     for (const row of rows) {
       const content = typeof row.content === 'string' ? JSON.parse(row.content) as unknown : row.content;
+      // 窗口按全部消息数（不只数附件消息），再在窗口里挑附件消息：否则 20 轮前的图也会被翻出来。
+      if ((content as { type?: unknown } | null)?.type !== 'uploads') continue;
       const list = (content as { uploadIds?: unknown } | null)?.uploadIds;
       if (Array.isArray(list)) for (const id of list) if (typeof id === 'string') ids.push(id);
     }
     return ids;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 2026-12：最近一条**带图片**的用户消息里的 uploadIds（新的在前，最多 EARLIER_IMAGE_MAX 个）。
+ *
+ * 线上：用户传了 4 张作业照片，下一条说「不用做文件，直接写出答案」——图片只在第一条消息里发过，
+ * 第二回合的请求里根本没有 image_url，模型于是回「图片没有传上来，我看不到」。
+ * 这里把最近一条带图消息的图重新交给 resolveChatAttachments 附上（同一套签名 / 大小 / 归属校验）。
+ *
+ * 只往里看 EARLIER_IMAGE_WINDOW_MESSAGES 条消息（含当前这条）——再早的图就不再重发，
+ * 否则一次普通追问会无缘无故地带上十轮前的图（每张约 1k token）。
+ * 查询失败不影响回合（返回空）。
+ */
+export async function readEarlierImageUploadIds(mysql: Pool, conversationId: string, currentUploadIds: string[] = []): Promise<string[]> {
+  const current = new Set(currentUploadIds.map((id) => id.trim()).filter(Boolean));
+  try {
+    const [rows] = await mysql.execute<RowDataPacket[]>(`
+      SELECT content FROM messages
+      WHERE conversation_id = ?
+      ORDER BY id DESC LIMIT ${EARLIER_IMAGE_WINDOW_MESSAGES}
+    `, [conversationId]);
+    // 从新到旧找**第一条确实带图**的附件消息：只拿那一条的图，不拿多条（避免重复行）。
+    for (const row of rows) {
+      const content = typeof row.content === 'string' ? JSON.parse(row.content) as unknown : row.content;
+      // 窗口按全部消息数（不只数附件消息），再在窗口里挑附件消息：否则 20 轮前的图也会被翻出来。
+      if ((content as { type?: unknown } | null)?.type !== 'uploads') continue;
+      const list = (content as { uploadIds?: unknown } | null)?.uploadIds;
+      if (!Array.isArray(list)) continue;
+      const ids = list.filter((id): id is string => typeof id === 'string' && id !== '' && !current.has(id));
+      if (ids.length > 0) return ids.slice(0, EARLIER_IMAGE_MAX);
+    }
+    return [];
   } catch {
     return [];
   }
@@ -512,6 +549,11 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         uploadIds: job.uploadIds ?? [],
         // 3.7.0：之前消息里的文档也带上（只在配了 reader 时才查）
         earlierUploadIds: opts.uploads?.reader ? await readEarlierUploadIds(opts.mysql, job.conversationId) : [],
+        // 2026-12：当前消息没带图时，把最近一条带图片的用户消息的图重新附上（最多 4 张、只看最近 6 条）。
+        // 不这样接力，模型下一轮就看不到图，只能回「图片没有传上来」。
+        earlierImageUploadIds: (job.uploadIds?.length ?? 0) === 0
+          ? await readEarlierImageUploadIds(opts.mysql, job.conversationId, job.uploadIds ?? [])
+          : [],
         log,
       }))(),
     ]);
@@ -527,7 +569,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
       );
     }
     // 只记张数，不记 URL / 文件名（预签名 URL 等同临时凭据）
-    if ((job.uploadIds?.length ?? 0) > 0 || attachments.documentCount > 0) {
+    if ((job.uploadIds?.length ?? 0) > 0 || attachments.documentCount > 0 || attachments.imageCount > 0) {
       log.info(
         { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, documents: attachments.documentCount, pdfFiles: attachments.files.length, skipped: attachments.skippedCount },
         'Chat turn attachments',

@@ -34,6 +34,15 @@ export const PDF_DIRECT_MAX_BYTES = 15 * 1024 * 1024;
 /** 之前消息里的文件最多再带几个（让追问「第二段什么意思」还能答）。 */
 export const CHAT_EARLIER_FILES_MAX = 4;
 
+/**
+ * 2026-12：往回找「最近一条带图片的用户消息」的窗口。
+ * 用户传图后说「答案呢」「不用做文件，直接写出来」，图片就在前一条上下；把窗口限制在
+ * 6 条以内既能接住这种追问，又不会把十轮以前的图无缘无故地重发（每张图约 1k token）。
+ */
+export const EARLIER_IMAGE_WINDOW_MESSAGES = 6;
+/** 从历史里重新附上的图片最多几张（与当前消息的磁盘图不同：历史图只取前几张，控制请求体）。 */
+export const EARLIER_IMAGE_MAX = 4;
+
 /** 从对象存储读字节（集群内地址）。超过 maxBytes 返回 null，不读进内存。 */
 export interface UploadReader {
   read(objectKey: string, maxBytes: number): Promise<Uint8Array | null>;
@@ -103,6 +112,12 @@ export interface ResolveChatAttachmentsInput {
   uploadIds: string[];
   /** 本会话之前消息里的 uploadIds（新的在前）；只取其中的文档，图片不重发。 */
   earlierUploadIds?: string[];
+  /**
+   * 2026-12：当前这条消息**没有**图片时，从历史里重新附上的图片 uploadId（最多 EARLIER_IMAGE_MAX 张）。
+   * 走同一套签名 / 大小限制 / 归属校验；只在 currentUploadIds 里一张图都没有时生效。
+   * 不传 / 空数组 = 不重发历史图片（旧调用方行为不变）。
+   */
+  earlierImageUploadIds?: string[];
   /** 只用来记「解析了几张」的统计，不记 URL / 文件名。 */
   log?: Pick<FastifyBaseLogger, 'info'>;
 }
@@ -140,7 +155,11 @@ const shortName = (name: string): string => {
 export async function resolveChatAttachments(input: ResolveChatAttachmentsInput): Promise<ChatAttachments> {
   const ids = [...new Set(input.uploadIds.map((id) => id.trim()).filter(Boolean))];
   const earlierIds = [...new Set((input.earlierUploadIds ?? []).map((id) => id.trim()).filter((id) => id && !ids.includes(id)))];
-  if (ids.length === 0 && earlierIds.length === 0) return EMPTY;
+  // 2026-12：历史消息里的图片（用户上一条传了作业照片，这一条说「直接写答案」）。
+  // 只在**当前消息自己一张图都没有**时重发；当前带了图就只用当前的，不重复占 token。
+  const earlierImageIds = [...new Set((input.earlierImageUploadIds ?? []).map((id) => id.trim()).filter((id) => id && !ids.includes(id)))]
+    .slice(0, EARLIER_IMAGE_MAX);
+  if (ids.length === 0 && earlierIds.length === 0 && earlierImageIds.length === 0) return EMPTY;
 
   const { uploads } = input;
   const notes: string[] = [];
@@ -160,7 +179,7 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
     };
   }
 
-  const allRecords = await uploads.store.list(input.userId, [...ids, ...earlierIds]);
+  const allRecords = await uploads.store.list(input.userId, [...ids, ...earlierIds, ...earlierImageIds]);
   const records = allRecords.filter((record) => ids.includes(record.id));
   // 按用户原始顺序取回；别人的 / 不存在的 id 不在 records 里 → 静默跳过（不泄露存在性）。
   const byId = new Map(records.map((record) => [record.id, record]));
@@ -192,6 +211,23 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
       images.push(await uploads.signer.getUrl(record.objectKey, 'inline', record.name, record.contentType));
     } catch {
       signFailed += 1;
+    }
+  }
+
+  // 2026-12：当前消息没有图时，把历史里最近一条带图片的消息重新附上。
+  // 复用同一条签名通路（inline + 登记类型），所以权限校验与大小限制与当前消息完全一致：
+  // store.list 已经按 userId 过滤（别人的 id 不会出现），签名失败只计数不报错。
+  const earlierImages: string[] = [];
+  let earlierImageSignFailed = 0;
+  if (images.length === 0 && earlierImageIds.length > 0) {
+    for (const id of earlierImageIds) {
+      const record = allRecords.find((r) => r.id === id);
+      if (!record || !isChatImage(record.contentType)) continue;
+      try {
+        earlierImages.push(await uploads.signer.getUrl(record.objectKey, 'inline', record.name, record.contentType));
+      } catch {
+        earlierImageSignFailed += 1;
+      }
     }
   }
 
@@ -260,26 +296,40 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
   }
   if (signFailed > 0) notes.push(`（有 ${signFailed} 张图片读取失败，没有提供给你；请按现有信息回答，不要编造图里的内容。）`);
   if (truncated > 0) notes.push(`（图片超过单条消息上限 ${CHAT_MAX_IMAGES} 张，这次只提供了前 ${images.length} 张。）`);
+  // 2026-12：这些图来自**前面的消息**——必须是清告诉模型，否则它会把图当成用户刚发的新图，
+  // 或者反过来又说「没看到图」（线上就是这么回「图片没有传上来」的）。
+  if (earlierImages.length > 0) {
+    notes.push(
+      `（附带的 ${earlierImages.length} 张图片来自前面消息（用户更早发的那几条），不是这一条新发的；` +
+        '它们已经附在本条消息里了，直接看就行。**不要**说「图片没传上来 / 看不到图片」，也不要把图转成文件。',
+    );
+  }
+  if (earlierImageSignFailed > 0) {
+    notes.push(`（前面消息里有 ${earlierImageSignFailed} 张图片这次没能重新加载；请按现有信息回答，不要编造图里的内容。）`);
+  }
 
+  // 图片顺序：当前消息的在前（保持与原消息一致），历史重新附上的在后。
+  const allImages = [...images, ...earlierImages];
   const skippedCount = owned.length - images.length - docsFromThisMessage + (ids.length - owned.length);
   input.log?.info(
     {
       userId: input.userId,
       requested: ids.length,
-      images: images.length,
+      images: allImages.length,
+      earlierImages: earlierImages.length,
       documents: documentCount,
       pdfFiles: files.length,
       skipped: skippedCount,
       // 概念性估算（不参与历史裁剪）：让运维能看出「这轮大概多花多少图 token」
-      estimatedImageTokens: images.length * CHAT_IMAGE_TOKEN_ESTIMATE,
+      estimatedImageTokens: allImages.length * CHAT_IMAGE_TOKEN_ESTIMATE,
     },
     'Resolved chat attachments',
   );
 
   return {
-    images,
+    images: allImages,
     note: notes.length > 0 ? notes.join('\n') : null,
-    imageCount: images.length,
+    imageCount: allImages.length,
     skippedCount,
     documentCount,
     files,

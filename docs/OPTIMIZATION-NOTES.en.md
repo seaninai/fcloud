@@ -1504,6 +1504,39 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 30. Homework solving turned into a Word file, and "I can't see the images" on follow-up (v3.24.3)
+
+**Symptom**
+- A user uploaded 4 homework photos and said "do the ticked ones, keep the steps short"; the chat model started a Word task.
+- After canceling, the user said "no file, just write the answers"; the model replied "the images weren't uploaded, I can't see them".
+
+**Investigation**
+- The system prompt only said "don't build unless explicitly asked" and never said "solve problems / homework directly in chat"; "write" was read as "write a file". The image section also said "do what the image asks", pushing further toward build.
+- The history did record the images' upload ids, but attachment resolution only handled the **current** message's attachments and explicitly skipped earlier images (only documents were carried over), so the second request contained no images at all.
+
+**Root cause**
+- An intent rule was missing: the line between "answer" and "produce a file" wasn't drawn.
+- Context assembly only looked at the current message: multimodal content didn't carry forward through the conversation.
+
+**Fix**
+- System prompt: solving problems, homework, translation, summaries and explaining images are answered in chat (formulas in LaTeX, rendered by KaTeX); build only when the user explicitly asks for Word / document / file / PDF / spreadsheet / PPT / website.
+- When the current message has no images, look through the **last 6 messages** for the most recent one with images and re-attach them (up to 4), via the same ownership check, signing and size limits, telling the model they come from an earlier message. If the current message has its own images, history images are not added.
+- Changed in review: the window originally counted "the last 6 attachment messages", which could resurface images from 20 turns back; it now counts all messages.
+
+**Result**
+
+| | Before | After |
+|---|---|---|
+| Ask for answers to homework photos | Starts a Word task | Writes the steps in chat |
+| Next follow-up | "Images weren't uploaded" | The previous message's images are re-attached (up to 4, about 4k tokens) |
+| Tests | — | All 518 api tests pass (new tests for image carry-over, the window and intent rules) |
+
+**Lessons**
+- In multi-turn chat, decide explicitly how far non-text context (images, files) carries forward: none means amnesia, all means token blow-up; "most recent + window + count cap" is the compromise.
+- Write intent rules as a contrast — when to answer and when to produce — or the model drifts to whichever side is unspecified.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1537,3 +1570,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Memory moved from "main model calls it in passing" to a dedicated parallel call, split by "did the user explicitly ask", with a fallback for replies ending in a colon | Separation of concerns / sidecar processing / graceful degradation |
 | Adding a Python runtime to the sandbox: apt instead of pip, global font config plus a cache dir, build-time assertions on imports and Chinese rendering; removing prompt lines that contradicted the image | Reproducible runtime (PEP 668) / build-time assertions / prompt matching the environment / evaluating dependency size separately from runtime occupancy |
 | Verification messages name the tool to use next, not how to hand-edit; a first version before half-time; a text-only reply to "continue" forces a tool call | Actionable errors / tool affordance / incremental delivery / checkpoint & restore in three layers / say-do consistency check |
+| Answer homework in chat and build only on an explicit file request; re-attach the latest images on follow-up (window + count cap) | Contrastive intent rules / multimodal context carry-over (window + cap) / token budgeting |
