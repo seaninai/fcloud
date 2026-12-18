@@ -1,5 +1,15 @@
 # 更新日志 / Changelog
 
+## 3.24.3 — 2026-12-18
+
+### 中文
+- **解题直接在对话里答**：上传作业照片问答案，会直接写出步骤（公式正常显示），不再自作主张做成 Word；明确说要文件才做。
+- **追问时还能看到前面的图片**：上一条发了图片，下一条说「直接写答案」，会自动带上前面的图片，不会再说「看不到图片」。
+
+### English
+- **Problems are solved in chat**: asking for answers to homework photos gets the steps written in chat (formulas rendered) instead of an unrequested Word file; files are made only when asked.
+- **Follow-ups still see earlier images**: if the previous message had images and the next says "just write the answers", those images are attached again instead of "I can't see the images".
+
 ## 3.24.2 — 2026-12-18
 
 ### 中文

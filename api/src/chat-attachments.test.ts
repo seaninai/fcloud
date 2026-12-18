@@ -1,7 +1,7 @@
 // 聊天视觉输入的单测（2026-12）：uploadIds → uploads 表 → 预签名 GET → image_url 数据。
 // 纯逻辑：不碰 MySQL / S3 / 网络（store 与 signer 都是替身）。
 import { describe, expect, it, vi } from 'vitest';
-import { CHAT_MAX_IMAGES, resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
+import { CHAT_MAX_IMAGES, EARLIER_IMAGE_MAX, resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
 import type { UploadRecord } from './uploads.js';
 
 function record(over: Partial<UploadRecord> & { id: string }): UploadRecord {
@@ -288,5 +288,70 @@ describe('resolveChatAttachments：PDF 原文件直接发给模型（3.9.0）', 
     const earlier = await resolveChatAttachments({ uploads: deps({ 'e/e.pdf': MIN_PDF(1) }, [pdf('e')]), userId: 7, uploadIds: [], earlierUploadIds: ['e'] });
     expect(earlier.files).toHaveLength(0);
     expect(earlier.note).toContain('（之前上传的）');
+  });
+});
+
+describe('2026-12：当前消息没带图时，重新附上历史里最近一条带图的图', () => {
+  const deps = () => fakeDeps([
+    record({ id: 'p1', name: '作业1.png', objectKey: 'p1/1.png' }),
+    record({ id: 'p2', name: '作业2.png', objectKey: 'p2/2.png' }),
+    record({ id: 'now', name: 'now.png', objectKey: 'now/n.png' }),
+  ]);
+
+  it('历史里有图 + 当前无图 → 会把历史图片附上，并在说明里标清楚来自前面的消息', async () => {
+    const { deps: d, getUrl } = deps();
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: ['p1', 'p2'],
+    });
+    expect(out.images).toHaveLength(2);
+    expect(out.imageCount).toBe(2);
+    expect(getUrl).toHaveBeenCalledTimes(2);
+    expect(out.note).toContain('来自前面消息');
+    expect(out.note).toContain('不要');
+    expect(out.note).toContain('图片没传上来');
+  });
+
+  it('当前消息自己带了图 → 不附历史图片（不重复占 token）', async () => {
+    const { deps: d, getUrl } = deps();
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: ['now'], earlierImageUploadIds: ['p1', 'p2'],
+    });
+    expect(out.imageCount).toBe(1);
+    expect(out.images).toHaveLength(1);
+    expect(getUrl).toHaveBeenCalledTimes(1);
+    expect(getUrl).toHaveBeenCalledWith('now/n.png', 'inline', 'now.png', 'image/png');
+    // 只用当前的，说明里不会出现「来自前面消息」
+    expect(out.note ?? '').not.toContain('来自前面消息');
+  });
+
+  it('历史图片最多附 EARLIER_IMAGE_MAX 张（超过的丢掉）', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => `h${i}`);
+    const { deps: d } = fakeDeps(many.map((id) => record({ id, name: `${id}.png`, objectKey: `${id}/${id}.png` })));
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: many,
+    });
+    expect(out.imageCount).toBe(EARLIER_IMAGE_MAX);
+    expect(EARLIER_IMAGE_MAX).toBe(4);
+  });
+
+  it('历史 id 里混着别人的 / 不存在的 / 非图片的 → 静默跳过', async () => {
+    const { deps: d } = fakeDeps([
+      record({ id: 'ok', name: 'ok.png', objectKey: 'ok/ok.png' }),
+      record({ id: 'foreign', userId: 9, name: 'f.png', objectKey: 'f/f.png' }),
+      record({ id: 'doc', name: 'doc.pdf', contentType: 'application/pdf', objectKey: 'doc/d.pdf' }),
+    ]);
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: ['ok', 'foreign', 'missing', 'doc'],
+    });
+    expect(out.imageCount).toBe(1);
+    expect(out.images).toHaveLength(1);
+  });
+
+  it('当前消息与历史都不带图 → 仍然返回空（不凭空造消息）', async () => {
+    const { deps: d, list } = deps();
+    const out = await resolveChatAttachments({ uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: [] });
+    expect(out.images).toEqual([]);
+    expect(out.note).toBeNull();
+    expect(list).not.toHaveBeenCalled();
   });
 });

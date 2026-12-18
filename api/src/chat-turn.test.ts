@@ -28,6 +28,30 @@ describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () 
     expect(p).toContain('brief 要写具体');
   });
 
+  it('2026-12：解题 / 答作业 / 翻译 / 总结 / 解释图片内容一律直接文字回答，不调 build', () => {
+    const p = chatSystemPrompt();
+    // 线上：用户传 4 张作业照片说「打勾的写了，过程简短一点」，模型直接 build 了一份 Word
+    expect(p).toContain('解题 / 答作业 / 翻译 / 总结 / 解释图片内容：直接在对话里答');
+    expect(p).toContain('一律直接在对话里用文字回答');
+    expect(p).toContain('不要调用 build');
+    // 公式用 LaTeX（前端已能渲染 KaTeX）
+    expect(p).toContain('LaTeX');
+    expect(p).toContain('KaTeX');
+    // 「写一下 / 写了 / 做一下这几题」= 写答案，不是写文件
+    expect(p).toContain('「写一下」「写了」「做一下这几题」');
+    expect(p).toContain('指的是**写出答案**');
+    // 只有明确说要产物文件时才 build
+    expect(p).toContain('做成 Word / 文档 / 文件 / PDF / 表格 / PPT / 网页');
+  });
+
+  it('图片输入一节：按图里的内容回答，不因为有图就去 build', () => {
+    const p = chatSystemPrompt(undefined, { images: true });
+    expect(p).toContain('# 图片输入');
+    expect(p).toContain('直接根据图片内容回答');
+    expect(p).not.toContain('按图里写的需求做事');
+    expect(p).toContain('不要因为有图片就去调用 build');
+  });
+
   it('带 taskType 提示时追加一段，但仍要求判断需求是否具体', () => {
     const p = chatSystemPrompt('site');
     expect(p).toContain('选择了「site」类型');
