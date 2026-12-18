@@ -63,7 +63,7 @@ sandbox:
   namespace: fcloud-sandbox
   createNamespace: true
   # 沙箱镜像：带 LibreOffice / Chromium / 中文字体，约 2.4GB。必须钉死版本。
-  image: ghcr.io/seaninai/fcloud-sandbox:d728ad964c82e2b035d151c717f21eae261269b1
+  image: ghcr.io/seaninai/fcloud-sandbox:853be22d2f2c7470dbaa8628f93729d8a0235ff6
   imagePullSecret: ""              # 镜像是公开的，一般不需要
   # 在每个节点常驻一个用同一镜像的空 Pod，避免第一批任务冷拉镜像超时
   prepull: true

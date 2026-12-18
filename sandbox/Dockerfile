@@ -34,6 +34,7 @@ RUN for attempt in 1 2 3; do \
 # 每次构建拿到的版本可复现。
 # 中文字体：matplotlib 默认字体不含 CJK，图里的中文会变成方框（Glyph missing）。
 # 镜像里已有的中文字体是 fonts-noto-cjk（Noto Sans CJK SC），直接设成首选；
+# 注意：Noto CJK 是 .ttc 字体集，matplotlib 3.6 只读集合里的第一个字体，名字是「Noto Sans CJK JP」（同样含全部汉字），所以候选里两个都写。
 # axes.unicode_minus=False 让负号用 ASCII 减号（默认的 U+2212 在多数 CJK 字体里缺字形）。
 # MPLCONFIGDIR 指到 /tmp：matplotlib 首次导入会写字体缓存，容器里是 UID 10001 非 root，
 # 写 $HOME/.config/matplotlib 在只读 / 受限 home 上会失败并回退到每次重建缓存（很慢，还刷警告）。
@@ -41,7 +42,7 @@ RUN for attempt in 1 2 3; do \
 RUN printf '%s\n' \
       "backend: Agg" \
       "font.family: sans-serif" \
-      "font.sans-serif: Noto Sans CJK SC, WenQuanYi Zen Hei, DejaVu Sans, sans-serif" \
+      "font.sans-serif: Noto Sans CJK SC, Noto Sans CJK JP, WenQuanYi Zen Hei, DejaVu Sans, sans-serif" \
       "axes.unicode_minus: False" \
       > /etc/matplotlibrc
 
@@ -77,7 +78,7 @@ RUN set -eu; \
       'import matplotlib.pyplot as plt' \
       'from matplotlib import font_manager' \
       'names = {f.name for f in font_manager.fontManager.ttflist}' \
-      'assert "Noto Sans CJK SC" in names, "Noto Sans CJK SC not found by matplotlib"' \
+      'assert any(n.startswith("Noto Sans CJK") for n in names), "Noto Sans CJK not found by matplotlib"' \
       'fig, ax = plt.subplots(figsize=(4, 2.5))' \
       'ax.plot([1, 2, 3], [2, -1, 3], label="销售额")' \
       'ax.set_title("中文标题测试：季度销售额")' \
