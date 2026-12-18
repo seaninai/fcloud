@@ -8,6 +8,7 @@ import {
   XLSX_SYSTEM_PROMPT,
   systemPromptForTask,
   LANGUAGE_RULE,
+  DATA_ANALYSIS_PROMPT,
 } from './prompts.js';
 import { OFFICE_SOFT_TURN_LIMIT, SOFT_LIMIT_INSTRUCTION, XLSX_SOFT_TURN_LIMIT, softTurnLimitFor } from './loop.js';
 import { NOTES_SECTIONS, notesInstructions } from './notes.js';
@@ -112,9 +113,13 @@ describe('docx 提示词的省钱要求（issue #135）', () => {
     expect(DOCX_SYSTEM_PROMPT).toContain('不要为了「正好 N 页」');
   });
 
-  it('写明沙箱只有 node、没有 python3（否则模型会写 .py 脚本白跑几轮）', () => {
-    expect(DOCX_SYSTEM_PROMPT).toContain('没有 python3');
-    expect(DOCX_SYSTEM_PROMPT).toContain('沙箱里只有 node');
+  it('3.24.2：沙箱有 python3（用于数据分析与出图），但没有用来拼 docx XML', () => {
+    // 3.24.2 以前镜像里真的没有 python3，提示词只能写「只有 node」；镜像装了之后这句必须改，
+    // 否则模型会放弃正确的解法（照抄例子）——见 OPTIMIZATION-NOTES §29。
+    expect(DOCX_SYSTEM_PROMPT).toContain('沙箱里有 node，也有 python3');
+    expect(DOCX_SYSTEM_PROMPT).not.toContain('沙箱里只有 node');
+    // 但仍然不允许改用 python 生成 / 解析 docx
+    expect(DOCX_SYSTEM_PROMPT).toContain('不要改用 python-docx 生成文档');
   });
 
   it('3.24.1：用掉一半时间预算前必须先交一版能打开的文件，续做时弃用手写 XML 的旧脚本', () => {
@@ -156,8 +161,10 @@ describe('xlsx 提示词的降 token 要求（2026-12）', () => {
     expect(p).not.toContain('NODE_PATH=');
   });
 
-  it('禁止重复系统验收（python / soffice / 截图），并给出 6 轮目标', () => {
-    expect(XLSX_SYSTEM_PROMPT).toContain('没有 python3');
+  it('禁止重复系统验收（soffice / 截图），并给出 6 轮目标；python 可用于分析但不能改写 xlsx', () => {
+    expect(XLSX_SYSTEM_PROMPT).toContain('沙箱里有 python3');
+    expect(XLSX_SYSTEM_PROMPT).not.toContain('沙箱里只有 node');
+    expect(XLSX_SYSTEM_PROMPT).toContain('不要用 python 解析 / 改写 xlsx');
     expect(XLSX_SYSTEM_PROMPT).toContain('不要自己转 PDF');
     expect(XLSX_SYSTEM_PROMPT).toContain('6 轮以内');
     expect(XLSX_SYSTEM_PROMPT).toContain('ls -lh dist/');
@@ -199,6 +206,56 @@ describe('语言跟随用户（3.6.1）', () => {
       const p = systemPromptForTask(type);
       expect(p).toContain(LANGUAGE_RULE);
       expect(p).not.toMatch(/内容必须是\*\*中文\*\*|中文文案要正式|中文业务数据/);
+    }
+  });
+});
+
+describe('数据分析与配图（3.24.2：沙箱装了 python3）', () => {
+  it('每种任务都带「数据分析与配图」段（由 systemPromptForTask 统一追加）', () => {
+    for (const type of ['site', 'docx', 'xlsx', 'slides', 'video', 'review']) {
+      const p = systemPromptForTask(type);
+      expect(p, type).toContain(DATA_ANALYSIS_PROMPT);
+      expect(p, type).toContain('python3');
+    }
+  });
+
+  it('写清了 python 装的包、用 apt 装不要 pip、中文字体与缓存已配好', () => {
+    expect(DATA_ANALYSIS_PROMPT).toContain('numpy');
+    expect(DATA_ANALYSIS_PROMPT).toContain('pandas');
+    expect(DATA_ANALYSIS_PROMPT).toContain('matplotlib');
+    expect(DATA_ANALYSIS_PROMPT).toContain('openpyxl');
+    expect(DATA_ANALYSIS_PROMPT).toContain('不要 pip install');
+    expect(DATA_ANALYSIS_PROMPT).toContain('/tmp/mpl');
+  });
+
+  it('规定了图的用法：dpi 200 存 PNG，图表用真数据算出来，框图继续 SVG', () => {
+    expect(DATA_ANALYSIS_PROMPT).toContain('dpi=200');
+    expect(DATA_ANALYSIS_PROMPT).toContain('charts/');
+    expect(DATA_ANALYSIS_PROMPT).toContain('流程图、组织架构、框图');
+    expect(DATA_ANALYSIS_PROMPT).toContain('用 SVG');
+    // 数据图用 python，不要为出图装 js 图表库
+    expect(DATA_ANALYSIS_PROMPT).toContain('chart.js');
+  });
+
+  it('写明了三种产物的插图入口（template.mjs image / docx ImageRun / deck.json 与 sheet.json）', () => {
+    expect(DATA_ANALYSIS_PROMPT).toContain('template.mjs edit');
+    expect(DATA_ANALYSIS_PROMPT).toContain('ImageRun');
+    expect(DATA_ANALYSIS_PROMPT).toContain('deck.json');
+    expect(DATA_ANALYSIS_PROMPT).toContain('sheet.json');
+    // Office 文件的生成方式不变
+    expect(DATA_ANALYSIS_PROMPT).toContain('不要改成 python-docx');
+  });
+
+  it('实验报告要求代码在沙箱里真跑一遍，不照抄范例的数字和图', () => {
+    expect(DATA_ANALYSIS_PROMPT).toContain('实验报告');
+    expect(DATA_ANALYSIS_PROMPT).toContain('真的跑一遍');
+    expect(DATA_ANALYSIS_PROMPT).toContain('不要照抄范例');
+  });
+
+  it('不再宣称「沙箱里只有 node，没有 python3」（与镜像事实矛盾）', () => {
+    for (const type of ['site', 'docx', 'xlsx', 'slides', 'video', 'review']) {
+      expect(systemPromptForTask(type), type).not.toContain('只有 node，没有 python3');
+      expect(systemPromptForTask(type), type).not.toContain('没有 python3 / python');
     }
   });
 });

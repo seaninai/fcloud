@@ -1464,6 +1464,46 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 29. No Python in the sandbox: lab reports could only copy numbers and charts from an example (v3.24.2)
+
+**Symptom**
+- Users ask for lab reports and coursework where the text itself says "run the calculations, put the data in the table, plot the curve". The sandbox had no python3 (the agent prompts even stated "the sandbox only has node, there is no python3"), so the agent had two choices: copy the numbers and charts from the example, or hand-roll an unreliable approximation in JS.
+- The result was tables and charts in a report claiming "computed by me" that had nothing to do with the experiment the user asked for. Anyone could see they were pasted in.
+
+**Investigation**
+- Audited docx tasks in production: lab reports and coursework are a sizeable share, and for the ones with data tables or charts there is no calculation step anywhere in the agent's exec log; the numbers exist only as hard-coded literals in the file-generating script.
+- Ran a real lab-report template (six blank cells to fill, experiment data plus a curve) through the agent: it filled the cells it could invent and left the chart blank; asked why it hadn't computed anything, it answered "the sandbox has no python".
+- Checked the image: it does have LibreOffice, Chromium and ffmpeg, but no numpy / pandas / matplotlib.
+
+**Root cause**
+- The image was built as a general "delivery" environment: it can render, convert to PDF and take screenshots, but it carries no data-analysis toolchain. Report tasks weren't missing a plotting library; they were missing a runtime that can actually run the code.
+- The prompt line that contradicted the image ("only node") reinforced the gap: the agent never even tried python and went straight to copying.
+
+**Fix**
+- Installed `python3` plus `python3-numpy` / `python3-pandas` / `python3-matplotlib` / `python3-pil` / `python3-openpyxl` with apt (not pip, so PEP 668 never bites and versions are reproducible).
+- Wrote a global `/etc/matplotlibrc`: `font.sans-serif` starts with `Noto Sans CJK SC` (fonts-noto-cjk is already in the image), `axes.unicode_minus: False`; `MPLCONFIGDIR=/tmp/mpl` so the non-root user never fails to write the font cache.
+- Build assertions: import all five modules; actually render a chart with a Chinese title and assert the PNG exists and stderr contains no `Glyph missing`.
+- Added a "Data analysis and charts" prompt section (appended for every task type): when to use python, save charts as PNG (dpi 200), and how to put them into Word / PPT / Excel; code in a lab report must really run and its numbers must not be copied.
+- Rewrote the three places in the prompts that claimed "the sandbox only has node, there is no python3" so they match the image.
+
+**Result**
+
+| | Before | After |
+|---|---|---|
+| Image size | not measurable locally for 3.24.1 (Docker daemon not running) | to be measured at build time: expect tens of MB (apt python3 + numpy + pandas + matplotlib + openpyxl + Pillow; nothing like the browser / LibreOffice layer) |
+| Report data and charts | copied from the example, or left blank | produced by code that really ran in the sandbox |
+| Chinese charts | could not be produced | Chinese titles / legends / minus signs render correctly; the build asserts no Glyph missing |
+| Runtime memory | nothing while python isn't running | only while that task runs python (peak depends on data size; typical reports stay under 100MiB) |
+| How Office files are generated | node (docx / pptxgenjs / exceljs) | unchanged |
+
+**Lessons learned**
+- **Disk and memory are two different things.** Adding a Python toolchain grows the image (slower pulls, some node disk), but **costs nothing in memory when it isn't running**; the few seconds it charts do use memory and CPU, so the cost exists only while it runs. Decide by "does it occupy anything when idle", not by "a bigger disk is bad".
+- **One general image vs many images.** Dedicated images shrink size and attack surface, but each extra image adds another build / publish / pre-pull / debugging path and makes the mapping from task type to image more complicated. We keep one general image: the price is size, and what it buys is "every task runs in the same environment". Split it when size really becomes the bottleneck (image pulls timing out, nodes running out of disk).
+- Never write something in a prompt that contradicts the image: one line saying "there is no python3" makes the agent abandon the correct approach, and that is harder to debug than the missing tool itself.
+- Critical capabilities need build-time assertions: imports succeed, a chart really renders, no Glyph missing — any one of them failing must break the build instead of waiting to be discovered in production.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1495,4 +1535,5 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Pull formulas out as placeholders before escaping, KaTeX with trust:false, swap back; load the heavy dependency on demand | Extending within an existing safety model (never widening the trust boundary) / code splitting and lazy loading |
 | The agent bypassed the tool and hand-wrote XML → give the tool the capability (new tables / images) + a table-width threshold in verification; convert the same file with another LibreOffice version to tell "broken file" from "broken viewer" | Tool affordance for agents / defensive validation / environment parity when reproducing |
 | Memory moved from "main model calls it in passing" to a dedicated parallel call, split by "did the user explicitly ask", with a fallback for replies ending in a colon | Separation of concerns / sidecar processing / graceful degradation |
+| Adding a Python runtime to the sandbox: apt instead of pip, global font config plus a cache dir, build-time assertions on imports and Chinese rendering; removing prompt lines that contradicted the image | Reproducible runtime (PEP 668) / build-time assertions / prompt matching the environment / evaluating dependency size separately from runtime occupancy |
 | Verification messages name the tool to use next, not how to hand-edit; a first version before half-time; a text-only reply to "continue" forces a tool call | Actionable errors / tool affordance / incremental delivery / checkpoint & restore in three layers / say-do consistency check |

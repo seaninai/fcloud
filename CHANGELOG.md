@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.24.2 — 2026-12-18
+
+### 中文
+- **沙箱里装了 Python**：能做真正的数据分析和出图了（numpy / pandas / matplotlib / Pillow / openpyxl）。实验报告、课程报告里的代码会在沙箱里真跑一遍，表格数据和图表来自真实运行结果，不再照抄范例里的数字和图。
+  - 中文标题、图例、负号都正常显示，不会变成方框。
+  - 流程图、框图这类示意图仍然用 SVG，不会为了出图去装一堆图表库。
+  - Word / PPT / Excel 本身仍然由原来的方式生成（没改用 python-docx）。
+
+### English
+- **The sandbox now has Python**: real data analysis and charting (numpy / pandas / matplotlib / Pillow / openpyxl). Code in lab reports and coursework is actually run inside the sandbox, and the tables and charts come from that run instead of being copied from an example.
+  - Chinese titles, legends and minus signs render correctly instead of showing as boxes.
+  - Flowcharts and diagrams still use SVG, and nothing installs a charting library just to draw a figure.
+  - Word / PPT / Excel files are still produced the same way as before (no switch to python-docx).
+
 ## 3.24.1 — 2026-12-18
 
 ### 中文
