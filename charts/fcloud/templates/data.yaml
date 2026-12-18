@@ -185,7 +185,7 @@ data:
   20-fcloud.conf: |
     vm_memory_high_watermark.absolute = {{ .Values.rabbitmq.memoryHighWatermark }}
     disk_free_limit.absolute = {{ .Values.rabbitmq.diskFreeLimit }}
-    consumer_timeout = {{ .Values.rabbitmq.consumerTimeoutMs }}
+    consumer_timeout = {{ .Values.rabbitmq.consumerTimeoutMs | int64 }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
