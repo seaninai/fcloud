@@ -1410,11 +1410,12 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 **Result**
 
-| | Before | After (prod numbers to be added after release) |
+| | Before | After (v3.24.1, tested in prod) |
 |---|---|---|
 | Resume path | Kept patching hand-written XML | Messages and rules point to `table` / `image` |
 | Output at the deadline | Possibly nothing | A version must exist by half-time |
-| "Continue" | Might only reply with text | Always starts a task |
+| "Continue" | Might only reply with text | Always starts a task: in prod, after canceling a task, "continue" hit the forced-tool rule and restarted work within 3.8 s |
+| Caught in review | — | Not triggered while a task is still running (it would start a duplicate); the forced instruction is a user message, not a mid-conversation system message (some gateways reject those) |
 
 **Lessons: general methods for agent tool design**
 
