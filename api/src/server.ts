@@ -22,6 +22,7 @@ import { registerConversationTaskRoutes } from './conversations.js';
 import { registerMemoryRoutes } from './memory-routes.js';
 import { registerProgressRoutes } from './progress.js';
 import { registerQueuePositionRoutes } from './queue-position.js';
+import { registerTaskMetricsRoutes } from './task-metrics.js';
 import { registerTurnRoutes } from './turn-events.js';
 import { createMysqlUploadStore, createUploadReader, createUploadSigner, registerUploadRoutes } from './uploads.js';
 import { redisFileTextCache } from './chat-attachments.js';
@@ -98,6 +99,9 @@ export function buildServer(
   });
   registerProgressRoutes(app, { mysql, redis });
   registerQueuePositionRoutes(app, { mysql, redis });
+  // agent 评测（scripts/eval）：单个任务的只读指标（轮数 / 工具调用 / token / 耗时 / 验收）。
+  // 只返回当前用户自己的任务，鉴权与归属见 task-metrics.ts。
+  registerTaskMetricsRoutes(app, { mysql, redis });
   registerTurnRoutes(app, { mysql, redis });
   // 上传（2026-12）：浏览器预签名直传对象存储；没配 S3 时端点返回 503，不会伪造成功。
   registerUploadRoutes(app, {

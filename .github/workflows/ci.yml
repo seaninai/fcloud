@@ -62,6 +62,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # agent 评测脚本（scripts/eval）：假 HTTP 服务器 + compare 快照 + 纯函数判定。
+      # 不连真环境（没有 MySQL / Redis / 真模型），所以放进 check 里跑，几秒钟。
+      - run: npm run test:eval
       # 压测的 --as-user 靠 api 镜像里的 api/dist/stress-cli.js。tini job 只在 Dockerfile
       # 变更时才跑，这里用一次真实 build 保证 tsup 的 entry 没漏（漏了 CLI 不会产出）。
       - name: api 构建产物里有压测 CLI
