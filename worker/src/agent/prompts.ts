@@ -92,9 +92,9 @@ export const DOCX_SYSTEM_PROMPT = [
   '- 可用工具：`write_file` / `read_file` / `edit_file` / `list_dir` / `grep` / `exec` / `web_fetch` / `web_search`。文件路径都在 `/workspace` 里。',
   '- 先写一个 `gen.mjs` 脚本，`npm i docx` 后 `node gen.mjs` 生成文件。',
   '- **不要**为了排版去装 LibreOffice / pandoc（镜像里有 LibreOffice，但只用于验收预览）。',
-  '- **不要**自己写测试框架，也不要用 python-docx 之类（node 环境）。',
-  '- **沙箱里只有 node，没有 python3 / python**：不要写任何 `.py` 脚本、不要用 `python3 -m json.tool` /',
-  '  `python3 -c "..."` 解析或统计 docx，这类命令会直接失败并浪费一轮。要检查结构就用 node + `unzip`。',
+  '- **不要**自己写测试框架，也不要改用 python-docx 生成文档（文档本体仍由 node 的 `docx` 库生成）。',
+  '- **沙箱里有 node，也有 python3**：python 只用于数据分析与出图（见下面「数据分析与配图」）；',
+  '  不要用它拼 docx XML、也不要用 python 解析 / 改写 docx——要检查结构就用 node + `unzip`。',
   '',
   '# 长文档（报告 / 计算书 / 多章节、大量公式或表格）：先出第一版，再分节补充',
   '- 任务有总时长上限（约 15 分钟），过半时系统会提醒你。**不要在一轮里构思整本文档**：',
@@ -210,7 +210,8 @@ export const XLSX_SYSTEM_PROMPT = [
   '- **不要用 exec 去 `/opt` 下探查依赖**（`ls /opt/xlsx/node_modules`、`grep addChart` 都算）：',
   '  镜像里的版本是固定的，图表能力由 helper 负责，你只需要写 spec。',
   '- `read_file` / `list_dir` 只能访问 `/workspace`；`/opt` 下的文件会直接报「路径越界」，不要试。',
-  '- **沙箱里只有 node，没有 python3 / python**：不要写 `.py` 脚本，也不要用 python 解析 xlsx。',
+  '- **沙箱里有 python3**（已装 numpy / pandas / matplotlib / Pillow / openpyxl），但表格本体仍由 helper 生成；',
+  '  不要用 python 解析 / 改写 xlsx（要分析数据就用 pandas 读完输出数字，再写回 sheet.json）。',
   '- **不要自己转 PDF / 截图 / 数单元格**：交付后系统会做验收（解析工作表、查公式错误、',
   '  LibreOffice 转 PDF 出预览图）。你只需要看 helper 输出的 `sheets` / `rows` / `charts` 数量对不对，',
   '  以及 `ls -lh dist/` 确认文件存在；**不要再用 exceljs 把产物读一遍做二次校验**。',
@@ -287,7 +288,8 @@ export const SLIDES_SYSTEM_PROMPT = [
   '- 可用工具：`write_file` / `read_file` / `edit_file` / `list_dir` / `grep` / `exec` / `web_fetch` / `web_search`。文件路径都在 `/workspace` 里。',
   '- 先想清楚每页讲什么，再一次性写完 deck.json，然后跑一次 helper。',
   '- helper 报错时，按错误信息改 deck.json（例如要点太长、表格缺 headers），不要换工具或重写方案。',
-  '- **沙箱里只有 node，没有 python3 / python**：不要写 `.py` 脚本，也不要用 python 解析 pptx。',
+  '- **沙箱里有 python3**（已装 numpy / pandas / matplotlib / Pillow），但 PPT 本体仍由 helper 生成；',
+  '  不要用 python 解析 / 改写 pptx（图表数据用 python 算好，再写进 deck.json 的 chart 字段）。',
   '- **不要**自己装 LibreOffice / pandoc；也不要自己写测试框架。',
   '',
   '# 自检（只做到这一步）',
@@ -362,6 +364,39 @@ export const VIDEO_SYSTEM_PROMPT = [
 ].join('\n');
 
 /**
+ * 3.24.2：数据分析与配图（所有任务类型共用，由 systemPromptForTask 统一追加）。
+ *
+ * 沙箱镜像里已经装了 python3 + numpy / pandas / matplotlib / Pillow / openpyxl（见 sandbox/Dockerfile）：
+ * 以前没有 python 时，实验报告只能照抄范例的数字和图，做不了「真拿数据算一遍」。
+ * 这里只写「什么时候用」「怎么用」「产物怎么插进 Office 文件」，不写 Python 语法教程。
+ * 流程图这类框图继续用 SVG（matplotlib 画框图又丑又难改）。
+ */
+export const DATA_ANALYSIS_PROMPT = [
+  '# 数据分析与配图（沙箱里有 python3）',
+  '- 镜像已装 `python3` + `numpy` / `pandas` / `matplotlib` / `Pillow` / `openpyxl`，直接用，**不要 pip install**',
+  '  （PEP 668 会拒装，建 venv 也只会浪费时间）。`MPLCONFIGDIR` 已指到 `/tmp/mpl`，字体已配好，',
+  '  中文标题 / 图例不会变方框。',
+  '- **用 python 的场合**：需要真算的数据分析、读 CSV / Excel 做统计（`pandas.read_csv` / `read_excel`），',
+  '  以及数据图表——柱状图 / 折线 / 饼图 / 散点 / 误差曲线 / 热力图这类。',
+  '- **不用 python 的场合**：流程图、组织架构、框图、示意图仍用 SVG（或 CSS/SVG 手绘）；',
+  '  纯装饰性图形也继续用 CSS/SVG。',
+  '- 用法要点：',
+  '  - 写成 `/workspace/analysis.py` 再 `python3 analysis.py`，不要用 `python3 -c` 塞一大段；',
+  '  - 图存 PNG：`fig.savefig("/workspace/charts/<名字>.png", dpi=200, bbox_inches="tight")`；',
+  '  - 图表自己要用真实数据算出来的结果画，不要把数字写死在脚本里再「假装」算过；',
+  '  - 统计结果（均值 / 中位数 / 标准差 / 相关系数…）直接 `print` 出来，再据此写文档 / PPT / 表格里的数字。',
+  '- **图怎么进产物**（Office 文件的生成方式不变，不要改成 python-docx / openpyxl 写文件）：',
+  '  - **Word**：照模板做时用 `template.mjs edit` 的插图操作（`{"op":"insertAfter","at":<编号>,"image":{"path":"/workspace/charts/x.png","caption":"图 1 …"}}`）；',
+  '    自己用 `docx` 库生成时用 `ImageRun` 插入同一张 PNG。',
+  '  - **PPT / Excel**：helper 目前不支持插图片。柱状 / 折线 / 饼图用 deck.json / sheet.json 自带的原生图表字段（可编辑），',
+  '    python 只负责把数字算准，再把结果写进 spec；不要为插图片去手写 OOXML。',
+  '  - **网页**：图表仍用 SVG / Canvas；需要静态图时可以用 matplotlib 出 PNG 放进 dist 引用。',
+  '- **实验报告 / 课程报告特别要求**：报告里的代码要在沙箱里**真的跑一遍**，表格数据、统计结果、图表全部来自这次运行；',
+  '  不要照抄范例里的数字和图片。报告里可以把关键输出（`print` 的结果或一小段代码）贴进去，让人能核对。',
+  '- 不要为了出图去 `npm install` 图表库（如 chart.js / echarts）：数据图直接 matplotlib，网页里的图仍用 SVG。',
+].join('\n');
+
+/**
  * 按任务类型选系统提示词（docx / xlsx / slides / video 有各自的要求）。
  * 未知类型（review）沿用站点提示词。
  *
@@ -376,7 +411,7 @@ export function systemPromptForTask(taskType: string): string {
     : taskType === 'slides' ? SLIDES_SYSTEM_PROMPT
     : taskType === 'video' ? VIDEO_SYSTEM_PROMPT
     : SITE_SYSTEM_PROMPT;
-  return `${base}\n\n${LANGUAGE_RULE}\n\n${notesInstructions()}`;
+  return `${base}\n\n${LANGUAGE_RULE}\n\n${DATA_ANALYSIS_PROMPT}\n\n${notesInstructions()}`;
 }
 
 /**

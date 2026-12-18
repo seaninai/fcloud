@@ -20,12 +20,30 @@ RUN for attempt in 1 2 3; do \
            ca-certificates curl git ripgrep tar gzip xz-utils unzip jq procps \
            chromium fonts-noto-cjk fonts-noto-color-emoji \
            ffmpeg poppler-utils \
+           python3 python3-numpy python3-pandas python3-matplotlib python3-pil python3-openpyxl \
       && apt-get install -y --no-install-recommends --fix-missing -t bookworm-backports \
            libreoffice-writer libreoffice-calc libreoffice-impress \
       && rm -rf /var/lib/apt/lists/* \
       && break \
       || { echo "apt 第 $attempt 轮失败，重试"; rm -rf /var/lib/apt/lists/*; }; \
     done
+
+# Python（3.24.2）：数据分析 + 出图。
+# 用 apt 装而不用 pip：Debian 自带 python3 的 PEP 668 会拒装到系统环境（externally-managed-environment），
+# 绕过它要么 --break-system-packages、要么建 venv，两者都会让版本漂移；apt 的包和 python3 同一版仓库，
+# 每次构建拿到的版本可复现。
+# 中文字体：matplotlib 默认字体不含 CJK，图里的中文会变成方框（Glyph missing）。
+# 镜像里已有的中文字体是 fonts-noto-cjk（Noto Sans CJK SC），直接设成首选；
+# axes.unicode_minus=False 让负号用 ASCII 减号（默认的 U+2212 在多数 CJK 字体里缺字形）。
+# MPLCONFIGDIR 指到 /tmp：matplotlib 首次导入会写字体缓存，容器里是 UID 10001 非 root，
+# 写 $HOME/.config/matplotlib 在只读 / 受限 home 上会失败并回退到每次重建缓存（很慢，还刷警告）。
+# 写在 /etc（XDG 全局位置之一，位于 site-packages 之前）而不是用户目录，所有进程都生效。
+RUN printf '%s\n' \
+      "backend: Agg" \
+      "font.family: sans-serif" \
+      "font.sans-serif: Noto Sans CJK SC, WenQuanYi Zen Hei, DejaVu Sans, sans-serif" \
+      "axes.unicode_minus: False" \
+      > /etc/matplotlibrc
 
 # 断言 apt 真的装上了必需的可执行文件。
 # 为什么需要：上面重试循环的 `||` 分支最后一条命令是 `rm`，三轮全部失败时循环仍以 0 退出，
@@ -42,6 +60,40 @@ RUN set -eu; \
       || { echo "LibreOffice 版本太旧（需要 25.x 以上，见上面 backports 的说明）：$(soffice --version)" >&2; exit 1; }; \
     fc-list :lang=zh | head -n 1 | grep -q . \
       || { echo "沙箱镜像缺少中文字体（fc-list :lang=zh 为空）" >&2; exit 1; }
+
+# 3.24.2：Python 数据分析 / 出图的构建断言。
+# 为什么要在构建时跑：apt 的重试循环会把失败吞成 0 退出（同上），少装一个 python 包不会报错，
+# 要等线上任务里 import 失败才发现。这里逐个 import，缺一个就让构建失败。
+# 中文图单独画一张：只 import matplotlib 发现不了「字体没配好 / 缓存目录不可写」，
+# 必须真渲染一次，并确认 stderr 里没有 Glyph missing（有就说明中文会显示成方框）。
+RUN set -eu; \
+    for mod in numpy pandas matplotlib PIL openpyxl; do \
+      python3 -c "import $mod; print('OK $mod', getattr($mod, '__version__', ''))" \
+        || { echo "沙箱镜像缺少 Python 包：$mod" >&2; exit 1; }; \
+    done; \
+    printf '%s\n' \
+      'import matplotlib' \
+      'matplotlib.use("Agg")' \
+      'import matplotlib.pyplot as plt' \
+      'from matplotlib import font_manager' \
+      'names = {f.name for f in font_manager.fontManager.ttflist}' \
+      'assert "Noto Sans CJK SC" in names, "Noto Sans CJK SC not found by matplotlib"' \
+      'fig, ax = plt.subplots(figsize=(4, 2.5))' \
+      'ax.plot([1, 2, 3], [2, -1, 3], label="销售额")' \
+      'ax.set_title("中文标题测试：季度销售额")' \
+      'ax.set_xlabel("月份"); ax.set_ylabel("金额（万元）"); ax.legend()' \
+      'fig.tight_layout(); fig.savefig("/tmp/mpl-cjk-check.png", dpi=100)' \
+      > /tmp/mpl-cjk-check.py; \
+    MATPLOTLIBRC=/etc/matplotlibrc MPLCONFIGDIR=/tmp/mpl-check python3 /tmp/mpl-cjk-check.py 2>/tmp/mpl-cjk-check.err \
+      || { cat /tmp/mpl-cjk-check.err >&2; exit 1; }; \
+    test -s /tmp/mpl-cjk-check.png \
+      || { echo "matplotlib 没能写出 PNG" >&2; exit 1; }; \
+    if grep -qi "glyph" /tmp/mpl-cjk-check.err; then \
+      echo "matplotlib 中文缺字形，检查 /etc/matplotlibrc 的 font.sans-serif" >&2; \
+      cat /tmp/mpl-cjk-check.err >&2; exit 1; \
+    fi; \
+    rm -rf /tmp/mpl-cjk-check.* /tmp/mpl-check; \
+    echo "OK python3 $(python3 --version) + matplotlib 中文渲染"
 
 # writer + calc + impress（Impress 会带 Draw）：
 #   - docx / xlsx：Writer / Calc 转 PDF 出预览；
@@ -113,7 +165,12 @@ ENV HOME=/home/sandbox \
     NPM_CONFIG_CACHE=/tmp/npm-cache \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
-    NPM_CONFIG_AUDIT=false
+    NPM_CONFIG_AUDIT=false \
+    # 3.24.2：matplotlib 的字体缓存固定到 /tmp（非 root 用户；/tmp 是 emptyDir，必可写）
+    MPLCONFIGDIR=/tmp/mpl \
+    MATPLOTLIBRC=/etc/matplotlibrc \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
 
 # 默认常驻，命令一律由 worker 通过 exec 发进来
 CMD ["sleep", "infinity"]

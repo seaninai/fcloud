@@ -52,6 +52,12 @@ describe('照模板做（3.11.0）', () => {
     expect(docx).toContain('view_image');
     expect(docx).toContain('template.mjs edit .fcloud/uploads/t.docx');
     expect(docx).toContain('不要从零生成');
+    // 3.24.2：沙箱装了 python3 + matplotlib，图表用真数据算出来再画
+    expect(docx).toContain('python3');
+    expect(docx).toContain('matplotlib');
+    expect(docx).toContain('dpi 200');
+    expect(docx).toContain('不要照抄范例');
+    expect(docx).toContain('流程图 / 框图仍用 SVG');
     expect(docx).toContain('需要填写的位置');
     expect(docx).toContain('不要读 template.mjs 源码');
     // 3.24.1：先用一半时间交一版，之后再迭代；续做时弃用手写 XML 的旧脚本
