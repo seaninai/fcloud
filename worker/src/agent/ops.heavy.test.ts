@@ -3,13 +3,15 @@
 // 覆盖：
 //   1. 不传 heavyGate（= 开关关闭）→ 完全不申请令牌，行为与接入前一样
 //   2. 传了 heavyGate → 跑 fn 前后各申请 / 归还一次，且只对 isHeavy 的 kind 生效
-//   3. 拿不到令牌 → 照旧执行 fn（降级，不卡任务）
-//   4. 申请 / 归还抛错 → 都不影响任务（fn 的异常与返回值原样透传）
+//   3. 拿不到令牌（HeavyBusyError）→ 不执行 fn，错误原样向上抛（2026-12 删了降级后门）
+//   4. 归还抛错 → 不影响结果（fn 的异常与返回值原样透传）
 //   5. fn 抛错时也要归还令牌（否则份额泄漏）
-//   6. 令牌排队耗时 / 降级标记（迁移 008）：拿到 / 超时降级 / 开关关 三种
+//   6. 令牌排队耗时（迁移 008）：拿到 / 立刻拿 / 非重活 三种
 import { describe, expect, it, vi } from 'vitest';
 import { createOpsRecorder, HEAVY_WAIT_NOTIFY_MS, type OpsHeavyGate } from './ops.js';
+import { HeavyBusyError } from '../queue/heavy-token.js';
 import type { Db } from '../db/mysql.js';
+import { makeFakeSandbox } from './fake-sandbox.js';
 
 interface Written {
   kind: string;
@@ -31,6 +33,7 @@ function harness() {
 /** 记录申请 / 归还次数与 kind 的假闸门。 */
 function fakeGate(opts: {
   heavy?: string[];
+  /** 2026-12：拿不到令牌 = 抛 HeavyBusyError（以前是 return null 降级跑）。 */
   grant?: boolean;
   throwOnAcquire?: boolean;
   throwOnRelease?: boolean;
@@ -42,7 +45,8 @@ function fakeGate(opts: {
     async acquire(kind) {
       calls.push({ op: 'acquire', kind });
       if (opts.throwOnAcquire) throw new Error('模拟令牌系统挂了');
-      if (opts.grant === false) return null;
+      // 2026-12：拿不到就**抛**（闸门已经没有「返回 null 就放行」这条路了）
+      if (opts.grant === false) throw new HeavyBusyError({ kind, waitedMs: 600_000 });
       return async () => {
         calls.push({ op: 'release', kind });
         if (opts.throwOnRelease) throw new Error('模拟归还得失败');
@@ -52,7 +56,7 @@ function fakeGate(opts: {
   return { gate, calls };
 }
 
-const sandbox = { sampleUsage: async () => ({ cpuUseMicros: 1, memPeakBytes: 1 }) };
+const { sandbox } = makeFakeSandbox({ sampleUsage: () => ({ cpuUseMicros: 1, memPeakBytes: 1 }) });
 
 describe('gateKind：令牌按哪一类算与落库的 kind 解耦（削峰 3.2）', () => {
   it('kind=exec_heavy + gateKind=exec_build → 按 exec_build 拿令牌，落库仍是 exec_heavy', async () => {
@@ -91,18 +95,21 @@ describe('heavy_wait 观测行（压测脚本按它算排队时间 / 降级次�
     expect(logs[0]).toMatch(/^heavy_wait task=task-42 kind=render_video wait_ms=\d+ outcome=acquired$/);
   });
 
-  it('降级：outcome=degraded，fn 照旧执行', async () => {
-    const { db } = harness();
+  it('拿不到令牌（抛 HeavyBusyError）→ 直接向上抛，不执行 fn', async () => {
+    const { db, written } = harness();
     const { gate } = fakeGate({ grant: false });
     const logs: string[] = [];
     const recorder = createOpsRecorder(db, { warn() {}, info: (m) => logs.push(m) }, gate);
 
+    // 2026-12：不再降级跑 fn —— 拿不到就抛，由 lifecycle 存检查点重排
     await expect(
       recorder.withOp({ taskId: 'task-7', kind: 'verify_document', sandbox }, async () => 'ok'),
-    ).resolves.toBe('ok');
+    ).rejects.toThrow(HeavyBusyError);
 
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toMatch(/^heavy_wait task=task-7 kind=verify_document wait_ms=\d+ outcome=degraded$/);
+    // 拿不到时不打 acquired 观测行（那一行只在真拿到时写）
+    expect(logs).toHaveLength(0);
+    // 也没执行 fn，所以没有 task_ops 行
+    expect(written).toHaveLength(0);
   });
 
   it('非重活 kind 不打这一行（verify_video / exec_heavy 不占份额）', async () => {
@@ -175,25 +182,23 @@ describe('令牌排队耗时 / 降级（迁移 008）', () => {
     expect(written[0]!.tokenDegraded).toBe(false);
   });
 
-  it('等超时降级（acquire 返回 null）：记录排队耗时，degraded = true，任务照常跑', async () => {
+  it('等超时（抛 HeavyBusyError）：不执行 fn、不记 task_ops，错误原样向上抛', async () => {
     const { db, written } = harness();
     const gate: OpsHeavyGate = {
       isHeavy: () => true,
       async acquire() {
         await new Promise((r) => setTimeout(r, 20));
-        return null; // 等超时，没拿到
+        throw new HeavyBusyError({ kind: 'render_video', waitedMs: 600_000 });
       },
     };
     const recorder = createOpsRecorder(db, { warn() {} }, gate);
-    const result = await recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok');
-
-    expect(result).toBe('ok'); // 降级不卡任务
-    const row = written[0]!;
-    expect(row.tokenDegraded).toBe(true);
-    expect(row.tokenWaitMs!).toBeGreaterThanOrEqual(15);
+    // 2026-12：不再降级跑 fn
+    await expect(recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok'))
+      .rejects.toThrow(HeavyBusyError);
+    expect(written).toHaveLength(0);
   });
 
-  it('申请抛错（令牌系统挂了）：按降级处理，degraded = true 且不抛', async () => {
+  it('申请抛错（令牌系统挂了）：原样向上抛，不降级跑 fn', async () => {
     const { db, written } = harness();
     const gate: OpsHeavyGate = {
       isHeavy: () => true,
@@ -202,11 +207,10 @@ describe('令牌排队耗时 / 降级（迁移 008）', () => {
       },
     };
     const recorder = createOpsRecorder(db, { warn() {} }, gate);
-    const result = await recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok');
-
-    expect(result).toBe('ok');
-    expect(written[0]!.tokenDegraded).toBe(true);
-    expect(written[0]!.tokenWaitMs).not.toBeNull(); // 也记了「等了多久才失败」
+    // 2026-12：闸门报错 = 拿不准 → 不放行，让上层重排（不再当降级）
+    await expect(recorder.withOp({ taskId: 't', kind: 'verify_browser', sandbox }, async () => 'ok'))
+      .rejects.toThrow('Redis 挂了');
+    expect(written).toHaveLength(0);
   });
 
   it('非重活 kind：不申请令牌，tokenWaitMs 为 null', async () => {
@@ -249,24 +253,25 @@ describe('开关打开：过闸门', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('拿不到令牌（返回 null）→ 照旧执行 fn，不记错也不卡任务', async () => {
+  it('拿不到令牌（抛 HeavyBusyError）→ 不执行 fn、不记 task_ops，错误原样抛给上层', async () => {
     const { db, written } = harness();
     const { gate } = fakeGate({ grant: false });
     const recorder = createOpsRecorder(db, { warn() {} }, gate);
 
-    const result = await recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok');
-
-    expect(result).toBe('ok');
-    expect(written).toHaveLength(1);
+    // 2026-12：闸门不再有「返回 null 就放行」的后门
+    await expect(recorder.withOp({ taskId: 't', kind: 'render_video', sandbox }, async () => 'ok'))
+      .rejects.toThrow(HeavyBusyError);
+    expect(written).toHaveLength(0);
   });
 
-  it('申请令牌抛错 → 按拿不到处理，照旧执行 fn', async () => {
-    const { db } = harness();
+  it('申请令牌抛错 → 原样向上抛，不执行 fn（拿不准就不放行）', async () => {
+    const { db, written } = harness();
     const { gate } = fakeGate({ throwOnAcquire: true });
     const recorder = createOpsRecorder(db, { warn() {} }, gate);
 
-    const result = await recorder.withOp({ taskId: 't', kind: 'verify_document', sandbox }, async () => 42);
-    expect(result).toBe(42);
+    await expect(recorder.withOp({ taskId: 't', kind: 'verify_document', sandbox }, async () => 42))
+      .rejects.toThrow('模拟令牌系统挂了');
+    expect(written).toHaveLength(0);
   });
 
   it('归还抛错 → 不影响结果（租约到期会自动回收）', async () => {

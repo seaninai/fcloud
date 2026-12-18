@@ -20,6 +20,7 @@ import {
   type OpKind,
 } from './ops.js';
 import type { Db } from '../db/mysql.js';
+import { makeFakeSandbox } from './fake-sandbox.js';
 
 type InsertedOp = Parameters<Db['insertTaskOp']>[0];
 
@@ -50,15 +51,15 @@ function fakeSandbox(samples: Array<{ cpuUseMicros: number | null; memPeakBytes:
   noMethod?: boolean;
 } = {}) {
   let calls = 0;
-  const sandbox: { sampleUsage?(): Promise<{ cpuUseMicros: number | null; memPeakBytes: number | null }> } = {
-    async sampleUsage() {
+  const { sandbox } = makeFakeSandbox({
+    withoutSampleUsage: opts.noMethod === true,
+    sampleUsage: async () => {
       if (opts.throwOnSample) throw new Error('模拟沙箱已崩');
       const sample = samples[Math.min(calls, samples.length - 1)]!;
       calls += 1;
       return sample;
     },
-  };
-  if (opts.noMethod) delete sandbox.sampleUsage;
+  });
   return { sandbox, calls: () => calls };
 }
 

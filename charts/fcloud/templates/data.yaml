@@ -179,9 +179,13 @@ metadata:
     {{- include "fcloud.labels" . | nindent 4 }}
 data:
   # 内存水位用绝对值：容器里按比例算会读到宿主机总内存
+  # consumer_timeout 是消费者 ack 超时：默认 30 分钟，任务「等沙箱容量（最多 30 分钟）+ 运行」
+  # 超过它还没 ack，broker 会关掉整个 channel（PRECONDITION_FAILED: delivery acknowledgement timed out），
+  # 该 channel 上所有未 ack 的消息全被退回。值必须大于「容量等待上限 + 任务时长上限 + 验收 + 余量」。
   20-fcloud.conf: |
     vm_memory_high_watermark.absolute = {{ .Values.rabbitmq.memoryHighWatermark }}
     disk_free_limit.absolute = {{ .Values.rabbitmq.diskFreeLimit }}
+    consumer_timeout = {{ .Values.rabbitmq.consumerTimeoutMs | int64 }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -203,6 +207,10 @@ spec:
       labels:
         app: rabbitmq
         tier: data
+      # rabbitmq-config 的内容只由 .Values.rabbitmq 决定；conf.d 只在启动时读，
+      # 配置改了靠这个 checksum 触发滚动重启，否则 upgrade 后新配置不生效。
+      annotations:
+        checksum/config: {{ .Values.rabbitmq | toJson | sha256sum }}
     spec:
       containers:
         - name: rabbitmq

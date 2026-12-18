@@ -51,6 +51,12 @@ export interface SandboxPodOptions {
   /** 任务类型（site / video …），贴成标签 fcloud.type 供监控分组；不参与调度。 */
   taskType?: string;
   /**
+   * 2026-12（漏洞 4）：创建这个沙箱的 worker id，贴成 `fcloud.dev/worker`。
+   * reap loop 用它找 owner 判断主人还在不在（不在了就提前回收）。
+   * 不传 = 不贴（老调用方 / 单测行为不变）。
+   */
+  workerId?: string;
+  /**
    * 覆盖 CPU / 内存 request（Kubernetes quantity，如 `25m` / `64Mi`）。
    * 容量实验用（SANDBOX_CPU_REQUEST / SANDBOX_MEMORY_REQUEST）；不设 = 用默认常量。
    */
@@ -70,10 +76,20 @@ export function validQuantity(value: string | undefined, kind: 'cpu' | 'memory')
   return (kind === 'cpu' ? CPU_QUANTITY : MEMORY_QUANTITY).test(v) ? v : undefined;
 }
 
-/** Pod 名：sbx-<taskId 小写>，满足 DNS-1123，最长 63 */
-export function sandboxPodName(taskId: string): string {
+/** Pod 名：`sbx-<taskId>-a<attempt>`（2026-12 事故）。
+ *
+ * 以前是 `sbx-<taskId>`：重投后新建的沙箱和上一次同名，旧沙箱晚到的异步 destroy
+ * 会把**新**沙箱也删掉（k8s 事件：新 Pod 创建 4 秒后被 Killing）。
+ * 带上 attempt 后两者不同名，晚到的删除最多删回自己那个。
+ *
+ * k8s DNS-1123 label 上限 63：前缀 `sbx-`（4）+ `-a` + attempt 至少 2 位（不超过 3 位，
+ * attempt 上限是 MAX_TASK_ATTEMPTS 的几倍量级），所以 taskId 段留 40 —— 与原来一致。
+ */
+export function sandboxPodName(taskId: string, attempt?: number): string {
   const safe = taskId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'task';
-  return `sbx-${safe}`;
+  // attempt 非法 / 未传时退回不带后缀的老名字（出租给单测与老调用方，真实路径总是带）。
+  if (attempt == null || !Number.isInteger(attempt) || attempt < 1) return `sbx-${safe}`;
+  return `sbx-${safe}-a${attempt}`;
 }
 
 export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
@@ -89,6 +105,9 @@ export function buildSandboxPod(o: SandboxPodOptions): Record<string, unknown> {
         'fcloud.task': o.taskId.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63),
         'fcloud.profile': o.profile,
         ...(o.taskType && /^[a-z0-9]{1,20}$/.test(o.taskType) ? { 'fcloud.type': o.taskType } : {}),
+        // 2026-12（漏洞 4）：谁建的。label 值有长度 / 字符限制（k8s label 值 ≤63，
+        // 首尾须是字母数字），workerId 是我们自己生成的 uuid 片段，这里再兜一道校验。
+        ...(o.workerId && /^[A-Za-z0-9-]{1,63}$/.test(o.workerId) ? { 'fcloud.dev/worker': o.workerId } : {}),
       },
     },
     spec: {

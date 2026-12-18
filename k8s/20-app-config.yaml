@@ -67,7 +67,9 @@ data:
   # 削峰（3.2.0）起打开：**按内存计份，1 份 ≈ 256Mi，总 6 份 ≈ 1.5G** 留给「同时在干重活」的沙箱。
   # 权重来自逐秒内存画像（docs/OBSERVABILITY.md）：截图 / 转 PDF / 装依赖·构建 ≈ 140–190Mi → 1；
   # 渲染视频 ≈ 700Mi、截预览帧 ≈ 640Mi → 3。等 LLM 的沙箱几乎不占内存，不占份额。
-  # 拿不到令牌最多等 HEAVY_ACQUIRE_TIMEOUT_MS（默认 120s），之后降级照跑，不卡任务。
+  # 拿不到令牌最多等 HEAVY_MAX_QUEUE_MS（默认 10 分钟），**超过就不放行**：
+  # 存检查点后带 resume 重排任务（attempt +1），超重试上限写 failed。
+  # 2026-12 以前这里写的是「超时就降级照跑」—— 那是闸门的后门，已删除。
   HEAVY_TOKEN_ENABLED: "true"
   HEAVY_TOKENS_TOTAL: "6"
   HEAVY_WEIGHT_VERIFY_BROWSER: "1"
@@ -75,3 +77,14 @@ data:
   HEAVY_WEIGHT_RENDER_VIDEO: "3"
   HEAVY_WEIGHT_PREVIEW_VIDEO: "3"
   HEAVY_WEIGHT_EXEC_BUILD: "1"
+  # 排队总上限（10 分钟）：单轮任务上限 15 分钟，排 10 分钟后还剩约 5 分钟真干活；
+  # 再久就宁可存检查点重排一次，比卡在排队把预算耗光划算。
+  HEAVY_MAX_QUEUE_MS: "600000"
+  # 重活令牌被连续续约超过 15 分钟就告警（视频渲染上限 10 分钟，再长基本是卡住）；
+  # 告警带 taskId / kind / 已占时长。
+  HEAVY_HOLD_ALERT_MS: "900000"
+  # worker 心跳：20 秒一次，键 TTL 60 秒（3 个周期，容忍两次丢包）。
+  # reap 靠它判断「沙箱主人还活着吗」：owner 心跳消失超过 2 分钟才回收它的沙箱
+  # （避开 worker 正在重启 / 滚动更新的窗口）。
+  WORKER_HEARTBEAT_MS: "20000"
+  WORKER_OWNER_GONE_MS: "120000"

@@ -13,6 +13,9 @@ import type { Sandbox, SandboxOomSample } from '@fcloud/shared';
 import type { SandboxSample } from '../sandbox/usage.js';
 import { cpuMsBetween } from '../sandbox/usage.js';
 import type { Db } from '../db/mysql.js';
+import { NO_PAUSE, type PauseClock } from '../queue/pause-clock.js';
+import { HeavyAbortedError } from '../queue/heavy-token.js';
+import { killHeavyProcessGroup } from '../sandbox/process-group.js';
 
 /** 重活的种类（与 db/migrations/007_task_ops.sql 的 ENUM 一致）。 */
 export const OP_KINDS = ['verify_browser', 'verify_document', 'verify_video', 'render_video', 'exec_heavy'] as const;
@@ -67,10 +70,15 @@ export interface OpMetrics {
 export interface WithOpInput {
   taskId: string;
   kind: OpKind;
-  /** 采样来源，通常就是当前沙箱。没有 sampleUsage 方法 / 抛错时四项记 null。 */
-  sandbox:
-    | Pick<Sandbox, 'sampleUsage' | 'sampleOom'>
-    | { sampleUsage?(): Promise<SandboxSample>; sampleOom?(): Promise<SandboxOomSample> };
+  /**
+   * 采样来源，通常就是当前沙箱。没有 sampleUsage 方法 / 抛错时四项记 null。
+   *
+   * 2026-12：令牌丢失时要**杀掉沙箱里的重活进程组**（killHeavyProcessGroup 用 exec / readFile），
+   * 所以这里必须是真正的 Sandbox；单测里可以传一个只实现了用到的几个方法的假对象。
+   */
+  sandbox: Sandbox;
+  /** 中止信号（worker 断线 / 退出 / 任务取消）：监听它时提前结束 fn。不传 = 不监听。 */
+  signal?: AbortSignal;
   /** 这步是否成功；传函数则在 fn 返回后判断（验收步骤用它判断 report.ok）。默认 true。 */
   ok?: boolean | ((result: unknown) => boolean);
   /**
@@ -99,6 +107,14 @@ export interface WithOpInput {
    * 立刻拿到令牌就不调用，平时不打扰。
    */
   onQueueWait?: () => void;
+  /**
+   * 2026-12：续约失败、重新申请也没成功、令牌被彻底回收时回调。
+   *
+   * 调用方（lifecycle）据此中止这一步（kill 进程组），并向 agent 返回
+   * 「服务器内存繁忙，这一步被中止，请稍后重试这一步」。
+   * 不传 = 只记一条 warn（兼容旧调用方）。
+   */
+  onTokenLost?: () => void;
 }
 
 /** 重活排队多久才提示用户（与模型调用排队同口径：2 秒）。 */
@@ -107,15 +123,26 @@ export const HEAVY_WAIT_NOTIFY_MS = 2_000;
 /**
  * 重活令牌的接入点（issue：沙箱只在重活时占 CPU 份额）。
  *
- * withOp 在跑 fn 之前申请令牌、跑完之后归还。**开关默认关闭**（不传这个对象 = 完全沿用旧行为），
- * 所以接入这一步不改线上行为；打开之后如果拿不到令牌（超时 / 令牌系统挂了），
- * 照样执行 fn（降级，不卡任务）—— 见 HeavyTokens.acquire 返回 null 的处理。
+ * withOp 在跑 fn 之前申请令牌、跑完之后归还。**开关默认关闭**（不传这个对象 = 完全沿用旧行为）。
+ *
+ * 2026-12：**拿不到令牌不再放行**。以前的「降级执行」是闸门的后门（额度满了还往里挤），
+ * 已删除：acquire 超限抛 HeavyBusyError，由 lifecycle 存检查点后重排任务。
  */
 export interface OpsHeavyGate {
   /** 这一类是否要过令牌闸（见 heavy-token 的 DEFAULT_HEAVY_WEIGHTS）。 */
   isHeavy(kind: string): boolean;
-  /** 申请令牌；返回 release 函数；null = 拿不到 / 不需要（调用方照旧执行）。**从不抛**。 */
-  acquire(kind: string): Promise<(() => Promise<void>) | null>;
+  /**
+   * 申请令牌；返回 release 函数；null = 这个 kind 不需要令牌。
+   * **拿不到就抛重型错误**（不返回 null）。
+   *
+   * `onLost`：这个租约彻底拿不回来时回调（调用方据此中止重活）。按次传。
+   * `taskId`：写进租约，供「单令牌占用超 15 分钟」告警定位到具体任务。
+   * `signal`：排队可被打断（任务取消 / worker 退出）。
+   */
+  acquire(
+    kind: string,
+    opts?: { onLost?: () => void; taskId?: string; signal?: AbortSignal },
+  ): Promise<(() => Promise<void>) | null>;
 }
 
 export interface OpsLogger {
@@ -130,8 +157,22 @@ export interface OpsLogger {
 export interface OpsRecorder {
   /** 把一次重活的实测占用写进 task_ops。**从不抛**（失败只 warn）。 */
   recordOp(input: RecordOpInput): Promise<void>;
-  /** 采样前 → 执行 fn → 采样后 → 落库。fn 的异常原样抛出，采样 / 落库的失败吞成 warn。 */
-  withOp<T>(input: WithOpInput, fn: () => Promise<T>): Promise<T>;
+  /**
+   * 采样前 → 执行 fn → 采样后 → 落库。fn 的异常原样抛出，采样 / 落库的失败吞成 warn。
+   *
+   * 2026-12：`fn` 会收到一个 `OpRunContext`，里面有**只中止这一个重活**的 signal
+   * （令牌被彻底回收时 abort）与 opId（用来杀进程组）。拿不到令牌就抛 HeavyBusyError，
+   * 执行中途令牌丢失就杀进程组并抛 HeavyAbortedError。
+   */
+  withOp<T>(input: WithOpInput, fn: (ctx: OpRunContext) => Promise<T>): Promise<T>;
+}
+
+/** 交给 fn 的运行上下文（2026-12：重活被中止时用来杀进程组）。 */
+export interface OpRunContext {
+  /** 令牌彻底丢失时 abort；没开令牌闸 / 没丢过时为 null。 */
+  signal: AbortSignal | null;
+  /** 这次重活的 id（pgid 文件名用它）；没开令牌闸时为 null。 */
+  opId: string | null;
 }
 
 /**
@@ -259,6 +300,8 @@ export function createOpsRecorder(
   logger: OpsLogger = { warn() {} },
   /** 重活令牌闸（不传 = 开关关闭，行为与接入前完全一致）。 */
   heavyGate?: OpsHeavyGate,
+  /** 2026-12：暂停时钟（等令牌期间暂停计时）。不传 = NO_PAUSE，行为与接入前一致。 */
+  clock: PauseClock = NO_PAUSE,
 ): OpsRecorder {
   const recordOp = async (input: RecordOpInput): Promise<void> => {
     try {
@@ -285,22 +328,42 @@ export function createOpsRecorder(
     }
   };
 
-  const withOp = async <T>(input: WithOpInput, fn: () => Promise<T>): Promise<T> => {
+  const withOp = async <T>(input: WithOpInput, fn: (ctx: OpRunContext) => Promise<T>): Promise<T> => {
     const startedAt = Date.now();
     // 重活令牌（开关关闭时 heavyGate 为空 → 这里完全跳过，行为与接入前一致）。
-    // 拿不到令牌也照旧执行：宁可这次重活多占一点，也不让任务卡在排队上。
     //
     // tokenWaitMs / tokenDegraded 的口径（迁移 008）：
     //   - 不需要令牌（开关关闭 / 非重活）→ wait = null（不适用），degraded = false；
     //   - 申请了 → wait = 申请耗时（**0 也是有效样本**：立刻就拿到）；
-    //                拿到 = degraded false；拿不到（等超时 / 令牌系统挂了）= degraded true。
+    //              拿到 → wait<T> 值为该时长，拿不到（排队超限 / 令牌系统挂了）= 抛 HeavyBusyError。
     // 计时只包 acquire 本身，不把采样算进「排队」。
     let tokenWaitMs: number | null = null;
     let tokenDegraded = false;
     let release: (() => Promise<void>) | null = null;
+    /** 令牌彻底丢失时的中止信号（只中止这一个重活）。 */
+    let lostSignal: AbortSignal | null = null;
+    /** 交给令牌闸的 onLost（由 lifecycle 在 heavyGate 里回接）。 */
+    let gateOnLost: (() => void) | undefined;
+    /**
+     * 这次重活的 id：作为 pgid 文件名（`/tmp/heavy-<opId>.pgid`）。
+     * 只有真的申请了令牌（= 重活）才生成：非重活 / 关闸时不建进程组标记。
+     */
+    const opId = `op-${startedAt.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const gateKind = input.gateKind ?? input.kind;
     if (heavyGate && heavyGate.isHeavy(gateKind)) {
       const waitStartedAt = Date.now();
+      // 2026-12：续约彻底失败 → 中止这一步（kill 进程组）。
+      // 用一个自己的 AbortController：它只中止这一个重活，不影响任务里其它步骤。
+      const lostCtl = new AbortController();
+      lostSignal = lostCtl.signal;
+      gateOnLost = () => {
+        try {
+          input.onTokenLost?.();
+        } catch {
+          /* 回调失败不影响中止 */
+        }
+        lostCtl.abort();
+      };
       const notify = input.onQueueWait
         ? setTimeout(() => {
             try {
@@ -310,22 +373,56 @@ export function createOpsRecorder(
             }
           }, HEAVY_WAIT_NOTIFY_MS)
         : null;
+      // 2026-12：等令牌的时间不算进任务时长（暂停时钟）。
+      // 必须包住 acquire 本身：排队可能几分钟，而 agent 的 deadlineAt 是按墙钟算的。
+      clock.pause();
       try {
-        release = await heavyGate.acquire(gateKind);
-      } catch {
-        // acquire 契约上「从不抛」，这里只是最后一道保险：按降级处理，照旧执行
-        release = null;
+        // onLost 按次传：同一个进程里多个重活各管各的（不能挂在全局）。
+        // taskId 写进租约 → holds() 能看到是哪个任务占着（「占用超 15 分钟」告警靠它定位）。
+        // signal（如果有）让排队可被打断：任务取消 / worker 退出时不再卡满排队上限。
+        const acquireOpts = {
+          ...(gateOnLost ? { onLost: gateOnLost } : {}),
+          taskId: input.taskId,
+          ...(input.signal ? { signal: input.signal } : {}),
+        };
+        release = await heavyGate.acquire(gateKind, acquireOpts);
       } finally {
+        clock.resume();
         if (notify) clearTimeout(notify);
       }
+      // 拿不到就由 heavyGate.acquire 抛 HeavyBusyError（**不再降级执行**），
+      // 让它原样抛给 lifecycle，由后者存检查点 + 重排任务。
       tokenWaitMs = Math.max(0, Date.now() - waitStartedAt);
-      tokenDegraded = release === null;
-      // 压测 / 观测用：一行一个重活，task + 排队时长 + 是否降级。日志里不含密钥。
+      tokenDegraded = false;
+      // 压测 / 观测用：一行一个重活，task + 排队时长。日志里不含密钥。
       logger.info?.(
-        `heavy_wait task=${input.taskId} kind=${gateKind} wait_ms=${tokenWaitMs} outcome=${tokenDegraded ? 'degraded' : 'acquired'}`,
+        `heavy_wait task=${input.taskId} kind=${gateKind} wait_ms=${tokenWaitMs} outcome=acquired`,
       );
     }
     const start = await sampleSafely(input.sandbox, input.kind, logger);
+    // 2026-12：令牌彻底丢失已经中止了这一步：先把可能已经在跑的进程组杀掉，
+    // 再把那条人话抛给上层（否则内存额度被回收了却还在干活 = 账实不符）。
+    if (lostSignal?.aborted) {
+      await killHeavyProcessGroup(input.sandbox, opId).catch(() => undefined);
+      throw new HeavyAbortedError();
+    }
+    /**
+     * 2026-12：执行**期间**令牌被彻底回收也要立刻停手。
+     *
+     * 以前只在跑 fn 之前检查一次 abort —— 但重活大多是几十秒到几分钟的长命令，
+     * 租约往往正是在执行中丢的（续约失败 + 重新申请也失败），那时如果不管，
+     * 过程会继续吃满内存直到自然结束，而额度已经发给了别人（同一份内存被用两次）。
+     * 监听方式：fn 拿到 signal，自己决定要不要响应（沙箱 exec 不应 signal）；
+     * 同时这里在 abort 那一刻直接 kill 进程组，保底能杀掉沙箱里的重活。
+     */
+    let lostListener: (() => void) | null = null;
+    if (lostSignal) {
+      lostListener = () => {
+        // 不 await：abort 回调里不能阻塞；kill 自身绝不抛。
+        void killHeavyProcessGroup(input.sandbox, opId, { escalateMs: 0 }).catch(() => undefined);
+      };
+      lostSignal.addEventListener('abort', lostListener, { once: true });
+    }
     // 注意这里不能包 try：fn 的异常要原样抛给上层（任务该重试还是重试），
     // 但采样与落库的失败必须吞掉。用 try/finally 保证「即使 fn 抛了也记一行」。
     let result: T;
@@ -333,13 +430,22 @@ export function createOpsRecorder(
     /** fn 抛出的原始错误：给 detail 函数用（它要能写出「为什么失败」）。 */
     let failure: unknown = null;
     try {
-      result = await fn();
+      result = await fn({ signal: lostSignal, opId: lostSignal ? opId : null });
+      // 跑完了但期间令牌丢过：结果不可信（可能被半路杀了），按中止处理。
+      if (lostSignal?.aborted) {
+        failed = true;
+        failure = new HeavyAbortedError();
+        throw failure;
+      }
       return result;
     } catch (e) {
+      // 执行中令牌丢失导致的失败统一收成 HeavyAbortedError：上层据此走「这一步被中止」
+      // 而不是「模型写错了 / 验收不过」（exec 被杀时往往只是一个 exit 1 / 莫名错误）。
       failed = true;
-      failure = e;
-      throw e;
+      failure = lostSignal?.aborted && !(e instanceof HeavyAbortedError) ? new HeavyAbortedError() : e;
+      throw failure;
     } finally {
+      if (lostSignal && lostListener) lostSignal.removeEventListener('abort', lostListener);
       // 先还令牌再记台账：让下一个重活能尽早开始
       if (release) await release().catch(() => {});
       const end = await sampleSafely(input.sandbox, input.kind, logger);

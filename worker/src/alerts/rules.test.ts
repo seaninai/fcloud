@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ALERT_DEDUPE_SECONDS, BACKUP_STALE_MS, OOM_LOOKBACK_MS, SANDBOX_FAILURE_WINDOW_MS } from './constants.js';
-import { evaluateLlmBreaker,
+import {
   evaluateBackup,
   evaluateDisk,
   evaluateFailureRate,
+  evaluateHeavyHold,
+  evaluateLlmBreaker,
   evaluateQueueBacklog,
   evaluateSandbox,
   type BackupSnapshot,
@@ -299,5 +301,44 @@ describe('规则 f：模型熔断（3.15.9）', () => {
     const alert = evaluateLlmBreaker({ state: 'half-open', trip: { reason: 'auth', detail: 'x', at: 0 }, openForMs: 0, trips: 1 });
     expect(alert?.text).toContain('API Key');
     expect(alert?.text).toContain('半开');
+  });
+});
+
+describe('规则 g：重活令牌持有过久（2026-12 漏洞 3）', () => {
+  it('超过阈值（15 分钟）→ 告警，带 taskId / kind / 已占时长', () => {
+    const msg = evaluateHeavyHold([
+      { id: 'h1', kind: 'render_video', heldMs: 20 * 60_000, taskId: 'task-abc' },
+    ]);
+    expect(msg).not.toBeNull();
+    expect(msg!.kind).toBe('heavy');
+    expect(msg!.text).toContain('render_video');
+    expect(msg!.text).toContain('task-abc');
+    expect(msg!.text).toContain('20 分钟');
+  });
+
+  it('刚好不到阈值 → 不告警', () => {
+    expect(evaluateHeavyHold([{ id: 'h2', kind: 'verify_browser', heldMs: 14 * 60_000 }])).toBeNull();
+  });
+
+  it('没有持有 / 空列表 → 不告警', () => {
+    expect(evaluateHeavyHold(null)).toBeNull();
+    expect(evaluateHeavyHold([])).toBeNull();
+  });
+
+  it('多个超阈值时按已占时长降序、最多显示 5 个', () => {
+    const rows = Array.from({ length: 7 }, (_, i) => ({
+      id: `h${i}`, kind: 'render_video', heldMs: (16 + i) * 60_000, taskId: `t${i}`,
+    }));
+    const msg = evaluateHeavyHold(rows);
+    expect(msg).not.toBeNull();
+    // 只展示最久的 5 个（22 / 21 / 20 / 19 / 18 分钟），16、17 不出现
+    expect(msg!.text).toContain('22 分钟');
+    expect(msg!.text).toContain('18 分钟');
+    expect(msg!.text).not.toContain('17 分钟');
+    expect(msg!.text).not.toContain('16 分钟');
+    // 最久的在最前面
+    expect(msg!.text.indexOf('22 分钟')).toBeLessThan(msg!.text.indexOf('18 分钟'));
+    // 超出部分用「共 7 个」提示
+    expect(msg!.text).toContain('共 7 个');
   });
 });

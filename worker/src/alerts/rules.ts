@@ -15,6 +15,7 @@ import {
 import type { BreakerStatus } from '../llm/breaker.js';
 import type { AlertMessage } from './types.js';
 import { formatHours, formatUtc, formatWaitMinutes, oneLine, taskTypeLabel } from './text.js';
+import { HEAVY_HOLD_ALERT_MS } from './constants.js';
 
 export interface TaskFailureStats {
   failed: number;
@@ -256,5 +257,49 @@ export function evaluateLlmBreaker(status: BreakerStatus | null): AlertMessage |
     text:
       `【fcloud 告警】模型服务不可用：${why}。新任务已暂停排队，${state}；` +
       `1 小时内第 ${status.trips} 次熔断。充值 / 换 key 后无需操作，探测成功会自动恢复。`,
+  };
+}
+
+/** 一条持有过久的重活租约（2026-12 漏洞 3 的告警输入）。 */
+export interface HeavyHoldRow {
+  /** 租约 id（holderId）。 */
+  id: string;
+  /** 重活种类（verify_browser / render_video …）。 */
+  kind: string;
+  /** 已持有时长（毫秒）。 */
+  heldMs: number;
+  /** 属于哪个任务（能关联到就带上）。 */
+  taskId?: string | null;
+}
+
+/**
+ * 规则 g（2026-12 漏洞 3）：重活令牌被连续续约超过 HEAVY_HOLD_ALERT_MS。
+ *
+ * 为什么需要：续约成功说明持有者还活着，但一个重活正常最长的就是视频渲染 10 分钟上限，
+ * 15 分钟还在续说明这一步卡住了（死循环 / 卡 IO）。它占着名额，其他人都在排队。
+ * 告警要带 taskId / kind / 已占时长，运营才能直接去查那个任务。
+ */
+export function evaluateHeavyHold(
+  holds: HeavyHoldRow[] | null,
+  thresholdMs: number = HEAVY_HOLD_ALERT_MS,
+): AlertMessage | null {
+  if (!holds || holds.length === 0) return null;
+  const hits = holds
+    .filter((h) => Number.isFinite(h.heldMs) && h.heldMs >= thresholdMs)
+    .sort((a, b) => b.heldMs - a.heldMs)
+    .slice(0, 5);
+  if (hits.length === 0) return null;
+  const minutes = Math.max(1, Math.round(thresholdMs / 60_000));
+  const parts = hits.map((h) => {
+    const heldMin = Math.max(1, Math.round(h.heldMs / 60_000));
+    const task = h.taskId ? ` task=${oneLine(h.taskId)}` : '';
+    return `${oneLine(h.kind)}${task}（已占 ${heldMin} 分钟）`;
+  });
+  const more = holds.length > hits.length ? `（共 ${holds.length} 个）` : '';
+  return {
+    kind: 'heavy',
+    text:
+      `【fcloud 告警】重活令牌被长时间占用：${parts.join('、')}${more}。` +
+      `阈值 ${minutes} 分钟：这些重活可能卡住了，它们占着内存名额，其他任务在排队。`,
   };
 }

@@ -32,6 +32,33 @@ export function startMissingLlmConfigReporter(
   return () => clearInterval(timer);
 }
 
+/**
+ * 遗留沙箱的回收周期（纯函数，便于单测）。
+ *
+ * 口径：
+ *   - 上限 30 秒：至少每个 worker 心跳周期（workerHeartbeatMs，默认 20 秒）后不久就扫一次，
+ *     失主沙箱能在一分钟内回收（以前是 staleMs / 2 ≈ 15 分钟，遗留沙箱能活将近一小时）；
+ *   - 也不能比 workerOwnerGoneMs 还大 —— 那个阈值本身就是「多久算主人没了」，
+ *     扫得比它还慢等于白白多一个中间状态。
+ *   - 下限 1 秒：防配置成 0 / 负数之后变成忙循环。
+ *
+ * 两个配置都由 config.ts 解析（loadConfig 的顶层字段），
+ * 不再用 k8s.ts 里那些写死的常量。
+ */
+export function reapIntervalFromConfig(
+  cfg: { workerHeartbeatMs?: number; workerOwnerGoneMs?: number },
+): number {
+  const candidates = [REAP_MAX_INTERVAL_MS];
+  const heartbeat = cfg.workerHeartbeatMs;
+  if (typeof heartbeat === 'number' && Number.isFinite(heartbeat) && heartbeat > 0) candidates.push(heartbeat);
+  const gone = cfg.workerOwnerGoneMs;
+  if (typeof gone === 'number' && Number.isFinite(gone) && gone > 0) candidates.push(gone);
+  return Math.max(1_000, Math.min(...candidates));
+}
+
+/** 回收周期上限：30 秒扫一次（遗留沙箱能在一分钟内回收）。 */
+export const REAP_MAX_INTERVAL_MS = 30_000;
+
 export type StartupMode = 'consuming' | 'waiting-for-llm';
 
 /**

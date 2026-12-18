@@ -40,6 +40,15 @@ export const BACKUP_JOB_PREFIX = 'mysql-backup';
 /** 磁盘使用率阈值（0~1）。 */
 export const DISK_USAGE_THRESHOLD = 0.85;
 
+/**
+ * 重活令牌持有过久阈值（2026-12 漏洞 3）。
+ *
+ * 依据：一个重活正常最长的就是视频渲染 10 分钟上限（render_video 工具超时），
+ * 15 分钟还在持续续约 → 这一步基本就是卡住了（死循环 / 卡 IO）。
+ * 它占着内存名额，其他任务只能排队。
+ */
+export const HEAVY_HOLD_ALERT_MS = 15 * 60_000;
+
 /** 单次 webhook 请求超时。必须小于 60 秒检查间隔，避免一次慢请求挂住下一轮。 */
 export const WEBHOOK_TIMEOUT_MS = 5_000;
 

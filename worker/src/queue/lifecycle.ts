@@ -21,6 +21,7 @@ import type { QueueClient, Delivery } from './rabbit.js';
 import { shouldRetry } from './rabbit.js';
 import type { SandboxDriver } from '@fcloud/shared';
 import { createSandboxTracked } from '../alerts/tracked-create.js';
+import { SandboxLostError } from '../sandbox/errors.js';
 import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.js';
 import { systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
@@ -42,6 +43,9 @@ import type { TaskResultFile, VerifyCheck } from '@fcloud/shared';
 import { MAX_TASK_ATTEMPTS } from '@fcloud/shared';
 import { buildSandboxUsage, type SandboxSample, type SandboxUsageRecord } from '../sandbox/usage.js';
 import { createOpsRecorder, type OpsHeavyGate } from '../agent/ops.js';
+import { HeavyAbortedError, HeavyBusyError } from './heavy-token.js';
+import type { PauseClock } from './pause-clock.js';
+import { createPauseClock } from './pause-clock.js';
 import { prepareReviewBaseline } from '../tools/review-baseline.js';
 import { WORKSPACE } from '../sandbox/paths.js';
 import { verifyFailureDetail } from '../verify/report.js';
@@ -146,6 +150,90 @@ export function describeMissingArtifact(opts: {
 export const REDELIVERY_EXCEEDED_TEXT =
   '任务多次中断、自动重做了几次仍未完成，已停止重试。可以重新发起任务。';
 
+/**
+ * 2026-12 事故：单任务看门狗的收尾余量（毫秒）。
+ *
+ * 看门狗上限 = maxDurationMs × (1 + 修复轮上限) + 本余量（见 watchdogLimitMs）：
+ * 一个任务可能跑 1 次 agent + 最多 2 轮修复，每轮都有完整的 maxDurationMs；
+ * 这 20 分钟兜住每轮验收（截图 / 转 PDF / 渲染）、上传产物和收尾。
+ * 只拿「maxDurationMs + 10 分钟」会误杀正常的长任务：验收 + 修复本来就要多跑两三个预算。
+ */
+export const WATCHDOG_MARGIN_MS = 20 * 60_000;
+
+/**
+ * 单任务看门狗的时间上限（纯函数，便于单测）。
+ *
+ * `maxDurationMs × (1 + 修复轮上限)` + WATCHDOG_MARGIN_MS；slides 的修复轮上限是
+ * SLIDES_MAX_FIX_ROUNDS（1），其它类型是 MAX_FIX_ROUNDS（2）。
+ * maxDurationMs <= 0（不限时长）时返回 0 = 不启用看门狗。
+ *
+ * 注意调用点：计时器在**沙箱建好之后**才起，等容量（最多 30 分钟）不算在内。
+ */
+export function watchdogLimitMs(type: TaskType, maxDurationMs: number): number {
+  if (maxDurationMs <= 0) return 0;
+  const fixRounds = type === 'slides' ? SLIDES_MAX_FIX_ROUNDS : MAX_FIX_ROUNDS;
+  return maxDurationMs * (1 + fixRounds) + WATCHDOG_MARGIN_MS;
+}
+
+/** 看门狗中止时给用户看的话（人话，不含内部细节）。 */
+export const WATCHDOG_TEXT = '任务运行时间过长，已中止';
+
+/**
+ * 2026-12 漏洞 1：排队到上限仍拿不到重活令牌时给用户 / 对话模型看的话。
+ *
+ * 这一步没有执行（不是坏了），所以文案要说「稍后自动重试」而不是「失败」。
+ */
+export const HEAVY_BUSY_TEXT = '服务器繁忙，已保存进度，稍后自动重试。';
+
+/** 2026-12 漏洞 3：令牌中途被收回、进程组已 kill 时给 agent 看的话。 */
+export const HEAVY_ABORTED_TEXT = '服务器内存繁忙，这一步被中止，请稍后重试这一步';
+
+/** 心跳间隔（ms）：运行中每 30 秒刷一次 tasks.heartbeat_at。 */
+export const HEARTBEAT_INTERVAL_MS = 30_000;
+
+/**
+ * 租约过期阀值（ms）：重投接管只在 heartbeat_at 超过这个时长没更新时才允许。
+ * 取 2 分钟 = 4 个心跳周期，容忍偶发的一次两次丢包，又能让真崩掉的 worker 在两分钟内被接管。
+ */
+export const LEASE_STALE_MS = 2 * 60_000;
+
+/**
+ * 取消时存档最多等多久（2026-12 事故第 6 条）。
+ * 存一次检查点要打包整个工作区，不能因为用户点了停止就让沙箱赖着不走。
+ */
+export const CANCEL_CHECKPOINT_TIMEOUT_MS = 15_000;
+
+/**
+ * 本进程内正在跑的任务（`taskId → run`），2026-12 事故的防重。
+ *
+ * 为什么需要：断线不再中止任务之后，旧 delivery 失效时**不 ack**，broker 会把同一任务
+ * 重投给别人（甚至投回本进程）。重投到达时先看这张表：
+ *   - 在本进程里跑着 → 不重做，把新 delivery 挂上，本次跑完再 ack 新的（这就是 registerRun）；
+ *   - 在别的 worker 里跑着 → 靠 tasks.heartbeat_at 租约判断（见 leaseAllowsTakeover）。
+ *
+ * 放在模块级（不是 createLifecycle 里），因为同一个进程里可能建多个 lifecycle（单测），
+ * 而「同一个任务不要同时跑两遍」是进程级的约束。
+ */
+interface InflightRun {
+  /** 本次跑完之后要 ack 的 delivery（重投挂上来的）。 */
+  pendingAcks: Delivery[];
+}
+
+/**
+ * 这条 delivery 的 channel 是否还活着（2026-12 事故）。
+ *
+ * 旧 delivery 失效时不能 ack：broker 已经把消息退回队列了，ack 一个失效 tag 会抛错。
+ * 没提供 isChannelOpen 的调用方（老测试 / 单测替身）按「活着」处理，保持原行为。
+ */
+function channelAlive(delivery: Delivery): boolean {
+  if (typeof delivery.isChannelOpen !== 'function') return true;
+  try {
+    return delivery.isChannelOpen();
+  } catch {
+    return false;
+  }
+}
+
 export interface LifecycleDeps {
   db: Db;
   redis: RedisClient;
@@ -212,6 +300,13 @@ export interface LifecycleDeps {
   llmBreaker?: LlmBreaker;
   /** 熔断期间任务最多暂停多久；默认 LLM_BREAKER_MAX_PAUSE_MS。 */
   llmBreakerMaxPauseMs?: number;
+  /**
+   * 2026-12：暂停时钟（等重活令牌期间暂停计时）。
+   *
+   * 不传 = 不暂停（行为与接入前一致）。线上由 wiring / 单测注入一份，
+   * 同时交给 ops.withOp 与 runAgent，两边看到同一份暂停累计值。
+   */
+  pauseClock?: PauseClock;
 }
 
 /** 把 messages 表里的历史拼成 agent 能用的 ChatMessage（只取能用形状的那些）。 */
@@ -330,6 +425,16 @@ async function sampleUsageSafely(
 export function createLifecycle(deps: LifecycleDeps) {
   const logger = deps.logger ?? { info() {}, warn() {}, error() {} };
   /**
+   * 本实例正在跑的任务（2026-12 事故的进程内去重）。
+   *
+   * 每个 createLifecycle 一份：生产环境 worker 只建一个实例，语义与进程级全局表等价；
+   * 单测里每个用例建自己的实例，上一个用例的残留不会把下一个误判成「正在本进程执行」
+   * （用模块级全局表时真踩过：既有 23 个用例连环失败）。
+   */
+  const inflightRuns = new Map<string, InflightRun>();
+  /** 测试 / 排查用：本实例正在跑的任务 id。 */
+  const inflightTaskIds = (): string[] => [...inflightRuns.keys()];
+  /**
    * 容量闸门（issue #109）是**进程级**的：同一个 worker 里同时等容量的任务共用一条泳道，
    * 只有队首能尝试建沙箱，先来先做。放在 createLifecycle 外面会让每个 lifecycle 各排各的队。
    */
@@ -342,10 +447,13 @@ export function createLifecycle(deps: LifecycleDeps) {
   /**
    * 重活令牌器（issue：沙箱只在重活时占 CPU 份额）。
    * **开关默认关闭**（`deps.heavyTokens` 不传），此时 ops 的 withOp 完全跳过闸门，
-   * 行为与接入前一字不差。打开后拿不到令牌也照旧执行（降级，不卡任务）。
+   * 行为与接入前一字不差。
+   *
+   * 2026-12 修正：ops / pauseClock **不能**在 lifecycle 级别共享一个 ——
+   * 同一进程里可同时跑多个任务，共享一份时钟会让 A 任务等令牌的暂停时间
+   * 也算到 B 任务头上（B 的 deadline 被白送一截），看门狗 / 时长预算全部错。
+   * 每个任务在 handle() 里新建自己的 createPauseClock()，同时交给该任务的 ops 与 runAgent。
    */
-  const ops = createOpsRecorder(deps.db, logger, deps.heavyTokens);
-
   /** 处理一条投递：所有 ack 都发生在「业务状态已经落库」之后。 */
   const handle = async (delivery: Delivery): Promise<LifecycleResult> => {
     const { message, raw } = delivery;
@@ -360,11 +468,24 @@ export function createLifecycle(deps: LifecycleDeps) {
     const signal = deps.getSignal?.();
 
     // 1. 幂等：终态直接 ack 跳过。
+    //    2026-12 事故：断线时不再中止任务，旧 delivery 失效时就不 ack；任务跑完后状态已经落库，
+    //    broker 重投过来的那条正好被这一步吃掉。
     if (await deps.db.isTerminal(taskId)) {
       logger.info(`任务 ${taskId} 已是终态，跳过`);
       ack();
       return { outcome: 'skipped', reason: 'terminal' };
     }
+
+    // 1b. 2026-12 事故：本进程里已经在跑这个任务 → **不重做**，把新 delivery 挂上去，
+    //     本次跑完后由它自己 ack。覆盖的场景：channel 断了 → 旧 delivery 失效不 ack →
+    //     broker 重投，结果又投回了同一个 worker。
+    if (inflightRuns.has(taskId)) {
+      const run = inflightRuns.get(taskId)!;
+      run.pendingAcks.push(delivery);
+      logger.info(`任务 ${taskId} 正在本进程执行，把重投的 delivery 挂到本次运行上（跑完后一并 ack）`);
+      return { outcome: 'skipped', reason: 'in-flight-here' };
+    }
+
     const task = await deps.db.getTask(taskId);
     if (!task) {
       logger.warn(`任务 ${taskId} 在数据库里不存在，丢弃这条消息`);
@@ -379,10 +500,40 @@ export function createLifecycle(deps: LifecycleDeps) {
     //    - 重投接管要把 attempt 加一（bumpOnTakeover）：让崩溃重跑也消耗重试额度，
     //      否则 worker 反复崩会无限重跑、无限烧 token（2026-12-06 崩溃实验）。
     const takeover = delivery.redelivered;
+
+    // 2a. 2026-12 事故的租约：多 worker 防重。
+    //     重投 + 库里还在 running/verifying 时，先问一句「另一个 worker 是不是还在跑它」。
+    //     心跳新鲜 → 不接管（不 ack），把消息推迟再问一次，而不是抢过来重做。
+    //     心跳过期 / 没心跳（老数据）→ 允许接管（与迁移前行为一致）。
+    //     假 db 没这个方法时退回老行为（直接接管）。
+    if (takeover && task.status !== 'queued' && typeof deps.db.isHeartbeatFresh === 'function') {
+      let fresh = false;
+      try {
+        fresh = await deps.db.isHeartbeatFresh(taskId, LEASE_STALE_MS);
+      } catch (e) {
+        // 读不到租约不该把任务判死：按「不新鲜」允许接管（与迁移前一致）
+        logger.warn(`任务 ${taskId} 读取租约失败（按允许接管处理）：${(e as Error).message}`);
+      }
+      if (fresh) {
+        logger.info(
+          `任务 ${taskId} 的心跳还很新（另一 worker 正在跑它），不接管，推迟 30s 再问（不 ack）`,
+        );
+        // 不 ack：让 broker 重投（channel 关掉时）/ 或者靠 retry 队列 30s 后再问。
+        // 这里退回 retry 而**不消耗** attempt：这不是失败，只是「还没轮到」。
+        await deps.queue.publishRetry({ ...message }, { 'x-retry-reason': 'lease-fresh' });
+        ack();
+        return { outcome: 'retry', reason: 'lease-fresh' };
+      }
+    }
+
     if (!(await deps.db.markRunning(taskId, {
       allowTakeover: takeover,
       attempt: message.attempt,
       ...(takeover ? { bumpOnTakeover: true } : {}),
+      // 2026-12 事故：接管时再加一把锁 —— 只有心跳过期才抢得到。
+      // 用 SQL 层的条件而不是先查再改：两个 worker 同时查都是「不新鲜」时，
+      // 只有一个能真的 UPDATE 成功。
+      ...(takeover ? { requireStaleHeartbeatMs: LEASE_STALE_MS } : {}),
     }))) {
       logger.info(`任务 ${taskId} 已被其他消费者接手，跳过`);
       ack();
@@ -423,22 +574,202 @@ export function createLifecycle(deps: LifecycleDeps) {
     });
     await progress.status('running');
 
+    /**
+     * 2026-12：每个任务一份暂停时钟（等重活令牌的时间不算进任务时长）。
+     * **必须按任务新建**：同一进程里可同时跑多个任务，共享一份会让 A 任务等令牌的
+     * 暂停时间也顺延 B 任务的 deadline（两个任务的时长预算互相污染）。
+     * 这一份同时给：本任务的 ops（withOp 等令牌时 pause）/ runAgent（deadline 顺延）/ 看门狗。
+     * 单测 / 老调用方传了 deps.pauseClock 就用它（保持可控性），否则新建。
+     */
+    const pauseClock: PauseClock = deps.pauseClock ?? createPauseClock();
+    /** 本任务的重活记录器（持有本任务的暂停时钟）。 */
+    const ops = createOpsRecorder(deps.db, logger, deps.heavyTokens, pauseClock);
+
+    /**
+     * 2026-12 事故：登记「本进程正在跑它」，并接管本次运行的 ack。
+     *
+     * ack 从「直接用 delivery.ack」改成「先看原 delivery 还活着不」：
+     * channel 已经关闭时不调旧的 ack（那会抛错、也会 ack 错东西），
+     * 而是把挂上来的新 deliveries 一并 ack。
+     */
+    const run: InflightRun = { pendingAcks: [] };
+    inflightRuns.set(taskId, run);
+    /**
+     * 本次运行的 ack：原 delivery 还活着就 ack 它；把重投挂上来的也一并 ack。
+     * **永不抛**：收尾路径上不允许因为 ack 失败把任务结果弄丢。
+     */
+    /**
+     * worker 自己中止时**不 ack**：消息该由 broker 重投（CONTRACTS §3）。
+     * 2026-12 事故的收尾 ack 只适用于「任务已跑到终态」的路径，中止不算。
+     */
+    let ownAckDone = false;
+    let skipAck = false;
+    const runAck = (): void => {
+      if (!ownAckDone) {
+        ownAckDone = true;
+        try {
+          // 2026-12 事故：channel 关了就不 ack 旧 tag —— broker 已经把这条消息退回队列了，
+          // ack 一个失效 tag 会抛错，而且本来就不需要 ack。任务状态已经落库，
+          // 重投回来的那条由「终态直接 ack 跳过」吃掉。
+          if (channelAlive(delivery)) ack();
+          else logger.info(`任务 ${taskId} 的 delivery 已失效（channel 已关），不 ack，等重投后被终态跳过`);
+        } catch (e) {
+          logger.warn(`任务 ${taskId} ack 失败（不影响已落库的结果）：${(e as Error).message}`);
+        }
+      }
+      for (const pending of run.pendingAcks.splice(0)) {
+        try {
+          pending.ack();
+        } catch {
+          /* 挂上来的 delivery 也失效了：同理不管 */
+        }
+      }
+    };
+
     let sandbox: Sandbox | null = null;
     /** 用户取消的即时信号：打断正在进行的 LLM 请求 / 工具，不只是等下一轮检查。 */
     const cancelCtl = new AbortController();
-    let cancelDestroyStarted = false;
+    /**
+     * 2026-12 事故第 3 条：看门狗**单独**一个 AbortController。
+     *
+     * 不能复用 cancelCtl：agent 只按 cancelSignal / signal 判 stopReason，
+     * 复用会让看门狗中止的任务被写成「任务已取消」，而不是失败 / 重试。
+     */
+    const watchdogCtl = new AbortController();
+    /** 取消时的一次性收尾存档（自带 15 秒上限），finally 里 destroy 之前要等它。 */
+    let cancelSave: Promise<void> | undefined;
+    /** 沙箱只销毁一次：取消 watcher 和 finally 共用 destroyOnce。 */
+    let destroyed = false;
     let cancelWatch: ReturnType<typeof setInterval> | undefined;
+    /** 心跳定时器（2026-12 事故的租约）：运行中每 30 秒刷 tasks.heartbeat_at。 */
+    let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    /** 看门狗定时器（2026-12 事故第 3 条）：只中止**这一个**任务。 */
+    let watchdogTimer: ReturnType<typeof setTimeout> | undefined;
+    /** 看门狗是否已经触发（决定走重试 / 失败，而不是「已取消」）。 */
+    let watchdogTriggered = false;
+
+    /**
+     * 2026-12 事故第 3 条：单任务看门狗。
+     *
+     * 超过 watchdogLimitMs(type, maxDurationMs) 仍未结束，只中止这一任务，
+     * 然后走现有失败 / 重试流程（先试存检查点）。其他任务不受影响 ——
+     * 与以前 main.ts 的 abortAll 不同，那不是「超时只杀超时的那一个」。
+     *
+     * 计时**必须在沙箱建好之后**才起：等容量最多 30 分钟，那段不算执行时间，
+     * 算进去就会把还在排队的任务按「运行超时」杀掉。
+     *
+     * 2026-12 修正：**不能**用死 `setTimeout(limitMs)` —— 等重活令牌的排队时间
+     * （pauseClock.pausedMs()）也是暂停，但它可能发生在上限前的任意时刻。
+     * 用固定 timeout 的话，一个在最后两分钟等令牌 3 分钟的任务会被当成「跑太久」杀掉。
+     * 改成滚动重排：每次到期时先把到期点按当时的 pausedMs 顺延，没到就重新定时。
+     */
+    const startWatchdog = (): void => {
+      const limitMs = watchdogLimitMs(task.type, deps.agent.maxDurationMs);
+      if (limitMs <= 0) return;
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      const rounds = 1 + (task.type === 'slides' ? SLIDES_MAX_FIX_ROUNDS : MAX_FIX_ROUNDS);
+      /** 看门狗的**有效已用**上限（与 runAgent 的 deadline 同口径：墙钟 − 暂停）。 */
+      const limit = limitMs;
+      /** 看门狗自己要计「有效已用」的起点（与本次执行的 startedAt 同一个）。 */
+      const armedAt = startedAt;
+      const arm = (): void => {
+        const fire = (): void => {
+          if (cancelCtl.signal.aborted || watchdogTriggered) return;
+          // 有效已用 = 墙钟 − 累计暂停：没到就按差量重新定时（暂停不是运行时间）。
+          const remaining = limit - pauseClock.elapsedSince(armedAt);
+          if (remaining > 0) {
+            watchdogTimer = setTimeout(fire, remaining);
+            watchdogTimer.unref?.();
+            return;
+          }
+          watchdogTriggered = true;
+          logger.warn(
+            `任务 ${taskId} 运行超过 ${Math.round(limitMs / 60_000)} 分钟（单轮上限 ${Math.round(deps.agent.maxDurationMs / 60_000)} × ${rounds} 轮 + 收尾余量 ${WATCHDOG_MARGIN_MS / 60_000}；已扣除等令牌暂停 ${Math.round(pauseClock.pausedMs() / 1000)} 秒），单任务看门狗中止它`,
+          );
+          // 只 abort 看门狗自己的信号：agent 据此返回 stopReason 'watchdog'，
+          // lifecycle 走「重试 / 失败」，不会写成「任务已取消」。
+          watchdogCtl.abort();
+        };
+        watchdogTimer = setTimeout(fire, Math.max(0, limit - pauseClock.elapsedSince(armedAt)));
+        watchdogTimer.unref?.();
+      };
+      arm();
+    };
+
+    /** 心跳：只刷库，不抛错（心跳挂掉不该毁任务）。 */
+    const startHeartbeat = (): void => {
+      if (typeof deps.db.heartbeat !== 'function') return;
+      const beat = (): void => {
+        void deps.db.heartbeat(taskId).catch((e: unknown) => {
+          logger.warn(`任务 ${taskId} 刷心跳失败（不影响任务）：${(e as Error).message}`);
+        });
+      };
+      beat(); // 立即一次：markRunning 已经写过，这里只是把节奏定下来
+      heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+      heartbeatTimer.unref?.();
+    };
+    const stopTimers = (): void => {
+      if (cancelWatch) clearInterval(cancelWatch);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+    };
+
+    /**
+     * 沙箱只销毁一次（2026-12 事故第 6 条）：取消 watcher 与 finally 共用。
+     *
+     * 以前两条路径各调一次 sandbox.destroy()：取消 watcher 在等存档时就先把沙箱删了，
+     * agent 已经因 abort 结束、finally 又删一次 —— 存档正跑在中间时沙箱没了，包必然失败。
+     */
+    const destroyOnce = async (why: string): Promise<void> => {
+      if (!sandbox || destroyed) return;
+      destroyed = true;
+      try {
+        await sandbox.destroy();
+      } catch (e) {
+        logger.warn(`任务 ${taskId} 沙箱销毁失败（${why}）：${(e as Error).message}`);
+      }
+    };
+
+    /**
+     * 取消时的收尾存档只做一次（2026-12 事故第 6 条）。
+     * 不能靠 `cancelCtl.signal.aborted` 作为开关：agent 循环自己也会先发现取消并 abort，
+     * 那样这个 watcher 会直接 return、存档就丢了。
+     */
     const startCancelWatch = (): void => {
       cancelWatch = setInterval(() => {
-        void deps.redis.isCanceled(taskId).then((canceled) => {
-          if (!canceled || cancelCtl.signal.aborted) return;
-          cancelCtl.abort();
-          if (sandbox && !cancelDestroyStarted) {
-            cancelDestroyStarted = true;
-            // 正在跑的 exec 只有把沙箱销毁才会真正断开（kubectl exec 本身不杀远端进程）。
-            void sandbox.destroy().catch((e: unknown) => {
-              logger.warn(`任务 ${taskId} 取消时销毁沙箱失败：${(e as Error).message}`);
+        void deps.redis.isCanceled(taskId).then(async (canceled) => {
+          if (!canceled) return;
+          // 先 abort：打断正在进行的 LLM / 工具（幂等）
+          if (!cancelCtl.signal.aborted) cancelCtl.abort();
+          if (sandbox && !cancelSave) {
+            // 2026-12 事故第 6 条：用户点「停止」时先存一次检查点，再销毁沙箱。
+            // 最多等 CANCEL_CHECKPOINT_TIMEOUT_MS，超时或失败就跳过（不能让沙箱赖着不走）。
+            // 这样「继续」能从停止的那一刻接着做，而不是从最多 3 分钟前的定期检查点。
+            //
+            // 注意不能复用上面的 checkpoint()：它开头有「cancelCtl 已 abort 就返回 false」
+            // 的快速退出（那是给 agent 轮中的定期存档用的，已取消就不该再开新存档）。
+            // 而这里正是取消时的一次性收尾存档，必须绕过那个判断，直接调 store。
+            const saving = deps.store.uploadSourceArchive(sandbox, { conversationId: task.conversationId })
+              .then((src) => {
+                logger.info(`任务 ${taskId} 取消时已保存检查点（${src.size} 字节）`);
+              })
+              .catch((e: unknown) => {
+                logger.warn(`任务 ${taskId} 取消时保存检查点失败（跳过）：${(e as Error).message}`);
+              });
+            const timeout = new Promise<'timeout'>((resolve) => {
+              const t = setTimeout(() => resolve('timeout'), CANCEL_CHECKPOINT_TIMEOUT_MS);
+              t.unref?.();
             });
+            // 存档 promise 必须存进变量：agent 被 abort 之后立刻结束，finally 要能等它。
+            // 它自己带 15 秒上限，所以这里等它不会把沙箱无限期赖住。
+            cancelSave = Promise.race([saving, timeout]).then((result) => {
+              if (result === 'timeout') {
+                logger.warn(`任务 ${taskId} 取消时存档超过 ${CANCEL_CHECKPOINT_TIMEOUT_MS / 1000}s，直接销毁沙箱`);
+              }
+            });
+            await cancelSave;
+            // 正在跑的 exec 只有把沙箱销毁才会真正断开（kubectl exec 本身不杀远端进程）。
+            void destroyOnce('取消');
           }
         }).catch(() => {
           // Redis 抖动不影响任务；下一轮 agent 检查还会再查一次
@@ -493,6 +824,41 @@ export function createLifecycle(deps: LifecycleDeps) {
       await finish(target, status, { ...opts, sandboxUsage });
     };
 
+    /**
+     * 看门狗触发时的统一出口（2026-12 事故第 3 条）。
+     *
+     * 关键：**不能写成「任务已取消」**。看门狗不是用户取消，也不是 worker 退出：
+     *   - 先存一次检查点（这时 cancelCtl 还没被 abort，checkpoint() 可用，新沙箱能接着做）；
+     *   - 再走现有重试流程（attempt + 1 发 retry，带 resume）；超过上限写 failed；
+     *   - 用户看到的是一句人话：WATCHDOG_TEXT。
+     */
+    const watchdogOutcome = async (
+      opts: { usage?: RunAgentResult['usage']; summary?: string },
+    ): Promise<LifecycleResult> => {
+      logger.warn(`任务 ${taskId} 被单任务看门狗中止（原始：${truncate(opts.summary ?? '', 200)}）`);
+      await progress.error(truncate(WATCHDOG_TEXT, 80));
+      const saved = await checkpoint('运行时间过长中止前保存进度');
+      if (shouldRetry(message.attempt)) {
+        const next = message.attempt + 1;
+        await progress.log(`任务运行超过看门狗上限，将以第 ${next} 次重试（会从已保存的进度继续）`);
+        await deps.db.requeueTask(taskId);
+        await deps.queue.publishRetry(
+          { ...message, attempt: next, ...(saved ? { resume: true as const } : {}) },
+          { 'x-retry-reason': 'watchdog' },
+        );
+        runAck();
+        return { outcome: 'retry', reason: 'watchdog' };
+      }
+      const text = saved
+        ? `${WATCHDOG_TEXT}。进度已保存，回复「继续」会从断点接着做。`
+        : `${WATCHDOG_TEXT}。`;
+      await progress.log(`执行失败（原始）：${truncate(WATCHDOG_TEXT, 500)}`);
+      await finishWithUsage(task, 'failed', { summary: text, error: text, url: null, tokens: opts.usage });
+      await progress.done('failed', null);
+      runAck();
+      return { outcome: 'failed', reason: 'watchdog' };
+    };
+
     // issue #77 的兜底：api 在提交时已经拦过用户超额，但任务可能已经在队列里等了一会儿，
     // 这期间额度被同一用户的其他任务用完了。这里只拒**这个用户**的任务（写 failed），
     // 绝不暂停消费者、不影响其他用户 —— 全站总闸才由 main.ts 的预算循环负责。
@@ -512,7 +878,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       await progress.error(DAILY_QUOTA_MESSAGE);
       await finishWithUsage(task, 'failed', { summary: DAILY_QUOTA_MESSAGE, error: DAILY_QUOTA_MESSAGE, url: null });
       await progress.done('failed', null);
-      ack();
+      runAck();
       return { outcome: 'failed', reason: 'daily-quota' };
     }
 
@@ -530,7 +896,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           await progress.error(truncate(text, 80));
           await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
           await progress.done('failed', null);
-          ack();
+          runAck();
           return { outcome: 'failed', reason: 'llm-breaker-expired' };
         }
         // 只在第一次暂停时说一句，之后每 30 秒回队都不再刷进度
@@ -538,7 +904,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         logger.info(`任务 ${taskId} 遇到模型熔断（${decision.reason}），放回队列，约 ${Math.round(decision.retryInMs / 1000)}s 后熔断器再放行`);
         await deps.db.requeueTask(taskId);
         await deps.queue.publishRetry({ ...message, pausedSince }, { 'x-retry-reason': 'llm-breaker' });
-        ack();
+        runAck();
         return { outcome: 'retry', reason: 'llm-breaker' };
       }
       breakerProbe = decision.probe;
@@ -551,6 +917,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     let drainedNotified = false;
     try {
       startCancelWatch();
+      // 心跳随「真正开始执行」起（看门狗不在这里：它要等沙箱建好之后才计时，见下面 sandbox = created.value）。
+      startHeartbeat();
       // 3. 建沙箱（issue #109：容量不足时**原地等**，不 ack、不退回队尾）
       //    onProgress 只在慢启动时被调用（issue #66：线上首次拉沙箱镜像要几分钟）。
       //    用 step 发出去，前端时间线上就是一行「首次准备运行环境，正在下载沙箱镜像…」，
@@ -563,6 +931,8 @@ export function createLifecycle(deps: LifecycleDeps) {
           createSandboxTracked(deps.driver, deps.sandboxFailures, {
             taskId,
             profile: profileFor(task.type),
+            // 2026-12 事故：Pod 名带 attempt（sbx-<taskId>-a<attempt>），重投后新建的沙箱不会与旧的同名。
+            attempt: attemptNow,
             taskType: task.type,
             onProgress: (message) => void progress.step(message),
           }),
@@ -619,17 +989,21 @@ export function createLifecycle(deps: LifecycleDeps) {
         );
         await deps.db.requeueTask(taskId);
         await deps.queue.publishRetry({ ...message, attempt: message.attempt }, { 'x-retry-reason': 'capacity' });
-        ack();
+        runAck();
         return { outcome: 'retry', reason: 'capacity' };
       }
 
       sandbox = created.value;
+      // 2026-12 事故第 3 条（审查意见）：看门狗只能从**沙箱建好之后**才计时。
+      // 建沙箱之前是「等容量」（最多 30 分钟），那段不算执行时间；
+      // 以前在等沙箱之前就 startWatchdog，排队超过 30 分钟的任务会被当成「跑太久」杀掉。
+      startWatchdog();
       if (requeuedForCapacity) {
         // 等容量期间任务在库里是 queued，现在要重新抢回来才能继续执行。
         // 不能用 allowTakeover：如果期间已经被别的 worker 接手（running），说明不该再由我们跑。
         if (!(await deps.db.markRunning(taskId, { attempt: message.attempt }))) {
           logger.info(`任务 ${taskId} 在等待容量期间已被取消或被其他消费者接手，跳过`);
-          ack();
+          runAck();
           return { outcome: 'skipped', reason: 'not-queued' };
         }
         // issue #110：wall time 从真正开始执行算起（不含等容量）
@@ -718,26 +1092,37 @@ export function createLifecycle(deps: LifecycleDeps) {
         artifactDir: ARTIFACT_DIR,
         signal,
         cancelSignal: cancelCtl.signal,
+        watchdogSignal: watchdogCtl.signal,
         onEvent: (e) => void progress.fromAgent(e),
         isCanceled: () => deps.redis.isCanceled(taskId),
         // issue #115：exec 工具耗时 >5s 时补记一行 exec_heavy（recordOp 内部不抛）
         recordOp: (op) => ops.recordOp({ ...op, taskId }),
         // issue #114：render_video 用它记 render_video 这一段（前后各采一次 cgroup，写 task_ops）
-        withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...input, taskId, sandbox: sandbox! }, fn),
+        withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...(signal ? { signal } : {}), ...input, taskId, sandbox: sandbox! }, fn),
+        // 2026-12：等重活令牌的暂停时间不算进任务时长（与本任务的 ops.withOp 共用同一份时钟）。
+        // 注意用**本任务**的 pauseClock（不是 deps 上那份）：两个并发任务各计各的。
+        clock: pauseClock,
         log: (m) => logger.info(m),
       });
 
       // 中止优先：worker 自己中止（断线/退出）时不写任何终态、不 ack，
       // 任务停在 running，由 broker 重投后的 redelivered 接管（见文件头注释）。
       if (result.stopReason === 'aborted' || signal?.aborted) {
+        skipAck = true;
         return abortOutcome(task, result.summary);
+      }
+
+      // 2026-12 事故第 3 条：看门狗触发（运行时间过长）。它不是用户取消，也不是 worker 退出：
+      // 按**可重试错误**走现有重试流程（先存检查点、带 resume），超上限就写 failed。
+      if (result.stopReason === 'watchdog' || watchdogTriggered) {
+        return watchdogOutcome({ usage: result.usage, summary: result.summary });
       }
 
       // 用户取消也要在 markVerifying 之前判定，否则前端会看到状态闪一下 verifying。
       if (result.stopReason === 'canceled') {
         await finishWithUsage(task, 'canceled', { summary: '任务已取消。', url: null });
         await progress.done('canceled', null);
-        ack();
+        runAck();
         return { outcome: 'canceled' };
       }
 
@@ -767,6 +1152,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
       // 最多 2 轮：验收不过 → 把报告喂回 agent 修 → 再验收（issue #40 第 2 条）
       for (;;) {
+        // 看门狗在验收 / 修复阶段触发（比如验收挂住了）：同样走重试 / 失败，不写成已取消。
+        if (watchdogTriggered) return watchdogOutcome({ usage, summary: result.summary });
         const hasRequired = required.test(result.files);
         if (!hasRequired) {
           // 产物压根没有：算基础设施级的失败，不喂回修（没东西可改）
@@ -784,11 +1171,11 @@ export function createLifecycle(deps: LifecycleDeps) {
             ...(result.handoff ? { handoff: result.handoff } : {}),
           });
           await progress.done('failed', null);
-          ack();
+          runAck();
           return { outcome: 'failed', reason };
         }
 
-        verifyReport = await runVerification(task, sandbox, result, progress);
+        verifyReport = await runVerification(task, sandbox, result, progress, ops);
         // 3.10.0 视觉验收：网站任务把截图交给模型看一眼，找程序查不出的显示问题
         if (task.type === 'site' && !verifyReport.infra) {
           const started = Date.now();
@@ -877,23 +1264,41 @@ export function createLifecycle(deps: LifecycleDeps) {
           artifactDir: ARTIFACT_DIR,
           signal,
           cancelSignal: cancelCtl.signal,
+          watchdogSignal: watchdogCtl.signal,
           onEvent: (e) => void progress.fromAgent(e),
           isCanceled: () => deps.redis.isCanceled(taskId),
           recordOp: (op) => ops.recordOp({ ...op, taskId }),
           // 修复轮同样可用 render_video（模型可能在这一轮重渲）
-          withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...input, taskId, sandbox: sandbox! }, fn),
+          withOp: (input, fn) => ops.withOp({ onQueueWait: () => void progress.step(HEAVY_WAITING_TEXT), ...(signal ? { signal } : {}), ...input, taskId, sandbox: sandbox! }, fn),
+        // 2026-12：等重活令牌的暂停时间不算进任务时长（与本任务的 ops.withOp 共用同一份时钟）。
+        // 注意用**本任务**的 pauseClock（不是 deps 上那份）：两个并发任务各计各的。
+        clock: pauseClock,
           log: (m) => logger.info(m),
         });
-        if (result.stopReason === 'aborted' || signal?.aborted) return abortOutcome(task, result.summary);
+        // 修复轮被 worker 自己中止（SIGTERM / 断线）：**必须 skipAck**，与首轮那条一样。
+        // 漏设的话 finally 会照常 ack，而外层 rabbit.ts 又 nack —— 任务永久卡在 verifying，
+        // 重投回来也只是被「已 ack」吃掉（线上事故）。
+        if (result.stopReason === 'aborted' || signal?.aborted) {
+          skipAck = true;
+          return abortOutcome(task, result.summary);
+        }
+        // 修复轮被看门狗打断：同样走重试 / 失败，不写成「已取消」。
+        if (result.stopReason === 'watchdog' || watchdogTriggered) {
+          addUsage(result.usage);
+          return watchdogOutcome({ usage, summary: result.summary });
+        }
         // 修复轮的花费也要记进总用量（审查意见：不能只留最后一轮）
         addUsage(result.usage);
         if (result.stopReason === 'canceled') {
           await finishWithUsage(task, 'canceled', { summary: '任务已取消。', url: null });
           await progress.done('canceled', null);
-          ack();
+          runAck();
           return { outcome: 'canceled' };
         }
       }
+
+      // 验收循环跑完再看一眼：循环里没有每步都检查的信号，别让一个挂住的验收把看门狗吞掉。
+      if (watchdogTriggered) return watchdogOutcome({ usage, summary: result.summary });
 
       // 3.10.0：只剩视觉问题没修好 → 不判失败（页面能用，只是模型觉得显示有问题）；检查项照样显示未通过
       // 3.11.0：模板格式差异同理（文件能用，只是和模板不完全一样）
@@ -915,7 +1320,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           tokens: usage,
         });
         await progress.done('failed', null);
-        ack();
+        runAck();
         return { outcome: 'failed', reason: verifyReport.summary };
       }
 
@@ -1104,7 +1509,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         handoff: result.handoff,
       });
       await progress.done('done', siteUrl);
-      ack();
+      runAck();
       return { outcome: 'done', url: siteUrl };
     } catch (e) {
       const err = e as Error;
@@ -1116,13 +1521,49 @@ export function createLifecycle(deps: LifecycleDeps) {
       // 判断用上面捕获的 signal，不用 deps.getSignal?.()：重连会换 controller，
       // 重取会读到未中止的新 signal，把这次断线误判成普通失败（issue #24）。
       if (signal?.aborted) {
+        skipAck = true;
         return abortOutcome(task, '中止发生在执行异常路径（signal 已 abort）');
+      }
+
+      // 看门狗触发的异常路径（比如 watchdog abort 正在跑的 exec，工具报了一个普通错误）：
+      // 同样走「运行时间过长 → 重试 / 失败」，不能让用户看到一句看不懂的原始错误。
+      if (watchdogTriggered) {
+        return watchdogOutcome({ summary: err.message });
       }
 
       // 容量等待期间进程要退出了（SIGTERM / 重连失败）：与断线一样不 ack、不写终态，
       // 消息留在 broker，新 Pod 起来后重新投递。注意这时的库状态通常是 queued（onWait 让出去的）。
       if (e instanceof CapacityWaitAborted) {
+        skipAck = true;
         return abortOutcome(task, '容量等待期间进程中止（不 ack，等 broker 重投）');
+      }
+
+      // 2026-12 事故第 5 条：沙箱失联（Pod 没了 / 被删）。
+      // 按**可重试错误**处理：沙箱已经没了，不要再尝试在里面存检查点（那必然失败），
+      // 直接从最近一次 S3 检查点重试 —— 进去新沙箱后 restoreSourceArchive 会把工作区拉回来，
+      // 消息带 resume 让 agent 接着做而不是从头重写。
+      // 走现有重试流程（attempt + 1 发 retry，超上限写 failed），与其它基础设施错误一致。
+      if (e instanceof SandboxLostError) {
+        await progress.log(`沙箱已丢失（原始）：${truncate(err.message, 300)}`);
+        const next = message.attempt + 1;
+        if (shouldRetry(message.attempt)) {
+          await progress.error(
+            truncate(`运行环境意外中断，将以第 ${next} 次重试（会从已保存的进度继续）`, 80),
+          );
+          await deps.db.requeueTask(taskId);
+          await deps.queue.publishRetry(
+            { ...message, attempt: next, resume: true as const },
+            { 'x-retry-reason': 'sandbox-lost' },
+          );
+          runAck();
+          return { outcome: 'retry', reason: 'sandbox-lost' };
+        }
+        const text = '运行环境意外中断，已重试多次仍未完成。进度已保存，回复「继续」会从断点接着做。';
+        await progress.error(truncate(text, 80));
+        await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
+        await progress.done('failed', null);
+        runAck();
+        return { outcome: 'failed', reason: 'sandbox-lost' };
       }
 
       // 用户取消可能在 agent 之外发生（比如恢复源码、等沙箱），这里也认。
@@ -1130,7 +1571,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       if (e instanceof CapacityWaitCanceled || (await deps.redis.isCanceled(taskId))) {
         await finishWithUsage(task, 'canceled', { summary: '任务已取消。', url: null });
         await progress.done('canceled', null);
-        ack();
+        runAck();
         return { outcome: 'canceled' };
       }
 
@@ -1152,15 +1593,52 @@ export function createLifecycle(deps: LifecycleDeps) {
             { ...message, ...(saved ? { resume: true as const } : {}), pausedSince: message.pausedSince ?? Date.now() },
             { 'x-retry-reason': 'llm-breaker' },
           );
-          ack();
+          runAck();
           return { outcome: 'retry', reason: 'llm-breaker' };
         }
         const text = `${LLM_FATAL_TEXT[fatal]}。${saved ? '进度已保存，恢复后回复「继续」会从断点接着做。' : ''}`;
         await progress.error(truncate(text, 80));
         await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
         await progress.done('failed', null);
-        ack();
+        runAck();
         return { outcome: 'failed', reason: `llm-${fatal}` };
+      }
+
+      // 2026-12 漏洞 1：排队到上限仍没拿到重活令牌 = **服务器内存繁忙**。
+      // 这一步没执行（不是执行失败），存检查点后重排；超重试上限才写 failed。
+      if (err instanceof HeavyBusyError) {
+        const text = HEAVY_BUSY_TEXT;
+        const nextAttempt = message.attempt + 1;
+        if (shouldRetry(message.attempt)) {
+          await progress.step(HEAVY_BUSY_TEXT);
+          await progress.log(`重活 ${err.kind} 排队 ${Math.round(err.waitedMs / 1000)} 秒仍未拿到额度（队列 ${err.queued}），存检查点后重排`);
+          const saved = await checkpoint('重活令牌不足，保存进度');
+          await deps.db.requeueTask(taskId);
+          await deps.queue.publishRetry(
+            { ...message, attempt: nextAttempt, ...(saved ? { resume: true as const } : {}) },
+            { 'x-retry-reason': 'heavy-busy' },
+          );
+          runAck();
+          return { outcome: 'retry', reason: 'heavy-busy' };
+        }
+        await progress.error(truncate(text, 80));
+        await finishWithUsage(task, 'failed', { summary: text, error: text, url: null });
+        await progress.done('failed', null);
+        runAck();
+        return { outcome: 'failed', reason: 'heavy-busy' };
+      }
+
+      // 2026-12 漏洞 3：干到一半令牌被收回 → 进程组已经 kill，这一步被中止。
+      // 这不是任务失败：只把那条人话记进日志 / 进度，让 agent 自己决定下一步。
+      //
+      // 2026-12 修正：**必须 skipAck = true**。这个异常会向上出 handle、交给 rabbit.ts 的
+      // 外层 catch 去 nack（消息回队重投）。以前这里直接 throw 而 skipAck 仍是 false，
+      // finally 先把消息 ack 了，外层再 nack 一条已经 ack 过的消息 —— 双重确认，
+      // 轻则 nack 抛错，重则任务从此不再重投（卡死在 running）。
+      if (err instanceof HeavyAbortedError) {
+        await progress.log(HEAVY_ABORTED_TEXT);
+        skipAck = true;
+        throw err;
       }
 
       // 其他错误：按 CONTRACTS §3 重试。
@@ -1183,7 +1661,7 @@ export function createLifecycle(deps: LifecycleDeps) {
           { ...message, attempt: nextAttempt, ...(saved ? { resume: true as const } : {}) },
           { 'x-retry-reason': 'error' },
         );
-        ack();
+        runAck();
         return { outcome: 'retry', reason: err.message };
       }
 
@@ -1193,19 +1671,23 @@ export function createLifecycle(deps: LifecycleDeps) {
       await progress.error(truncate(`执行失败：${human}`, 80));
       await finishWithUsage(task, 'failed', { summary: '', error: human, url: null });
       await progress.done('failed', null);
-      ack();
+      runAck();
       return { outcome: 'failed', reason: human };
     } finally {
-      if (cancelWatch) clearInterval(cancelWatch);
+      stopTimers();
+      // 2026-12 事故：先把登记表的 ack 收尾（含重投挂上来的），再摘掉登记。
+      // 顺序很重要：必须先把 pending ack 收干净，否则另一个 delivery 会白挂在已摘掉的表上。
+      // 但中止（断线 / 退出）路径**不 ack**：留给 broker 重投 —— 只有 SIGTERM 才走这条。
+      if (!skipAck) runAck();
+      else logger.info(`任务 ${taskId} 中止，不 ack（留给 broker 重投）`);
+      if (inflightRuns.get(taskId) === run) inflightRuns.delete(taskId);
       // 3.15.9：半开探测任务结束就交还租约（成功时熔断器已经闭合，交还是空操作）
       if (breakerProbe) await deps.llmBreaker?.endProbe();
-      if (sandbox) {
-        try {
-          await sandbox.destroy();
-        } catch (e) {
-          logger.warn(`任务 ${taskId} 沙箱销毁失败：${(e as Error).message}`);
-        }
-      }
+      // 2026-12 事故第 6 条：取消时的存档可能还在跑（agent 已经因 abort 结束），
+      // 必须等它做完（它自己带 15 秒上限）再销毁沙箱，否则存档跟着沙箱一起没。
+      if (cancelSave) await cancelSave.catch(() => undefined);
+      // 沙箱只销毁一次：取消 watcher 已经销毁过就不再重复调。
+      await destroyOnce('收尾');
     }
   };
 
@@ -1250,6 +1732,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     sandbox: Sandbox,
     result: RunAgentResult,
     progress: ReturnType<typeof createProgressEmitter>,
+    /** 本任务的重活记录器（持有本任务的暂停时钟）。**不要再从外层拿**：lifecycle 级已经没有 ops 了。 */
+    ops: ReturnType<typeof createOpsRecorder>,
   ): Promise<BrowserVerifyReport> => {
     const onProgress = (e: { name: string; summary: string; ok: boolean; durationMs: number }): void => {
       void progress.fromAgent({
@@ -1374,6 +1858,12 @@ export function createLifecycle(deps: LifecycleDeps) {
         }),
       );
     } catch (e) {
+      // 2026-12：重活令牌的两种错误**必须穿透**，不能包成 infra。
+      // 包成 infra 的话：HeavyBusyError（排队没拿到令牌）会变成「验收工具坏了」→ 任务照常 done，
+      // 而真正该做的是存检查点 + 重排；HeavyAbortedError（干到一半令牌被收回）会变成一条
+      // 假的 infra 记录，检查点 / resume 重试链路全被绕过。所以这里先原样重抛，
+      // 交给 handle 里那两段专门处理。
+      if (e instanceof HeavyBusyError || e instanceof HeavyAbortedError) throw e;
       // 验收**工具本身**出错（浏览器起不来 / ffprobe 挂了）：不是页面有问题。
       // 按审查意见：不 throw（throw 会被外层当成执行失败 → 整条任务重试 3 次，agent 白跑、白烧 token），
       // 也不喂回 agent 修（它修不了浏览器）；只记一条 log（原始内容），返回一条 verify.infra 让任务照常 done。
@@ -1453,7 +1943,9 @@ export function createLifecycle(deps: LifecycleDeps) {
     }
   };
 
-  return { handle, finish, ops };
+  // 2026-12：不再返回 ops —— 重活记录器按任务在 handle() 里新建（各任务一份暂停时钟），
+  // 生命周期级没有共享的 ops 可用；外部要用就自己 createOpsRecorder。
+  return { handle, finish, inflightTaskIds };
 }
 
 function profileFor(type: TaskType): SandboxProfile {

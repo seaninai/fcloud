@@ -115,6 +115,15 @@ config:
   HEAVY_WEIGHT_RENDER_VIDEO: "3"
   HEAVY_WEIGHT_PREVIEW_VIDEO: "3"
   HEAVY_WEIGHT_EXEC_BUILD: "1"
+  # 排队总上限（10 分钟）：超限不放行，存检查点后重排。
+  # 依据：单轮任务上限 15 分钟，排 10 分钟后还剩约 5 分钟真干活。
+  HEAVY_MAX_QUEUE_MS: "600000"
+  # 重活令牌被连续续约超过 15 分钟就告警（视频渲染上限 10 分钟，再长基本是卡住）。
+  HEAVY_HOLD_ALERT_MS: "900000"
+  # worker 心跳（reap 靠它判断「沙箱主人还活着吗」）：20 秒一次，键 TTL 60 秒；
+  # owner 心跳消失超过 2 分钟才回收它的沙箱（避开 worker 重启窗口）。
+  WORKER_HEARTBEAT_MS: "20000"
+  WORKER_OWNER_GONE_MS: "120000"
 
 # FILES_BASE_URL 默认由 ingress.filesHost 推出（https://<filesHost>/p）。不用 Ingress 时在这里写死。
 filesBaseUrl: ""
@@ -184,6 +193,17 @@ rabbitmq:
   size: 1Gi
   memoryHighWatermark: 256MiB
   diskFreeLimit: 1GB
+  # 消费者 ack 超时（consumer_timeout，毫秒）：必须大于「容量等待上限 + 任务时长上限 + 验收 + 余量」。
+  # RabbitMQ 默认只有 30 分钟，而任务光是排队等沙箱就最多等 30 分钟，再一运行就超时；
+  # 超时后 broker 会关掉整个 channel（PRECONDITION_FAILED: delivery acknowledgement timed out），
+  # 这个 channel 上其它未 ack 的消息全被退回、重复投递。
+  #
+  # 取值必须大于「容量等待上限 + 看门狗上限」，否则外层保底比内层短，一定误杀：
+  #   容量等待上限：30 分钟（WORKER_CAPACITY_MAX_WAIT_MS）
+  #   看门狗上限：maxDurationMs × (1 + 修复轮上限) + 20 分钟
+  #             = 15 × (1 + 2) + 20 = 65 分钟（见 worker/src/queue/lifecycle.ts 的 watchdogLimitMs）
+  #   合计 95 分钟 → 2 小时（7200000）盖得住并有余量。
+  consumerTimeoutMs: 7200000
   resources:
     requests: { cpu: 300m, memory: 256Mi }
     limits: { cpu: "1", memory: 448Mi }

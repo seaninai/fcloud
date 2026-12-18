@@ -1537,6 +1537,126 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 
 ---
 
+## 31. One message times out and the whole worker dies with it (v3.24.4)
+
+**Symptom**
+- One task spent too long in "wait for sandbox capacity (up to 30 minutes) plus run", went past 30 minutes without an ack, and RabbitMQ closed the whole channel (`PRECONDITION_FAILED: delivery acknowledgement timed out`). Every unacked message on that channel was returned to the queue.
+- The worker's `abortAll` treated "the channel died" as "everything is broken": the moment the channel errored, it aborted every task in flight and destroyed their sandboxes. So **one task timing out killed every task on that worker**, and users saw several unrelated tasks fail at the same instant.
+- When the returned messages were redelivered, the new sandbox had the same name as the old one (`sbx-<taskId>`), and the old sandbox's late asynchronous destroy deleted the **new** sandbox too. The k8s events say it plainly: the new Pod was created and then `Killing` 4 seconds later.
+- The fresh run had no idea its sandbox was gone. It spent a dozen minutes retrying exec and getting `exec connection failed: Received network error or non-101 status code` every time; the model read that as an ordinary command error and kept trying different commands.
+
+**Investigation**
+- Broker log: `PRECONDITION_FAILED - delivery acknowledgement timed out`, followed immediately by several more messages from the same channel being returned. `consumer_timeout` was the default 30 minutes — exactly the capacity-waiting limit, so a task burned the whole ack budget just queueing and then blew past it while running.
+- Worker log: right after the channel error, `abortAll` fired, aborting every run in the process and destroying every sandbox. Several unrelated tasks failed in the same second — direct evidence of the collateral damage.
+- The redelivery: the k8s events show the new `sbx-<taskId>` Pod created and killed 4 seconds later, deleted by the old attempt's asynchronous destroy — same name, no uid check, so it hit someone else's Pod.
+- The fresh run: the agent's exec log held dozens of `Received network error or non-101 status code`, interleaved with write-file calls that still succeeded, so the model never realised the sandbox was gone and just kept cycling through commands.
+
+**Root cause**
+
+| Problem | Root cause |
+|---|---|
+| One timeout kills the whole worker | The outer safety net (the broker's ack timeout) was shorter than the inner budget (capacity waiting plus task duration), so killing at the deadline was inevitable — and the worker treated "channel lost" as "task stuck" |
+| A disconnect killed tasks in flight | A disconnect and a stuck task are two different things, but both went through the same `abortAll`: the broker's disconnect semantics were deciding the sandbox's fate |
+| The new sandbox was deleted by the old destroy | The sandbox name depended only on the task id, so a retried Pod had the same name as the previous one; `destroy()` had no uid precondition, so a late delete could hit another Pod |
+| The agent spent a dozen minutes not knowing the sandbox was gone | exec connection failures were handed back to the model as ordinary tool errors, so the model never received the "sandbox lost" signal and could only retry |
+| Multiple workers could take over the same task | Nothing recorded "this task is running here", and `tasks` had no heartbeat column |
+
+**Fix**
+1. **Raised the MQ ack timeout to 2 hours** (`rabbitmq.consumerTimeoutMs` in `charts/fcloud/values.yaml`, default `7200000`), used only as the last safety net. The comment states the rule: it must exceed the capacity-waiting limit plus the watchdog limit — 30 minutes of waiting plus 65 minutes of watchdog (15 × (1 + 2 fix rounds) + 20 minutes of headroom) = 95 minutes, and 2 hours comfortably covers that. The rabbitmq StatefulSet gained a configmap checksum annotation so a config change actually rolls out (otherwise `conf.d` is only read at startup and the new value never takes effect after an upgrade).
+2. **A channel or connection loss no longer takes anything down with it**: running tasks are not aborted; the worker only stops taking new messages and reconnects. When a task finishes and its original delivery is dead (the channel is closed), it skips the ack and writes the final state anyway; the redelivered copy is swallowed by lifecycle's first step, "already terminal → ack and skip". **Only a real process exit (SIGTERM / graceful shutdown) aborts everything.**
+3. **A redelivery doesn't redo the work**: if the task is already running in this process (`Map<taskId, run>` in memory), the new delivery is attached to that run instead of starting a second one, and ack'd when the run ends. **Cross-worker duplicates** are prevented by a `tasks.heartbeat_at` lease: updated every 30 seconds while running, and a redelivered `running` task may only be taken over when the heartbeat is more than 2 minutes stale.
+4. **A per-task watchdog**: one timer per task; if a task runs past `maxDurationMs × (1 + fix-round limit) + 20 minutes` (2 fix rounds for ordinary task types, 1 for `slides`; 15 × 3 + 20 = 65 minutes by default), only that task is aborted and only its own sandbox is destroyed, then the normal failure / retry path applies (with an attempt to save a checkpoint first, and `resume` on the retry message). Other tasks are untouched.
+   Two details matter: **the timer only starts once the sandbox exists** (up to 30 minutes of capacity waiting is not execution time, and counting it would kill tasks that are still queued), and **the watchdog uses its own abort signal** rather than the user-cancel controller — reusing it would record the task as "canceled" instead of failing / retrying it. The agent returns `stopReason='watchdog'` and the user sees "the task ran for too long and was stopped".
+5. **Sandbox names carry the attempt**: `sbx-<taskId>-a<attempt>` (k8s names stay within 63 characters), and `destroy()` now passes `DeleteOptions.preconditions.uid` (the uid is recorded at creation), so a mismatched uid is never deleted. A late asynchronous destroy can no longer reach a newer sandbox.
+6. **Sandbox loss is detected immediately**: when a k8s exec hits a connection failure (non-101 / network error), the driver checks the Pod once. Missing, terminating, or not `Running` → raise `SandboxLostError` instead of reporting an ordinary tool error. The agent loop ends the current run immediately, and lifecycle treats it as a retryable error and resumes from the latest S3 checkpoint (no sandbox means no point checkpointing inside it). Belt and braces: three consecutive exec connection failures for the same task also count as lost.
+7. **A user stop checkpoints first**: on cancel, try to save one checkpoint (waiting at most 15 seconds; skip on timeout or failure) before destroying the sandbox, so "continue" picks up from the exact moment of the stop. To make that actually work, the checkpoint promise is kept in a variable and awaited before the final destroy (it has its own 15-second cap, so the sandbox is never held hostage), and the cancel watcher and the cleanup path share one `destroyOnce()` so a run destroys its sandbox exactly once.
+
+**Result**
+
+| | Before | After |
+|---|---|---|
+| Task isolation (does one timeout spread) | One ack timeout aborted every task on the worker and destroyed every sandbox | A disconnect aborts nothing; timeouts go to the per-task watchdog, which kills only that one task |
+| What happens to a task on disconnect | Aborted the moment the channel dropped; work in progress lost | Keeps running; if the delivery died it skips the ack and still writes state, and the redelivery is absorbed by the terminal-state skip |
+| Sandbox name collision | The redelivered task's sandbox reused `sbx-<taskId>`, and the old attempt's late destroy removed the new Pod 4 seconds after creation | `sbx-<taskId>-a<attempt>` plus a uid precondition: a mismatched uid is never deleted |
+| Time to notice a lost sandbox | Dozens of minutes of `exec connection failed` while the agent still believed the sandbox existed | The first exec connection failure checks the Pod → `SandboxLostError` → run ends and resumes from the latest checkpoint (three consecutive failures also count) |
+| Where "continue" resumes after a user stop | Up to 3 minutes lost (only the 3-minute periodic checkpoint) | Exactly the moment of the stop (cancel saves a checkpoint, waiting at most 15 seconds) |
+| MQ ack timeout | Default 30 minutes, equal to the capacity-waiting limit, so any run blew past it | 2 hours (`consumerTimeoutMs` = 7200000), only as the last safety net |
+| Cross-worker duplicates | No lease; whoever picked the message first won | `heartbeat_at` every 30 seconds; takeover only when it is 2 minutes stale, otherwise the delivery attaches to the local run and is ack'd at the end |
+
+**Lessons learned**
+- **An outer deadline must be longer than the inner one.** The MQ ack timeout is the outer layer; "capacity waiting plus task duration" is the inner one. If the outer layer is shorter it will inevitably kill work that would otherwise have succeeded. Check every safety-net timeout against the largest budget it is meant to protect.
+- **A dropped connection and a stuck task are not the same failure.** A disconnect should only stop new work from being accepted and trigger a reconnect; it must not abort tasks that are running. Abort everything only when the process really is going away (SIGTERM / graceful shutdown).
+- **MQ owns the worker, the worker owns the sandbox.** Don't let the broker's disconnect semantics decide whether a sandbox lives or dies. Each layer should own the lifecycle of its own resources; reusing one "abort everything" action across layers eventually causes collateral damage.
+- **A timeout should kill only the task that timed out.** A watchdog counts per task rather than aborting globally, and together with a lease/heartbeat and attempt-scoped sandbox names plus uid preconditions, multiple workers, redeliveries and late asynchronous deletes stop stepping on each other.
+
+---
+
+## 33. Four holes in the heavy-work token gate (v3.24.5)
+
+**Symptom**
+- Sandbox memory is overcommitted: the limits of 14 sandboxes add up to 9 GB on a 4 GB machine. The heavy-work token gate (6 shares, weighted per kind) is what keeps everyone from hitting the memory peak at the same time.
+- The gate had four holes, each visible in production:
+  1. After 120 s without a token it "degraded" and ran anyway, so memory was pushed past the limit at peak.
+  2. Time spent waiting for a token counted against the 15-minute task budget, so the heavy work hit its deadline before it started.
+  3. When renewal failed it simply stopped renewing; 60 s later the lease was reclaimed while the heavy work kept running — the same memory got used twice.
+  4. After a worker crash the sandbox kept rendering until the stale-sandbox reaper (30 min) deleted it.
+
+**Investigation**
+- Hole 1: `heavy-gate.ts` logged "token not acquired, running anyway" and returned `null`; `ops.ts` had a second layer that caught an `acquire` error and ran anyway. Together that is the back door.
+- Hole 2: `loop.ts` computed `deadlineAt = startedAt + maxDurationMs` on the wall clock, while `withOp` waits for a token in the middle of the agent's work. There was no pause mechanism at all.
+- Hole 3: `makeLease().schedule()` said "if renewal fails, stop scheduling — the token was reclaimed" while `fn` kept running. Heavy-work commands also had no `setsid`, so aborting only dropped the `kubectl exec` connection and the remote process lived on.
+- Hole 4: `reapStale()` only looked at pod phase and age; pods carried no "created by which worker" marker.
+
+**Root causes**
+- "A token represents memory" was not taken seriously: it was treated as an optimisation, so failing to acquire or renew was shrugged off. The books (leases in Redis) and the reality (memory held by sandboxes) were accounted separately.
+- Waiting and working shared the same time budget, and the waiting happened mid-task: the inner budget had no room for the outer queue.
+- Aborting a heavy job only aborted the wait, not the process. That `kubectl exec` does not kill remote processes was never handled.
+- Leftover resources were reaped by "how long has it been alive", not by "is anybody still looking after it".
+
+**Fixes**
+- **Hole 1: delete the back door**
+  - Without a token the request queues; at `HEAVY_MAX_QUEUE_MS` (10 min default) it throws `HeavyBusyError` and **does not run**.
+  - Storage errors are treated as "can't tell, so don't admit" and queue as well, no longer caught into a degrade.
+  - lifecycle treats `HeavyBusyError` as retryable: checkpoint → `requeueTask` → `publishRetry({ attempt: n+1, resume: true })`; past the retry limit it writes failed with "server busy, progress saved, will retry shortly".
+  - Rationale for 10 min: a task round is capped at 15 min, so 10 min of queueing still leaves about 5 min of real work.
+- **Hole 2: a pausable clock**
+  - New `queue/pause-clock.ts`: `pause()` / `resume()` / `pausedMs()` / `elapsedSince()`, re-entrant (counted), created per task.
+  - lifecycle makes one and passes **the same instance** to `createOpsRecorder` and `runAgent` (no global variable: several tasks in one process would pollute each other).
+  - `withOp` pauses around `acquire`; `runAgent`'s `deadlineAt`, the 40%/75% reminders and the per-task watchdog all use "effective elapsed = wall clock − paused".
+  - With no clock passed, `pausedMs()` is always 0 and behaviour is identical to before.
+- **Hole 3: renewals must reconcile with reality**
+  - `makeLease` gains `renewOrLose()`: renewal fails → retry 3 times 2 s apart → re-acquire once with the same weight (no queueing) → still failing calls `onLost()`.
+  - `withOp` aborts the step on `onLost`: new `sandbox/process-group.ts` starts heavy commands with `setsid`, writes the pgid to `/tmp/heavy-<opId>.pgid`, and aborts with `kill -TERM -<pgid>`, escalating to `kill -KILL` after 5 s. The pgid must validate as an integer > 1 (`kill -1` would kill everything in the sandbox).
+  - The agent gets "server memory is busy, this step was aborted, please retry it shortly".
+  - New alert rule g: a lease renewed continuously for longer than `HEAVY_HOLD_ALERT_MS` (15 min default) raises an alert carrying taskId / kind / held time.
+- **Hole 4: reap by "is the owner still alive"**
+  - Each worker generates a `workerId` at startup and writes two keys every 20 s: `worker:heartbeat:<id>` (60 s TTL) and `worker:lastbeat:<id>` (timestamp, 5 min TTL).
+  - Sandbox pods get the label `fcloud.dev/worker=<workerId>`.
+  - The reap loop adds one check: if a pod has the worker label and its owner heartbeat has been gone for longer than `WORKER_OWNER_GONE_MS` (2 min), delete the pod — **with a uid precondition**.
+  - The original age-based rule stays as the last line of defence; pods without the label only use it.
+  - A restart changes the workerId, so the old worker's sandboxes are treated as orphans and reclaimed early. Their tasks are redelivered and taken over in a new sandbox; that is expected.
+
+**Results**
+
+| | Before | After |
+|---|---|---|
+| Token not acquired | Ran anyway after 120 s (memory pushed past the limit) | Queues up to 10 min; past the limit throws `HeavyBusyError`, checkpoint and requeue (never runs) |
+| Storage error | Caught and degraded | Treated as "can't tell", keeps queueing |
+| Time spent waiting | Counted against the 15-minute budget | Pausable clock: deadline / reminders / watchdog all shift (3 min of queueing → 3 min later deadline) |
+| Renewal failure | One log line; lease reclaimed after 60 s while the heavy work ran on | Retry 3 times → re-acquire → still failing: kill the process group and abort the step |
+| Granularity of an abort | Drop the exec connection (remote process survives) | `setsid` process group, `kill -TERM` then `kill -KILL` after 5 s |
+| Long holds | Invisible | Rule g alert (taskId / kind / held time) |
+| Orphaned sandboxes after a crash | Wait for the 30-minute age threshold | Reclaimed once the owner heartbeat has been gone for 2 min (uid-preconditioned delete); old pods still use the age threshold |
+| Tests | — | 5 new worker test files (33 cases) plus 8 updated assertions (degrade → never admit) |
+
+**Lessons**
+- **A back door makes the gate decorative**: as long as one path runs without a token, at peak everyone takes that path. A gate is worth something only when "no token means it does not run", not "it tries anyway".
+- **Tokens represent memory, so the books and reality must match**: when a lease (the books) is reclaimed, the process in the sandbox (reality) must stop at the same time. One log line is not reconciliation: one share is gone from the books while reality still holds it — the same memory sold twice.
+- **Processes must be truly killable**: `kubectl exec` disconnecting does not kill the remote process, so start a process group with `setsid` and kill the whole group by pgid. Abort has to reach the process, not just the wait.
+- **Reclaim leftovers by "is the owner still alive"**, not by age: how long something has lived says nothing about whether anyone is looking after it. A heartbeat plus an owner label is the right basis for reaping.
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |
@@ -1544,7 +1664,10 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Add monitoring before optimizing | Observability first / the USE method (Utilization, Saturation, Errors) |
 | Per-second profiling to find the peaks | Profiling / capacity planning |
 | Give heavy steps a memory-weighted share | Weighted semaphore / admission control |
-| Run anyway when no token is available | Graceful degradation |
+| Queue instead of degrading when no token, checkpoint and requeue past the limit | Fail-closed admission / checkpoint and restore |
+| Waiting for a share does not count against the task budget | Pausable clock / layered deadlines |
+| Kill the process group when the share is reclaimed | Process groups and signal escalation (TERM→KILL) / reconciling books with reality |
+| Reap leftovers by owner heartbeat | Lease and heartbeat / orphan detection |
 | Low request, high limit | Resource overcommit (Kubernetes Burstable QoS) |
 | Turn on the switch first, keep the quota, then load-test and scale | Progressive rollout |
 | Queue on our side when an external API caps concurrency | Client-side throttling / distributed semaphore |
@@ -1571,3 +1694,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Adding a Python runtime to the sandbox: apt instead of pip, global font config plus a cache dir, build-time assertions on imports and Chinese rendering; removing prompt lines that contradicted the image | Reproducible runtime (PEP 668) / build-time assertions / prompt matching the environment / evaluating dependency size separately from runtime occupancy |
 | Verification messages name the tool to use next, not how to hand-edit; a first version before half-time; a text-only reply to "continue" forces a tool call | Actionable errors / tool affordance / incremental delivery / checkpoint & restore in three layers / say-do consistency check |
 | Answer homework in chat and build only on an explicit file request; re-attach the latest images on follow-up (window + count cap) | Contrastive intent rules / multimodal context carry-over (window + cap) / token budgeting |
+| Make the outer safety net (MQ ack timeout) longer than the inner budget (capacity wait + per-task watchdog); a disconnect only stops accepting new messages; a per-task watchdog plus a `heartbeat_at` lease; sandbox names scoped by attempt with uid-preconditioned deletes | Layered deadlines (outer timeout > inner budget) / separating disconnects from failures (disconnect ≠ failure) / lease and heartbeat / per-task watchdog / conditional delete (compare-and-delete) |

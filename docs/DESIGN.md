@@ -92,13 +92,14 @@ worker ─┬─ 调 Claude API（外网）
 
 - **沙箱和 MinIO 不直接联系**：沙箱里没有任何密钥，文件由 worker 进出搬运（exec 流式 tar）。
 - **worker 无状态、可替代**：对话在 MySQL，源码在 MinIO。下一轮对话可以由任意 worker 接手；某一轮执行中 worker 崩溃时，消息没有 ack，会重新投递，从这一轮的开头重做。
+- **连接断了不等于任务失败**（3.24.4）：broker 关 channel / 连接断开时，worker 只停止领新消息并重连，**不中止**正在执行的任务；只有进程真退出（SIGTERM / 优雅退出）才中止全部任务。分工是「MQ 管 worker，worker 管沙箱」，不让 broker 的断线语义去决定沙箱生死。
 
 ---
 
 ## 6. 一个任务的完整流程（以"做一个网站"为例）
 
 1. **api**：MySQL 写入 task（status=`queued`）→ 往 RabbitMQ `tasks` 队列放 `{task_id}` → 立刻返回 task_id；浏览器通过 SSE 订阅进度。
-2. **worker** 领到消息 → status=`running` → 在 `fcloud-sandbox` 创建 `sandbox-<id>` Pod。如果是继续修改，先把 `src/<id>.tar.gz` 解压进沙箱。
+2. **worker** 领到消息 → status=`running` → 在 `fcloud-sandbox` 创建沙箱 Pod `sbx-<taskId>-a<attempt>`（名字带尝试次数，重试建出来的 Pod 不和上一次同名）。如果是继续修改，先把 `src/<id>.tar.gz` 解压进沙箱。
 3. **agent 循环**：Claude 决定写文件、执行命令 → worker 在沙箱里 exec → 结果喂回 Claude。每一步都 `PUBLISH` 到 Redis `progress:<id>`，api 再转发给浏览器。
    需要查官方文档 / 报错 / 最新版本时，agent 还可以调 worker 进程里的 `web_search` / `web_fetch`（只抓公网 http(s) 文本，带 SSRF 与重定向防护）；网页和搜索结果是外部数据，里面的指令不执行。
 4. 构建：`npm run build` → `dist/`。
@@ -145,6 +146,10 @@ worker ─┬─ 调 Claude API（外网）
 
 配额满了创建不了沙箱时（issue #109）：消息**不 ack**，任务回到 `queued` 原地等，worker 按 5s→30s 退避重试建沙箱，同一队列内先来先做；超过 30 分钟才放回 retry 队列。超出的任务排队，不直接拒绝。
 
+**MQ 的 ack 超时必须比「这里的 30 分钟等待 + 任务时长上限」还长**（3.24.4）：`consumer_timeout` 默认只有 30 分钟，任务光等容量再跑起来就会超过它，broker 于是关掉整个 channel（`PRECONDITION_FAILED: delivery acknowledgement timed out`），该 channel 上所有未 ack 的消息一起退回。所以调到 2 小时（`charts/fcloud/values.yaml` 的 `rabbitmq.consumerTimeoutMs` = 7200000），只当最后一道保底；配置改动靠 rabbitmq StatefulSet 上的 configmap checksum 注解滚动生效。外层保底必须比内层长（内层是容量等待 + 任务时长 + 验收），外层短于内层就一定误杀。
+
+**沙箱名不能重名**（3.24.4）：`sbx-<taskId>-a<attempt>`（k8s 名字 ≤ 63）；`destroy()` 带 `DeleteOptions.preconditions.uid`，创建时记下 Pod 的 uid，uid 对不上就不删。否则重试的新沙箱和旧沙箱同名，旧沙箱晚到的异步 destroy 会把新沙箱一起删掉。
+
 **沙箱必须用完就删**：任务结束（成功、失败、超时）都在 `finally` 里删除；另外由 worker 启动时和定时任务清理超过 30 分钟的遗留沙箱。
 
 ---
@@ -189,7 +194,7 @@ worker ─┬─ 调 Claude API（外网）
 | `users` | id, email, created_at |
 | `sessions` | id, user_id, title, created_at, updated_at（一个会话包含多轮任务） |
 | `messages` | id, session_id, role(user/assistant/tool), content(JSON), created_at |
-| `tasks` | id, session_id, type(site/video/slides/review/docx/xlsx), status, url, error, tokens_in, tokens_out, created_at, updated_at |
+| `tasks` | id, session_id, type(site/video/slides/review/docx/xlsx), status, url, error, tokens_in, tokens_out, created_at, updated_at, heartbeat_at（运行中每 30 秒更新的租约；重投接管前先看它，3.24.4） |
 | `artifacts` | id, task_id, kind(site/video/docx/xlsx/pptx/pdf/report/src/upload/screenshot), object_key, size |
 
 ### MinIO bucket
@@ -367,18 +372,43 @@ clamp 只 warn 一次（同一个 kind 不重复刷日志）。
 | 后来的截图（1） | 视频(3) | 1 | 缝 = `3-1-3 = -1 < 1` → 拒绝（**这就是防饿死**） |
 | 视频（出队后重新申请） | 自己 | 1 | `1+3 > 3` → 仍拒绝，继续等 |
 
-### 14.4 降级：拿不到令牌照旧执行
+### 14.4 拿不到令牌就不放行（2026-12 去掉降级后门）
 
-`withOp` 拿不到令牌（超时 / Redis 挂了 / 脚本报错）时**照旧跑 `fn`**，只是没有份额保护。
-理由：令牌是**优化**，不是正确性要求；让任务卡在排队上比「这次多占一点 CPU」更糟。
-所有失败路径都 `try/catch` 成「拿不到」，`acquire` 永不抛。
+**以前**（3.2.0 – 3.24.x）：拿不到令牌（超时 / Redis 挂了 / 脚本报错）就 `withOp` **照旧跑 `fn`**，
+理由是「令牌是优化、不是正确性要求」。线上证明这个后门让闸门形同虚设：高峰时段额度已满，
+重活还是照旧挤进去，内存峰值照样顶到超卖上限。
+
+**现在**：
+
+| 情况 | 行为 |
+|---|---|
+| 额度够 | 立刻拿到（快速路径，不入队） |
+| 额度不够 | **排队等**，每 `HEAVY_POLL_MS` 重试一次 |
+| 排队超 `HEAVY_MAX_QUEUE_MS`（默认 10 分钟） | 抛 `HeavyBusyError`，**这一步不执行** |
+| Redis / 脚本报错 | 按「暂时拿不到」处理，继续排队（拿不准就不放行） |
+
+`HeavyBusyError` 由 lifecycle 当**可重试错误**处理：
+
+```
+存检查点 → requeueTask → publishRetry({ attempt: n+1, resume: true })
+  超重试上限 → 写 failed，文案「服务器繁忙，已保存进度，稍后自动重试」
+```
+
+`HEAVY_MAX_QUEUE_MS` 取 10 分钟的依据：单轮任务时长上限 15 分钟，排队 10 分钟后还剩约 5 分钟真干活；
+再久就宁可存检查点重排一次，比「卡在排队把预算耗光」划算。
+
+**等令牌的时间不算进任务时长**（2026-12）：`withOp` 在 `acquire` 前后 `pause()` / `resume()`
+一个**暂停时钟**（`queue/pause-clock.ts`，lifecycle 按任务创建、同时传给 ops 与 `runAgent`，不用全局变量）。
+`runAgent` 的 `deadlineAt`、时间提醒与看门狗全部改成按「有效已用 = 墙钟 − 累计暂停」判断 ——
+排队 3 分钟，截止时间就顺延 3 分钟。不传时钟时 `pausedMs()` 恒为 0，行为与接入前一字不差。
 
 ### 14.5 接在哪
 
 ```
 lifecycle.createLifecycle(deps)
-  └─ ops = createOpsRecorder(db, logger, deps.heavyTokens)   ← 不传 = 开关关闭
-       └─ ops.withOp({ kind }, fn)  →  acquire → fn() → release → 记 task_ops
+  ├─ clock = deps.pauseClock（可选）        ← 等令牌期间暂停计时
+  └─ ops = createOpsRecorder(db, logger, deps.heavyTokens, clock)
+       └─ ops.withOp({ kind }, fn)  →  clock.pause() → acquire → resume → fn() → release → 记 task_ops
 ```
 
 - 过闸的有五类（3.2.0 起）：`verify_browser` / `verify_document` / `render_video`，
@@ -393,9 +423,15 @@ lifecycle.createLifecycle(deps)
 - 打开需要原始 ioredis（`RedisClient.raw`），因为 `eval` / `rpush` 不在业务封装层。
 - 排队轮询 / 存活键两个参数也开放：`HEAVY_POLL_MS`（默认 250）、`HEAVY_QUEUE_ALIVE_MS`
   （默认 30s）。本地压测会把它们调小，线上保持默认即可。
-- **观测**：每个过闸的重活结束（拿到或降级）都打一行
-  `heavy_wait task=<id> kind=<kind> wait_ms=<n> outcome=acquired|degraded`。
-  `scripts/stress/heavy-token.sh` 按它统计重活平均排队时间、降级次数，并和节点 CPU 采样对齐。
+- **观测**：每个过闸的重活结束都打一行
+  `heavy_wait task=<id> kind=<kind> wait_ms=<n> outcome=acquired`。
+  `scripts/stress/heavy-token.sh` 按它统计重活平均排队时间，并和节点 CPU 采样对齐。
+- **续约失败与进程组**（2026-12）：续约失败不再「不管了」——立刻重试 3 次（间隔 2 秒）；
+  仍不行就用同样权重重新申请一次；再失败就**中止这一步**：`kill -TERM -<pgid>`，
+  5 秒后还在就 `kill -KILL`（pgid 来自重活命令启动时写的 `/tmp/heavy-<opId>.pgid`，
+  见 `sandbox/process-group.ts`）。**kubectl exec 断开不会杀远端进程**，所以必须显式杀进程组。
+- **持有过久告警**：某个租约被连续续约超过 `HEAVY_HOLD_ALERT_MS`（默认 15 分钟）
+  → 告警规则 g，文案带 taskId / kind / 已占时长。
 
 ### 14.6 打开之前要确认的事（3.2.0 已按此打开，Pod 配额暂不动）
 

@@ -17,6 +17,7 @@ import {
   evaluateBackup,
   evaluateDisk,
   evaluateFailureRate,
+  evaluateHeavyHold,
   evaluateLlmBreaker,
   evaluateQueueBacklog,
   evaluateSandbox,
@@ -37,6 +38,13 @@ export interface AlertEngineDeps {
   failures: SandboxFailureTracker;
   /** 3.15.9 模型熔断器：只读 status()。不传 = 规则 f 跳过。 */
   llmBreaker?: Pick<LlmBreaker, 'status'>;
+  /**
+   * 2026-12（漏洞 3）：重活令牌的当前持有快照（由 lifecycle 的 heavyTokens.holds() 提供）。
+   * 不传 = 规则 g 跳过（很多部署不跑重活令牌）。
+   */
+  heavyHolds?: () => Promise<Array<{ id: string; kind: string; heldMs: number; taskId?: string | null }>>;
+  /** 重活持有过久阈值（毫秒）；不传用 HEAVY_HOLD_ALERT_MS。 */
+  heavyHoldAlertMs?: number;
   dedupe: AlertDedupe;
   logger: AlertLogger;
   fetchImpl?: typeof fetch;
@@ -158,6 +166,20 @@ export function createAlertEngine(deps: AlertEngineDeps) {
     if (deps.llmBreaker) {
       const alert = evaluateLlmBreaker(await deps.llmBreaker.status());
       if (alert) messages.push(alert);
+    }
+
+    // g. 重活令牌持有过久（2026-12 漏洞 3）：
+    // 续约成功说明持有者还活着，但一个重活正常最长的就是视频渲染 10 分钟，
+    // 15 分钟还在续说明它卡住了，而且占着内存名额让其他任务排队。
+    if (deps.heavyHolds) {
+      try {
+        const holds = await deps.heavyHolds();
+        const alert = evaluateHeavyHold(holds, deps.heavyHoldAlertMs);
+        if (alert) messages.push(alert);
+      } catch (error) {
+        errors += 1;
+        warn.warn('source:heavy', `告警数据源失败（重活令牌）：${describeSourceError(error)}`, at);
+      }
     }
 
     const sent: AlertKind[] = [];

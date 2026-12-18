@@ -23,6 +23,15 @@ export interface Delivery {
   redelivered: boolean;
   /** ack / nack 通过闭包交给 lifecycle：它负责在「业务状态落库之后」才调用。 */
   ack(): void;
+  /**
+   * 这条 delivery 是否还能 ack（2026-12 事故）。
+   *
+   * channel 被 broker 关掉后（consumer_timeout 超时 / 连接断），ack 一个旧 tag 会抛错，
+   * 而且 broker 已经把消息退回队列了 —— 根本不需要 ack。
+   * 返回 false 时 lifecycle 跳过 ack，状态照常落库，重投过来的那条靠「终态跳过」消化。
+   * 可选：不提供时按「可用」处理（老调用方 / 单测）。
+   */
+  isChannelOpen?(): boolean;
 }
 
 export interface QueueClient {
@@ -256,7 +265,14 @@ async function dispatch(ch: Channel, raw: ConsumeMessage | null, handler: (d: De
     return;
   }
   // ack 通过闭包交给 lifecycle：它负责在「业务状态落库之后」才调用。
-  const delivery: Delivery = { message, raw, redelivered: raw.fields.redelivered === true, ack: () => ch.ack(raw) };
+  const delivery: Delivery = {
+    message,
+    raw,
+    redelivered: raw.fields.redelivered === true,
+    ack: () => ch.ack(raw),
+    // 2026-12 事故：channel 关了就不该再 ack 这个 tag（见 Delivery.isChannelOpen 的说明）。
+    isChannelOpen: () => !(ch as unknown as { closed?: boolean }).closed,
+  };
   try {
     await handler(delivery);
   } catch {

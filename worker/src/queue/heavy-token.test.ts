@@ -6,12 +6,14 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_HEAVY_TOKENS_TOTAL,
   DEFAULT_HEAVY_WEIGHTS,
+  HeavyBusyError,
   createHeavyTokens,
   createMemoryHeavyStore,
   evaluateAdmission,
   isHeavyKind,
   isLeaseExpired,
   weightFor,
+  type HeavyTokenLease,
   type HeavyTokenOptions,
 } from './heavy-token.js';
 
@@ -30,7 +32,24 @@ function harness(options: HeavyTokenOptions = {}) {
   });
   return {
     store,
-    tokens,
+    /**
+     * 2026-12：闸门不再「拿不到就返回 null」（那个后门已删除，现在抛 HeavyBusyError）。
+     * 这个用例集关心的只是「能不能拿到」，所以把 HeavyBusyError 收成 null，断言写法不变；
+     * 专门的「拿不到就抛 / 不再放行」语义由 heavy-token.busy.test.ts 覆盖。
+     */
+    tokens: {
+      ...tokens,
+      acquire: async (kind: Parameters<typeof tokens.acquire>[0]): Promise<HeavyTokenLease | null> => {
+        try {
+          return await tokens.acquire(kind);
+        } catch (e) {
+          if (e instanceof HeavyBusyError) return null;
+          throw e;
+        }
+      },
+    },
+    /** 真闸门（不吞异常）：专用于验证「拿不到就抛」的用例。 */
+    rawTokens: tokens,
     advance: (ms: number) => {
       nowMs += ms;
     },
@@ -181,7 +200,7 @@ describe('预留防饿死（issue 第 2 条）', () => {
       pollMs: 1,
       acquireTimeoutMs: 3,
     });
-    const lateShot = await lateTokens.acquire('verify_browser');
+    const lateShot = await lateTokens.acquire('verify_browser').catch(() => null);
     expect(lateShot).toBeNull();
 
     // 放掉正在跑的那个 → 视频拿到 3
@@ -311,16 +330,17 @@ describe('并发争抢', () => {
   });
 });
 
-describe('失败一律降级为「拿不到」，绝不抛', () => {
-  it('存储抛错 → acquire 返回 null（调用方照旧执行）', async () => {
+describe('失败路径：拿不准就不放行（2026-12 删了降级后门）', () => {
+  it('存储抛错 → 抛 HeavyBusyError（不再返回 null 让调用方照旧执行）', async () => {
     const badStore = createMemoryHeavyStore();
     badStore.tryAcquire = async () => {
       throw new Error('模拟 Redis 挂了');
     };
     const warns: string[] = [];
-    const tokens = createHeavyTokens(badStore, { log: (m) => warns.push(m), acquireTimeoutMs: 5 });
-    await expect(tokens.acquire('verify_browser')).resolves.toBeNull();
-    expect(warns.join(' ')).toContain('按拿不到处理');
+    const tokens = createHeavyTokens(badStore, { log: (m) => warns.push(m), maxQueueMs: 5, pollMs: 1 });
+    // 2026-12：存储报错 = 拿不准 → 不放行（抛 HeavyBusyError），由上层存检查点重排。
+    // 以前这里返回 null、调用方照旧执行，等于闸门的后门。
+    await expect(tokens.acquire('verify_browser')).rejects.toThrow(HeavyBusyError);
   });
 
   it('used / queued 读失败 → 返回 0（不让观测接口把调用方拖垮）', async () => {

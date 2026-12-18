@@ -18,6 +18,16 @@ export interface StartAlertsDeps {
   failures: SandboxFailureTracker;
   /** 3.15.9 模型熔断器（规则 f）。 */
   llmBreaker?: Pick<LlmBreaker, 'status'>;
+  /**
+   * 「单令牌占用超 15 分钟」告警（规则 g）的数据源。
+   *
+   * 传的是重活令牌器自己的 `holds()`：**必须和限制共用同一份状态**，
+   * 另外 new 一个会各建一套心跳，看到的数字对不上（见 heavy-gate.ts 的注释）。
+   * 不传 = 没开重活令牌（开关关闭时本来也没有 holds 可看），规则 g 直接跳过。
+   */
+  heavyHolds?: () => Promise<Array<{ id: string; kind: string; heldMs: number; taskId?: string | null }>>;
+  /** 「单令牌占用超多久算卡住」（cfg.heavyHoldAlertMs，默认 15 分钟）。 */
+  heavyHoldAlertMs?: number;
   logger: AlertLogger;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
@@ -64,6 +74,10 @@ export function startAlertsFromConfig(
     ...(k8s ? { k8s } : {}),
     failures: deps.failures,
     ...(deps.llmBreaker ? { llmBreaker: deps.llmBreaker } : {}),
+    // 规则 g：「单令牌占用超 15 分钟」。数据源与限制共用同一份令牌状态，
+    // 阈值来自 cfg.heavyHoldAlertMs（默认 15 分钟）。两样缺一就不能判，直接不传。
+    ...(deps.heavyHolds ? { heavyHolds: deps.heavyHolds } : {}),
+    ...(deps.heavyHolds && deps.heavyHoldAlertMs !== undefined ? { heavyHoldAlertMs: deps.heavyHoldAlertMs } : {}),
     dedupe,
     logger: deps.logger,
     ...(deps.now ? { now: deps.now } : {}),
