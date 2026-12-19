@@ -149,14 +149,21 @@ JSON
     missing=1
   fi
   # 真跑一次运行库（headless Chromium），只查文件存在发现不了「文件是坏的」
-  if chromium --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
-       --virtual-time-budget=5000 --dump-dom "file:///opt/fcloud-game/selftest.html" 2>/dev/null \
-       | grep -q '"fails":0'; then
+  # 注意：默认用户 10001 下 Chromium crashpad/profile 需落在可写的 /tmp 目录
+  game_tmp=$(mktemp -d /tmp/fc-game-smoke.XXXXXX)
+  game_dom=$(HOME="$game_tmp" XDG_CONFIG_HOME="$game_tmp" XDG_CACHE_HOME="$game_tmp" \
+    chromium --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+      --no-first-run --disable-crash-reporter --user-data-dir="$game_tmp/profile" \
+      --virtual-time-budget=5000 --dump-dom "file:///opt/fcloud-game/selftest.html" 2>"$game_tmp/err.log" || true)
+  if printf '%s' "$game_dom" | grep -q '"fails":0'; then
     echo "OK   phaser/zzfx 在无头 Chromium 里跑通（selftest fails=0）"
   else
     echo "MISS phaser/zzfx 冒烟测试失败" >&2
+    printf '%s\n' "$game_dom" | grep -o '{[^}]*"fails"[^}]*}' >&2 || true
+    tail -n 20 "$game_tmp/err.log" >&2 || true
     missing=1
   fi
+  rm -rf "$game_tmp"
 
   # 关键二进制真的能加载（只看文件存在发现不了半装的动态库）
   if [ "$missing" -eq 0 ]; then
