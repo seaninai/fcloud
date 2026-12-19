@@ -1,6 +1,16 @@
 # 沙箱网络策略
 # 入站：全部禁止（没人需要连沙箱，worker 通过 k8s API exec，不走 Pod 网络）
 # 出站：只允许 DNS + 公网；禁止集群内网、宿主机、私有网段、云厂商元数据地址
+#
+# 公网出站**只放行 TCP 80 / 443**（不是「任意端口」）。理由：
+#   - 沙箱真正需要的只有 HTTP(S)：npm / pip / git clone（https）/ 抓网页；
+#   - 不限端口时，沙箱里的任意代码可以被用来做 **SSH 爆破（22）**、**发垃圾邮件（25 / 465 / 587）**、
+#     **RDP 爆破（3389）**、扫库（3306 / 5432 / 6379 / 27017 …）以及 **任意 UDP 出站**（UDP 泛洪 / 反射放大）；
+#     这些流量一旦从我们的出口 IP 发出去，被投诉 / 被拉黑的是我们自己。
+#   - 端口白名单在**内核网络层**生效（NetworkPolicy 编译成 iptables/nftables 规则），
+#     比在应用层拦命令可靠：模型写什么代码都发不出这些包。
+#   - 泛洪类攻击没有「正确的端口」可用，80/443 本身就是被 DDoS 滥用最多的端口，所以这层挡不住定向流量攻击；
+#     它是**防止沙箱被当成跳板去打别人**，不是防被打。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -11,7 +21,7 @@ spec:
   policyTypes: [Ingress, Egress]
   ingress: []                # 不允许任何入站
   egress:
-    # 1. DNS：只允许访问 kube-system 里的 coredns
+    # 1. DNS：只允许访问 kube-system 里的 coredns（UDP/TCP 53 保持不变）
     - to:
         - namespaceSelector:
             matchLabels:
@@ -22,7 +32,7 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    # 2. 公网：除了下面这些网段，其他都可以（npm 下载依赖、git clone 等）
+    # 2. 公网：除了下面这些网段，其余都**可以连，但只限 TCP 80 / 443**
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -37,3 +47,8 @@ spec:
               # 部署前必须替换成真实值：仓库里不能写真实 IP（见 k8s/README.md「部署前替换占位符」）。
               # 占位符保持 32 位掩码形状，便于 sed 直接替换整个 "HOST_PUBLIC_IP/32"。
               - HOST_PUBLIC_IP/32
+      # 只有 HTTP(S)。**不要**在这里加端口，也不要删掉这个 ports 段 ——
+      # 删掉就等于放开全部端口（SSH / SMTP / RDP / 数据库扫描全部可行）。
+      ports:
+        - { protocol: TCP, port: 80 }
+        - { protocol: TCP, port: 443 }
