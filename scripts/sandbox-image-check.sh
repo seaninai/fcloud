@@ -119,6 +119,45 @@ JSON
   fi
   rm -rf "$xlsx_tmp" /workspace/dist/smoke.xlsx
 
+  # 网页游戏运行时：phaser.min.js / zzfx.min.js / 速查卡必须都在，且语法有效。
+  # 这三样缺失时网页游戏任务会退回「裸 Canvas 色块」，所以按 worker 真实用到的路径逐个断言。
+  for f in /opt/fcloud-game/phaser.min.js /opt/fcloud-game/zzfx.min.js /opt/fcloud-game/PHASER_CHEATSHEET.md; do
+    if [ -f "$f" ]; then
+      echo "OK   $f ($(wc -c < "$f") bytes)"
+    else
+      echo "MISS $f" >&2
+      missing=1
+    fi
+  done
+  for f in /opt/fcloud-game/phaser.min.js /opt/fcloud-game/zzfx.min.js; do
+    if [ -f "$f" ] && node --check "$f" >/dev/null 2>&1; then
+      echo "OK   语法有效 $f"
+    else
+      echo "MISS 语法无效 $f" >&2
+      missing=1
+    fi
+  done
+  # 速查卡不能退化：有起始标题 + 覆盖玩法骨架 + 在 150 行以内（提示词里承诺「≤150 行」）
+  if [ -f /opt/fcloud-game/PHASER_CHEATSHEET.md ] \
+     && head -n 1 /opt/fcloud-game/PHASER_CHEATSHEET.md | grep -q "# Phaser 3.90" \
+     && grep -q "generateTexture" /opt/fcloud-game/PHASER_CHEATSHEET.md \
+     && grep -q "zzfx" /opt/fcloud-game/PHASER_CHEATSHEET.md \
+     && [ "$(wc -l < /opt/fcloud-game/PHASER_CHEATSHEET.md)" -le 150 ]; then
+    echo "OK   速查卡内容与行数（$(wc -l < /opt/fcloud-game/PHASER_CHEATSHEET.md) 行）"
+  else
+    echo "MISS 速查卡内容不对或超过 150 行" >&2
+    missing=1
+  fi
+  # 真跑一次运行库（headless Chromium），只查文件存在发现不了「文件是坏的」
+  if chromium --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
+       --virtual-time-budget=5000 --dump-dom "file:///opt/fcloud-game/selftest.html" 2>/dev/null \
+       | grep -q '"fails":0'; then
+    echo "OK   phaser/zzfx 在无头 Chromium 里跑通（selftest fails=0）"
+  else
+    echo "MISS phaser/zzfx 冒烟测试失败" >&2
+    missing=1
+  fi
+
   # 关键二进制真的能加载（只看文件存在发现不了半装的动态库）
   if [ "$missing" -eq 0 ]; then
     node --version

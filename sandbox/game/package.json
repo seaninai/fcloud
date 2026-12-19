@@ -1,0 +1,12 @@
+{
+  "name": "fcloud-game",
+  "private": true,
+  "type": "module",
+  "description": "fcloud sandbox helper: MIT 单文件游戏运行时（Phaser 3.90 + ZzFX），供网页游戏任务直接拷进 dist/",
+  "version": "1.0.0",
+  "license": "MIT",
+  "dependencies": {
+    "phaser": "3.90.0",
+    "zzfx": "1.4.0"
+  }
+}

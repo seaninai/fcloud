@@ -3,7 +3,8 @@
 #
 # 内容：Node 22 + npm、git、ripgrep、Chromium（无头截图/验收）、ffmpeg（视频）、中文字体，
 #      LibreOffice（docx / xlsx / pptx 验收时转 PDF 出预览图）+ poppler-utils（pdftoppm/pdffonts），
-#      pptxgenjs（slides 任务生成真实 .pptx，预装在 /opt/pptx）。
+#      pptxgenjs（slides 任务生成真实 .pptx，预装在 /opt/pptx），
+#      Phaser 3.90 + ZzFX（网页游戏运行时，MIT 单文件，预装在 /opt/fcloud-game）。
 FROM node:22-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -159,6 +160,28 @@ COPY office/fixtures/ /opt/office/fixtures/
 RUN node /opt/office/selftest.mjs --render \
  && rm -rf /tmp/fc-office-* \
  && chown -R 10001:10001 /opt/office
+
+# 网页游戏运行时预装在 /opt/fcloud-game（版本钉死在 sandbox/game/package.json）。
+# 只留 MIT 的单文件 phaser.min.js + zzfx.min.js（共 1.2MB）：agent 直接 cp 进 dist/，
+# 零外网 CDN、零 npm install，产物在任何机器上离线都能玩。
+# install.sh 在构建期做三件事：核对 LICENSE 是 MIT（出现 GPL/AGPL/CC BY-NC 直接失败）、
+# node --check 语法有效、用无头 Chromium 真跑一次 selftest.html。
+COPY game/package.json /opt/fcloud-game-src/package.json
+COPY game/install.sh /opt/fcloud-game-src/install.sh
+COPY game/selftest.html /opt/fcloud-game-src/selftest.html
+RUN mkdir -p /opt/fcloud-game \
+ && cd /opt/fcloud-game-src \
+ && cp selftest.html /opt/fcloud-game/selftest.html \
+ && npm install --no-audit --no-fund \
+ && npm cache clean --force \
+ && bash install.sh
+# 速查卡单独拷（install.sh 不管它）：模型要读它，所以必须在最终镜像里且归 10001 所有。
+COPY game/PHASER_CHEATSHEET.md /opt/fcloud-game/PHASER_CHEATSHEET.md
+RUN chown -R 10001:10001 /opt/fcloud-game \
+ && test -f /opt/fcloud-game/phaser.min.js \
+ && test -f /opt/fcloud-game/zzfx.min.js \
+ && test -f /opt/fcloud-game/PHASER_CHEATSHEET.md \
+ && wc -l /opt/fcloud-game/PHASER_CHEATSHEET.md
 
 USER 10001:10001
 WORKDIR /workspace
