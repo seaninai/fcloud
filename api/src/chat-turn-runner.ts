@@ -14,8 +14,8 @@ import type { Redis } from 'ioredis';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { ulid } from 'ulid';
 import { ChatLlmError, type ChatMessage, type ToolCallOutcome, type ToolName } from './chat-llm.js';
-import { EARLIER_IMAGE_MAX, EARLIER_IMAGE_WINDOW_MESSAGES, resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
-import { buildAnnouncement, createTurnEmitter, historyEntries, isContinueInstruction, runTurn, type ToolSource } from './chat-turn.js';
+import { EARLIER_IMAGE_WINDOW_MESSAGES, resolveChatAttachments, type ChatUploadsDeps } from './chat-attachments.js';
+import { ATTACHMENTS_ANCHOR, buildAnnouncement, createTurnEmitter, historyEntries, isContinueInstruction, runTurn, type ToolSource } from './chat-turn.js';
 import { extractMemories, recentUserTexts, rememberedFooter, shouldExtractMemory } from './memory-extract.js';
 import { budgetHistory, historyBudget } from './history-budget.js';
 import { defaultUserLimits, readUserLimits } from './user-limits.js';
@@ -154,14 +154,17 @@ export async function readEarlierUploadIds(mysql: Pool, conversationId: string):
 }
 
 /**
- * 2026-12：最近一条**带图片**的用户消息里的 uploadIds（新的在前，最多 EARLIER_IMAGE_MAX 个）。
+ * 2026-12 多轮图片上下文：窗口内**前面消息里**的图片 uploadId（由近到远，最多 EARLIER_IMAGE_MAX 个）。
  *
- * 线上：用户传了 4 张作业照片，下一条说「不用做文件，直接写出答案」——图片只在第一条消息里发过，
- * 第二回合的请求里根本没有 image_url，模型于是回「图片没有传上来，我看不到」。
- * 这里把最近一条带图消息的图重新交给 resolveChatAttachments 附上（同一套签名 / 大小 / 归属校验）。
+ * 线上两个真实场景：
+ *   ① 用户传了 4 张作业照片，下一条说「不用做文件，直接写出答案」——图片只在第一条消息里发过，
+ *      第二回合的请求里根本没有 image_url，模型于是回「图片没有传上来，我看不到」；
+ *   ② 第 1 轮发图 A（「这是要求」），第 2 轮再发图 B（「这是模板，按刚才的要求做」）——只补
+ *      「最近一条带图消息」的话图 A 会被丢掉，模型只看得到 B。
  *
- * 只往里看 EARLIER_IMAGE_WINDOW_MESSAGES 条消息（含当前这条）——再早的图就不再重发，
- * 否则一次普通追问会无缘无故地带上十轮前的图（每张约 1k token）。
+ * 所以这里在窗口里把**所有**附件消息的图都收上来（由近到远、去重），由 resolveChatAttachments
+ * 按「本轮新图优先占名额、剩余名额补历史图」合并，并在 note 里标清每张图的出处。
+ * 窗口只需盖住连续两三轮传图；再往前的图不再重发（每张约 1k token）。
  * 查询失败不影响回合（返回空）。
  */
 export async function readEarlierImageUploadIds(mysql: Pool, conversationId: string, currentUploadIds: string[] = []): Promise<string[]> {
@@ -172,17 +175,23 @@ export async function readEarlierImageUploadIds(mysql: Pool, conversationId: str
       WHERE conversation_id = ?
       ORDER BY id DESC LIMIT ${EARLIER_IMAGE_WINDOW_MESSAGES}
     `, [conversationId]);
-    // 从新到旧找**第一条确实带图**的附件消息：只拿那一条的图，不拿多条（避免重复行）。
+    // 窗口内从新到旧逐条收集所有非本轮 uploadIds（此处尚不知 content_type，不能按 EARLIER_IMAGE_MAX 提前截断，
+    // 否则前面消息里的 PDF/Word 附件会把更早的图片挤出候选池）。
+    const ids: string[] = [];
     for (const row of rows) {
       const content = typeof row.content === 'string' ? JSON.parse(row.content) as unknown : row.content;
       // 窗口按全部消息数（不只数附件消息），再在窗口里挑附件消息：否则 20 轮前的图也会被翻出来。
       if ((content as { type?: unknown } | null)?.type !== 'uploads') continue;
       const list = (content as { uploadIds?: unknown } | null)?.uploadIds;
       if (!Array.isArray(list)) continue;
-      const ids = list.filter((id): id is string => typeof id === 'string' && id !== '' && !current.has(id));
-      if (ids.length > 0) return ids.slice(0, EARLIER_IMAGE_MAX);
+      for (const id of list) {
+        if (typeof id !== 'string') continue;
+        const trimmed = id.trim();
+        if (trimmed === '' || current.has(trimmed) || ids.includes(trimmed)) continue;
+        ids.push(trimmed);
+      }
     }
-    return [];
+    return ids;
   } catch {
     return [];
   }
@@ -549,11 +558,10 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
         uploadIds: job.uploadIds ?? [],
         // 3.7.0：之前消息里的文档也带上（只在配了 reader 时才查）
         earlierUploadIds: opts.uploads?.reader ? await readEarlierUploadIds(opts.mysql, job.conversationId) : [],
-        // 2026-12：当前消息没带图时，把最近一条带图片的用户消息的图重新附上（最多 4 张、只看最近 6 条）。
-        // 不这样接力，模型下一轮就看不到图，只能回「图片没有传上来」。
-        earlierImageUploadIds: (job.uploadIds?.length ?? 0) === 0
-          ? await readEarlierImageUploadIds(opts.mysql, job.conversationId, job.uploadIds ?? [])
-          : [],
+        // 2026-12 多轮图片上下文：**不论本轮有没有图**都去历史里找图（本轮图优先占名额，
+        // 剩余名额由 resolveChatAttachments 按由近到远补）。只在「本轮一张图都没有」时才补，
+        // 会让「第 1 轮发要求图、第 2 轮发模板图」直接丢掉第 1 轮那张。
+        earlierImageUploadIds: await readEarlierImageUploadIds(opts.mysql, job.conversationId, job.uploadIds ?? []),
         log,
       }))(),
     ]);
@@ -571,7 +579,7 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
     // 只记张数，不记 URL / 文件名（预签名 URL 等同临时凭据）
     if ((job.uploadIds?.length ?? 0) > 0 || attachments.documentCount > 0 || attachments.imageCount > 0) {
       log.info(
-        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, documents: attachments.documentCount, pdfFiles: attachments.files.length, skipped: attachments.skippedCount },
+        { turnId: job.turnId, requested: job.uploadIds?.length ?? 0, images: attachments.imageCount, earlierImages: attachments.earlierImageCount, documents: attachments.documentCount, pdfFiles: attachments.files.length, skipped: attachments.skippedCount },
         'Chat turn attachments',
       );
     }
@@ -776,11 +784,15 @@ export async function executeTurn(opts: TurnRunnerOptions, job: TurnJob, log: Fa
   };
 }
 
-/** 去掉历史末尾那条与本轮相同的 user 消息（提交时已经写进库了）。 */
+function isSameUserTurnContent(content: string, text: string): boolean {
+  return content === text || content === `${text}\n${ATTACHMENTS_ANCHOR}` || (text === '' && content === ATTACHMENTS_ANCHOR);
+}
+
+/** 去掉历史末尾那条与本轮相同的 user 消息（提交时已经写进库了，含带附件锚点的情况）。 */
 export function trimLastUser(history: Array<{ role: string; content: string }>, text: string): Array<{ role: 'user' | 'assistant'; content: string }> {
   const out = history as Array<{ role: 'user' | 'assistant'; content: string }>;
   const last = out[out.length - 1];
-  if (last && last.role === 'user' && last.content === text) return out.slice(0, -1);
+  if (last && last.role === 'user' && isSameUserTurnContent(last.content, text)) return out.slice(0, -1);
   return out;
 }
 
@@ -790,7 +802,7 @@ export function trimLastUser(history: Array<{ role: string; content: string }>, 
  */
 export function trimLastUserEntries<T extends { role: string; content: string }>(entries: T[], text: string): T[] {
   const last = entries[entries.length - 1];
-  if (last && last.role === 'user' && last.content === text) return entries.slice(0, -1);
+  if (last && last.role === 'user' && isSameUserTurnContent(last.content, text)) return entries.slice(0, -1);
   return entries;
 }
 

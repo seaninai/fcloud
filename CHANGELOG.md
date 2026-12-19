@@ -1,5 +1,19 @@
 # 更新日志 / Changelog
 
+## 3.27.0 — 2026-12-19
+
+### 中文
+- **聊天多轮图片上下文编排（护住 Prompt Cache）**：
+  - 取消「本轮有图就不补历史图」的限制：无论本轮是否带图，均在最近 10 条消息内合并「本轮新图（优先）+ 近期历史图」，总上限 8 张，且非图文档不再挤占历史图片候选名额；在附注里明确标出历史图与本轮图的编号和文件名。
+  - 历史消息前缀严格保持纯文字 + 固定附件锚点（不塞图片、不放会变化的预签名 URL），保护 KV 前缀缓存命中率；同步修复带附件本轮消息未被 `trimLastUserEntries` 剥离导致发送两条重复 `user` 消息的问题。
+  - `scripts/eval` 题库新增不漏题的「多轮连续传图」对照用例 `multi-turn-images-combine`（支持 `followUpAttachments`）。
+
+### English
+- **Multi-turn image context orchestration (Prompt Cache friendly)**:
+  - Removed the "skip earlier images when the current turn has images" restriction: merges current-turn images (priority) + recent earlier images within the last 10 messages up to 8 images total, filtering non-image uploads before applying the cap, and annotating image indices/filenames in the turn note.
+  - Historical turns remain append-only plain text + constant attachment anchor (no images or dynamic presigned URLs in prefix) to preserve KV prefix caching; fixed `trimLastUserEntries` to strip current-turn user messages carrying the attachment anchor.
+  - Added `multi-turn-images-combine` eval case with `followUpAttachments` support in `scripts/eval`.
+
 ## 3.26.1 — 2026-12-19
 
 ### 中文

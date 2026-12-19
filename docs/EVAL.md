@@ -50,7 +50,7 @@ cookie 的有效期是 7 天（Redis `auth:sess:<token>` 的 TTL）；过期后�
 ## 2. 常用命令
 
 ```bash
-# 全量：12 题 × 3 次
+# 全量：13 题 × 3 次
 node scripts/eval/run.mjs --base http://127.0.0.1:8000 --cases all --repeat 3 --out results/after.json --label after
 
 # 只跑几道题（改提示词只影响文档类时最省时间）
@@ -83,7 +83,7 @@ node scripts/eval/compare.mjs results/before.json results/after.json --out resul
 | `--label` | 空 | 写进结果文件的标签，对比时当标题用（`before` / `after` 之类） |
 
 提交频率：api 的 `submits_per_minute` 默认 **6 次/分钟**，脚本里做了客户端令牌桶，
-超过会自动等 —— 所以全量 36 次提交至少需要约 6 分钟的下限时间，这是正常的。
+超过会自动等 —— 所以全量 39 次提交至少需要约 7 分钟的下限时间，这是正常的。
 
 退出码：`0` 全部通过；`1` 有 fail 或执行出错；`2` 参数 / 环境错误。
 
@@ -91,7 +91,7 @@ node scripts/eval/compare.mjs results/before.json results/after.json --out resul
 
 ## 3. 题库（`scripts/eval/cases.json`）
 
-12 题，覆盖 8 个 category：
+13 题，覆盖 8 个 category：
 
 | category | 题 | 考什么 |
 |---|---|---|
@@ -103,6 +103,7 @@ node scripts/eval/compare.mjs results/before.json results/after.json --out resul
 | `report-chart` | report-chart | 数据图表报告 |
 | `chat-answer` | chat-solve-math、chat-explain-concept | **反例**：该在聊天里答，不该建任务 |
 | `image-followup` | image-color-followup | 看图回答 → 追问再建站 |
+| `image-followup` | multi-turn-images-combine | 多轮连续传图：第 2 轮再传一张图，两轮的图要同时看到（全程只在聊天里答） |
 
 题目字段：
 
@@ -113,6 +114,7 @@ node scripts/eval/compare.mjs results/before.json results/after.json --out resul
   "prompt": "……",
   "attachments": ["sample-report.docx"], // 可选，指向 scripts/eval/fixtures/
   "followUp": "……",                     // 可选，第二条消息（测追问）
+  "followUpAttachments": ["sample-accent.png"], // 可选，追问那条消息带的附件（多轮连续传图用）
   "expect": {
     "mustBuild": true,                  // 该不该建任务（反例写 false）
     "deliverableType": "docx",          // site / docx / xlsx / pptx / video / none
@@ -164,12 +166,12 @@ node scripts/eval/fixtures/gen-fixtures.mjs
 **下面是估算，不是实测**（按 `docs/STRESS-PLAN.md` 记录的线上单任务量级推算）：
 `site` 约 15 万 tokens_in、`docx` 约 78 万、`slides` 约 20 万、解题类聊天几千。
 
-| 项 | 12 题 × 1 次 | 12 题 × 3 次（对比用） |
+| 项 | 13 题 × 1 次 | 13 题 × 3 次（对比用） |
 |---|---|---|
 | tokens_in | 约 90–150 万 | 约 270–450 万 |
 | tokens_out | 约 3–6 万 | 约 10–18 万 |
 | 时长（并发 2） | 约 20–30 分钟 | 约 50–90 分钟 |
-| 调用次数上限 | 12 次提交 | 36 次提交（按 6 次/分钟限流，至少约 6 分钟） |
+| 调用次数上限 | 13 次提交 | 39 次提交（按 6 次/分钟限流，至少约 7 分钟） |
 
 单用户日额度 `DAILY_TOKEN_BUDGET_PER_USER` 默认 3 亿，跑一轮远低于这个值；
 全站日额度默认 10 亿。真正的开销是**模型费用**和**时间**，所以：

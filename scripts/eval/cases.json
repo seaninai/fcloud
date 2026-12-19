@@ -122,5 +122,18 @@
       "keywords": ["色值"],
       "firstMustBuild": false
     }
+  },
+  {
+    "id": "multi-turn-images-combine",
+    "category": "image-followup",
+    "prompt": "先收下这张参考图（sample-image.png），现在不要描述也不要分析图片内容，只回复「收到」两个字。",
+    "attachments": ["sample-image.png"],
+    "followUp": "再传一张新图（sample-accent.png）。请你同时看刚才收下的第一张图和这张新图，分别说出第一张图的主色系、以及第二张图左右分别是什么颜色，只用文字回答，不要做文件。",
+    "followUpAttachments": ["sample-accent.png"],
+    "expect": {
+      "mustBuild": false,
+      "keywords": ["橙", "紫"],
+      "firstMustBuild": false
+    }
   }
 ]

@@ -54,7 +54,7 @@ The cookie lives 7 days (Redis `auth:sess:<token>` TTL). Once expired the script
 ## 2. Common commands
 
 ```bash
-# Full set: 12 cases × 3 repeats
+# Full set: 13 cases × 3 repeats
 node scripts/eval/run.mjs --base http://127.0.0.1:8000 --cases all --repeat 3 --out results/after.json --label after
 
 # Only a few cases (cheapest when the prompt change only touches documents)
@@ -95,7 +95,7 @@ Exit codes: `0` all passed; `1` some case failed or errored; `2` bad arguments/e
 
 ## 3. Case set (`scripts/eval/cases.json`)
 
-12 cases across 8 categories:
+13 cases across 8 categories:
 
 | category | cases | What it checks |
 |---|---|---|
@@ -107,6 +107,7 @@ Exit codes: `0` all passed; `1` some case failed or errored; `2` bad arguments/e
 | `report-chart` | report-chart | Data report with a chart |
 | `chat-answer` | chat-solve-math, chat-explain-concept | **Negative cases**: answer in chat, do not build |
 | `image-followup` | image-color-followup | Read an image in chat, then follow up with a site |
+| `image-followup` | multi-turn-images-combine | Images across turns: a second image in the follow-up; both must be visible (chat answers only) |
 
 Case fields:
 
@@ -117,6 +118,7 @@ Case fields:
   "prompt": "…",
   "attachments": ["sample-report.docx"], // optional, relative to scripts/eval/fixtures/
   "followUp": "…",                       // optional, second message (tests follow-ups)
+  "followUpAttachments": ["sample-accent.png"], // optional, attachments on the follow-up message
   "expect": {
     "mustBuild": true,                   // whether a task must be created (false for negative cases)
     "deliverableType": "docx",           // site / docx / xlsx / pptx / video / none
@@ -177,7 +179,7 @@ Caliber notes:
 `docs/STRESS-PLAN.md`): `site` ≈ 150k tokens_in, `docx` ≈ 780k, `slides` ≈ 200k, chat answers
 a few thousand.
 
-| Item | 12 cases × 1 | 12 cases × 3 (for comparison) |
+| Item | 13 cases × 1 | 13 cases × 3 (for comparison) |
 |---|---|---|
 | tokens_in | ~0.9–1.5M | ~2.7–4.5M |
 | tokens_out | ~30–60k | ~100–180k |

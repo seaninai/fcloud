@@ -5,7 +5,7 @@
 //
 // 流程（和网页前端走同一套公开 API，不碰数据库）：
 //   建会话 → 发消息（带附件）→ 等这一轮结束（对话回合的 SSE / 任务的 SSE）→
-//   有 followUp 就再发一条 → 判 pass/fail → （可选）失败后自动回复一次「继续」→
+//   有 followUp 就再发一条（followUpAttachments 可带图）→ 判 pass/fail → （可选）失败后自动回复一次「继续」→
 //   记录指标 → 把结果**增量写盘**（中途 Ctrl+C 也不会丢已完成的题）→ 默认删掉本次建的会话。
 //
 // 关键约定：
@@ -205,6 +205,21 @@ async function writeResult(path, result) {
 // ---------- 单次运行 ----------
 
 /**
+ * 把题库里的附件名逐个上传，拿到 uploadId（保持题库里的顺序）。
+ *
+ * 第一条消息和 followUp 都走它：一次评测里每种附件都得重新传一次 ——
+ * uploadId 绑用户，发消息时随 uploadIds 一起提交。
+ */
+async function uploadAttachments(client, names) {
+  const uploadIds = [];
+  for (const name of names ?? []) {
+    const file = await loadFixture(name);
+    uploadIds.push(await client.upload(file));
+  }
+  return uploadIds;
+}
+
+/**
  * 跑一道题的一次 repeat。返回 run 记录（不写盘）。
  *
  * 这里**不吞异常**之外的东西：任何网络 / 超时问题都变成 `status: 'failed'` 的记录，
@@ -243,11 +258,7 @@ export async function runOnce(opts) {
 
   try {
     // 1. 附件：逐条路径换成 uploadId（每道题每次都要重新传：uploadId 绑用户与一条消息）
-    const uploadIds = [];
-    for (const name of item.attachments ?? []) {
-      const file = await loadFixture(name);
-      uploadIds.push(await client.upload(file));
-    }
+    const uploadIds = await uploadAttachments(client, item.attachments);
 
     // 2. 这道题用独立的会话：题与题之间的上下文（尤其是记忆 / 历史）会互相污染
     const conv = conversation ?? await client.createConversation(`eval ${item.id} #${repeat}`);
@@ -262,9 +273,15 @@ export async function runOnce(opts) {
 
     // followUp 的判定：第一条消息如果建了任务，就等任务结束再说第二句；
     // 这里 waitForTurnOrTask 已经等完了，可以直接发。
+    // followUpAttachments（2026-12）：追问也能带图 —— 多轮连续传图（第 1 轮发要求图、
+    // 第 2 轮发模板图）必须让模型同时看到两张，靠这个字段跑评测。
     if (item.followUp) {
+      const followUpUploadIds = await uploadAttachments(client, item.followUpAttachments);
       await throttle.acquire();
-      const second = await client.sendMessage(conv.id, { text: item.followUp });
+      const second = await client.sendMessage(conv.id, {
+        text: item.followUp,
+        ...(followUpUploadIds.length ? { uploadIds: followUpUploadIds } : {}),
+      });
       const secondOutcome = await waitForTurnOrTask({ client, conversationId: conv.id, payload: second, timeoutMs });
       adopt(run, secondOutcome, { append: true });
     }
