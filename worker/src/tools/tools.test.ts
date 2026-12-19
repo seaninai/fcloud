@@ -24,6 +24,8 @@ describe('工具清单', () => {
       'edit_file',
       'list_dir',
       'grep',
+      // 2026-12：exec 超长输出的完整日志回查
+      'grep_log',
       'exec',
       'web_fetch',
       'web_search',
