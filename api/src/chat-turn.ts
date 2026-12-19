@@ -129,7 +129,9 @@ export function chatSystemPrompt(
   if (opts.images) {
     lines.push('');
     lines.push('# 图片输入');
-    lines.push('- 用户**这条消息**里附带的图片已经随消息一起提供给你了，先看图再回答。');
+    lines.push('- 随消息提供的图片已经给你了，先看图再回答：可能包括**这条消息刚发的**，也可能包括**前面消息里发过的**（附注会写清哪张来自前文、哪张是本轮的）。');
+    lines.push('- 前面消息里的图也是真实附件：用户说「刚才那张 / 上面那张 / 按之前的要求」时，指的就是它，不要当成没传上来。');
+    lines.push('- 多张图要综合看：先看前文图里的要求 / 素材，再看本轮图的变化，最后把结论写在一句回答里。');
     lines.push('- 直接根据图片内容回答（识别对象、读图里的文字、把图里的题解出来），把答案写在回复里；');
     lines.push('  同样不要因为有图片就去调用 build（要文件得用户明说）。');
     lines.push('  **不要**说「看不到附件 / 请上传图片」，也不要把图片当链接让用户自己打开。');
@@ -192,12 +194,40 @@ export interface HistoryEntry {
   kind: 'user-text' | 'assistant-text' | 'task-summary';
 }
 
-/** 把 messages 表里的历史转成带来源标记的条目（只取 user 的 text 与 assistant 的 text / task_result）。 */
+/**
+ * 历史附件消息的**固定锚点**（2026-12 多轮图片上下文）。
+ *
+ * 消息库里附件是单独一条 `{type:'uploads', uploadIds}`；图片本身只挂在**最新一条用户消息**上
+ * （不放历史、不放会变的预签名 URL，否则 Prompt Cache 前缀每次都失效）。
+ * 但也不能把附件消息整个抹掉——模型会以为前面没传过图。所以历史里留下一个**只由这条消息自身决定**的
+ * 纯文字锚点：同一历史消息在每一轮里生成都一样，前缀稳定；不写文件名、不写 URL、不写张数之外的东西。
+ */
+export const ATTACHMENTS_ANCHOR = '（这条消息附带了上传的图片 / 文件，已在下文中提供）';
+
+/**
+ * 把 messages 表里的历史转成带来源标记的条目。
+ *
+ * 只取 user 的 text、assistant 的 text / task_result；`{type:'uploads'}` 只留一个固定锚点
+ * （见 ATTACHMENTS_ANCHOR），图片与预签名 URL 一律不进历史。
+ */
 export function historyEntries(rows: Array<{ role: string; content: unknown }>): HistoryEntry[] {
   const out: HistoryEntry[] = [];
   for (const row of rows) {
-    const c = row.content as { type?: string; text?: string; summary?: string } | null;
-    if (row.role === 'user' && c?.type === 'text' && typeof c.text === 'string') {
+    const c = row.content as { type?: string; text?: string; summary?: string; uploadIds?: unknown } | null;
+    if (row.role === 'user' && c?.type === 'uploads') {
+      // 只有真的带了 id 才留锚点（老消息 / 形状不对的不凭空造一条）
+      if (Array.isArray(c.uploadIds) && c.uploadIds.some((id) => typeof id === 'string' && id !== '')) {
+        // 附件消息通常紧跟在同一条用户文字后面（conversations.ts 先写 text、再写 uploads）：
+        // 把锚点接在它后面，而不是单独造一条 user 消息——单独造会变成「新的一轮」，
+        // 按预算整轮裁剪时可能只留下锚点、把要求本身裁掉。
+        const last = out.at(-1);
+        if (last && last.role === 'user' && last.kind === 'user-text' && !last.content.includes(ATTACHMENTS_ANCHOR)) {
+          last.content = `${last.content}\n${ATTACHMENTS_ANCHOR}`;
+        } else {
+          out.push({ role: 'user', content: ATTACHMENTS_ANCHOR, kind: 'user-text' });
+        }
+      }
+    } else if (row.role === 'user' && c?.type === 'text' && typeof c.text === 'string') {
       out.push({ role: 'user', content: c.text, kind: 'user-text' });
     } else if (row.role === 'assistant') {
       // 对话回合写的 assistant text → 直接作为上下文
@@ -213,7 +243,7 @@ export function historyEntries(rows: Array<{ role: string; content: unknown }>):
   return out;
 }
 
-/** 把 messages 表里的历史转成 LLM 消息（只取 user 的 text 与已有 assistant 的纯文本问答）。 */
+/** 把 messages 表里的历史转成 LLM 消息（只取 user 的 text / 附件锚点与已有 assistant 的纯文本问答）。 */
 export function historyToChatMessages(rows: Array<{ role: string; content: unknown }>): ChatMessage[] {
   return historyEntries(rows).map((e) => ({ role: e.role, content: e.content }));
 }

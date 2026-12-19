@@ -1,7 +1,7 @@
 // 对话回合编排的单测（issue #43）。
 // 重点：三条验收路径的决策逻辑——「你好」不建任务、「做网站」建任务、模糊先追问。
 import { describe, expect, it, vi } from 'vitest';
-import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, isContinueInstruction, REQUIRE_TOOL_INSTRUCTION, runTurn, userMessageContent } from './chat-turn.js';
+import { LENGTH_EMPTY_REPLY, THOUGHT_MAX, ATTACHMENTS_ANCHOR, buildAnnouncement, chatSystemPrompt, createTurnEmitter, historyEntries, historyToChatMessages, isContinueInstruction, REQUIRE_TOOL_INSTRUCTION, runTurn, userMessageContent } from './chat-turn.js';
 import { chatMessageText, type ChatContentPart, type ToolCallOutcome } from './chat-llm.js';
 import { startFakeLlm } from './fake-llm.js';
 import { canUseChatSearch, createChatWebUsage, runChatWebTool } from './chat-web-tools.js';
@@ -50,6 +50,17 @@ describe('chatSystemPrompt：先对话、不清楚就问、不自作主张', () 
     expect(p).toContain('直接根据图片内容回答');
     expect(p).not.toContain('按图里写的需求做事');
     expect(p).toContain('不要因为有图片就去调用 build');
+  });
+
+  it('图片输入一节：明确说清图片可能来自前面的消息（多轮连续传图）', () => {
+    const p = chatSystemPrompt(undefined, { images: true });
+    // 2026-12：第 1 轮发要求图、第 2 轮发模板图 —— 历史图会重附在本轮消息上
+    expect(p).toContain('也可能包括**前面消息里发过的**');
+    expect(p).toContain('前面消息里的图也是真实附件');
+    expect(p).toContain('刚才那张 / 上面那张 / 按之前的要求');
+    expect(p).toContain('多张图要综合看');
+    // 张数 / 图片来自哪一轮这些动态信息只出现在本轮消息附注里，不进 system（保护 Prompt Cache）
+    expect(p).not.toMatch(/附图共\s*\d+\s*张/);
   });
 
   it('带 taskType 提示时追加一段，但仍要求判断需求是否具体', () => {
@@ -117,6 +128,8 @@ describe('historyToChatMessages', () => {
 
 // HistoryEntry 的 kind 标注：user 的 text 是 user-text，assistant 的 text 是 assistant-text，
 // task_result.summary 是 task-summary（issue #74 的摘要靠它区分原话和任务结论）。
+// 2026-12 多轮图片上下文：`{type:'uploads'}` 的附件消息并到同一条用户文字后面留一个固定锚点
+// （ATTACHMENTS_ANCHOR），图片与预签名 URL 一律不进历史。
 describe('historyEntries：保留来源（issue #74）', () => {
   it('三种来源分别标成 user-text / assistant-text / task-summary', () => {
     const rows = [
@@ -130,6 +143,26 @@ describe('historyEntries：保留来源（issue #74）', () => {
       { role: 'assistant', content: '你好！', kind: 'assistant-text' },
       { role: 'assistant', content: '做好了咖啡馆页', kind: 'task-summary' },
     ]);
+  });
+
+  it('2026-12：附件消息并到同一条用户文字后面（固定锚点），不单独造一轮', () => {
+    const rows = [
+      { role: 'user', content: { type: 'text', text: '这是要求' } },
+      { role: 'user', content: { type: 'uploads', uploadIds: ['a1', 'a2'] } },
+    ];
+    const entries = historyEntries(rows);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.content).toBe(`这是要求\n${ATTACHMENTS_ANCHOR}`);
+    // 锚点是固定字符串：不随轮次变，也不含文件名 / URL（保护 Prompt Cache 前缀）
+    expect(ATTACHMENTS_ANCHOR).not.toContain('a1');
+    expect(ATTACHMENTS_ANCHOR).not.toContain('http');
+  });
+
+  it('2026-12：没有前一条用户文字时，锚点自己就是一条 user 消息；空 uploadIds 不留锚点', () => {
+    expect(historyEntries([{ role: 'user', content: { type: 'uploads', uploadIds: ['x'] } }])).toEqual([
+      { role: 'user', content: ATTACHMENTS_ANCHOR, kind: 'user-text' },
+    ]);
+    expect(historyEntries([{ role: 'user', content: { type: 'uploads', uploadIds: [] } }])).toEqual([]);
   });
 
   it('historyToChatMessages 与 historyEntries 条数一致（只是丢掉 kind）', () => {

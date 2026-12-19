@@ -10,6 +10,9 @@
 //   - 别人的 id、不存在的 id：直接跳过（不泄露存在性；提交时 assertUploadsOwned 已挡第一道）；
 //   - 签名 URL **不进日志**（这里只记张数 / 跳过数）；消息库也只存 uploadIds；
 //   - 最多 8 张（CHAT_MAX_IMAGES）；超出时给模型一句说明，不静默裁掉；
+//   - 2026-12 多轮图片上下文：前面消息里的图也挂在**最新一条用户消息**上（本轮新图优先占名额，
+//     剩余名额按由近到远补历史图），并在 note 里标明每张图来自哪一轮；历史消息本身保持纯文字，
+//     不放图片、不放会变的预签名 URL（否则 Prompt Cache 的前缀每次都失效）。
 //   - 没配 S3（signer = null）时不崩：只走文字，并告诉模型附件没提供；
 //   - 3.7.0：文档（txt/md/csv/json/pdf/docx/xlsx/pptx/zip 列表）转成文字一起给模型（file-text.ts）；
 //     旧版 doc/xls/ppt、音视频、超大文件仍然读不到，如实告诉模型，不假装读到了内容。
@@ -35,13 +38,18 @@ export const PDF_DIRECT_MAX_BYTES = 15 * 1024 * 1024;
 export const CHAT_EARLIER_FILES_MAX = 4;
 
 /**
- * 2026-12：往回找「最近一条带图片的用户消息」的窗口。
- * 用户传图后说「答案呢」「不用做文件，直接写出来」，图片就在前一条上下；把窗口限制在
- * 6 条以内既能接住这种追问，又不会把十轮以前的图无缘无故地重发（每张图约 1k token）。
+ * 2026-12 多轮图片上下文：往回找历史图片的窗口（按**消息条数**算，窗口里也含本轮这条）。
+ *
+ * 真实场景：第 1 轮发图 A（「这是要求」），第 2 轮再发图 B（「这是模板，按刚才的要求做」）——
+ * 这时图 A 在历史里，必须让模型同时看到 A 和 B。窗口开到 10 条消息，能覆盖这种连续两三轮传图；
+ * 再往前的图不再重发（每张图约 1k token，成本与噪声都不值得）。
  */
-export const EARLIER_IMAGE_WINDOW_MESSAGES = 6;
-/** 从历史里重新附上的图片最多几张（与当前消息的磁盘图不同：历史图只取前几张，控制请求体）。 */
-export const EARLIER_IMAGE_MAX = 4;
+export const EARLIER_IMAGE_WINDOW_MESSAGES = 10;
+/**
+ * 从历史里最多找几张候选图（真正附几张还要看本轮剩余名额：`CHAT_MAX_IMAGES - 本轮图数`，
+ * 这里与 CHAT_MAX_IMAGES 同量级即可 —— 超过总上限的候选本来也会被裁掉）。
+ */
+export const EARLIER_IMAGE_MAX = 8;
 
 /** 从对象存储读字节（集群内地址）。超过 maxBytes 返回 null，不读进内存。 */
 export interface UploadReader {
@@ -113,9 +121,12 @@ export interface ResolveChatAttachmentsInput {
   /** 本会话之前消息里的 uploadIds（新的在前）；只取其中的文档，图片不重发。 */
   earlierUploadIds?: string[];
   /**
-   * 2026-12：当前这条消息**没有**图片时，从历史里重新附上的图片 uploadId（最多 EARLIER_IMAGE_MAX 张）。
-   * 走同一套签名 / 大小限制 / 归属校验；只在 currentUploadIds 里一张图都没有时生效。
-   * 不传 / 空数组 = 不重发历史图片（旧调用方行为不变）。
+   * 2026-12 多轮图片上下文：前面消息里的图片 uploadId（**由近到远**，来自
+   * `readEarlierImageUploadIds`，最多 EARLIER_IMAGE_MAX 个候选）。
+   *
+   * 本轮新图优先占 `CHAT_MAX_IMAGES` 张名额，剩下的名额从这些候选里依次补上；
+   * 与本轮重复的 id 会被去掉，仍然走同一套归属校验 / MIME 白名单 / 签名逻辑。
+   * 不传 / 空数组 = 不附历史图片（旧调用方行为不变）。
    */
   earlierImageUploadIds?: string[];
   /** 只用来记「解析了几张」的统计，不记 URL / 文件名。 */
@@ -129,6 +140,11 @@ export interface ChatAttachments {
   note: string | null;
   /** 实际提供的图片张数。 */
   imageCount: number;
+  /**
+   * 2026-12 多轮图片上下文：其中来自**前面消息**的张数（只用于日志 / 测试，不进模型）。
+   * images 的顺序：历史图在前（第 1~K 张），本轮新图在后（第 K+1~N 张）。
+   */
+  earlierImageCount: number;
   /** 没提供内容的附件数（非图片 / 格式不支持 / 签名失败 / 无对象存储）。 */
   skippedCount: number;
   /** 转成文字给模型的文件数（含之前消息里的）。 */
@@ -137,7 +153,7 @@ export interface ChatAttachments {
   files: Array<{ filename: string; fileData: string }>;
 }
 
-const EMPTY: ChatAttachments = { images: [], note: null, imageCount: 0, skippedCount: 0, documentCount: 0, files: [] };
+const EMPTY: ChatAttachments = { images: [], note: null, imageCount: 0, earlierImageCount: 0, skippedCount: 0, documentCount: 0, files: [] };
 
 const shortName = (name: string): string => {
   const chars = Array.from(name);
@@ -155,10 +171,10 @@ const shortName = (name: string): string => {
 export async function resolveChatAttachments(input: ResolveChatAttachmentsInput): Promise<ChatAttachments> {
   const ids = [...new Set(input.uploadIds.map((id) => id.trim()).filter(Boolean))];
   const earlierIds = [...new Set((input.earlierUploadIds ?? []).map((id) => id.trim()).filter((id) => id && !ids.includes(id)))];
-  // 2026-12：历史消息里的图片（用户上一条传了作业照片，这一条说「直接写答案」）。
-  // 只在**当前消息自己一张图都没有**时重发；当前带了图就只用当前的，不重复占 token。
-  const earlierImageIds = [...new Set((input.earlierImageUploadIds ?? []).map((id) => id.trim()).filter((id) => id && !ids.includes(id)))]
-    .slice(0, EARLIER_IMAGE_MAX);
+  // 2026-12 多轮图片上下文：前面消息里的候选 uploadIds（由近到远）。**不论本轮有没有图**都要合并进来，
+  // 否则「第 1 轮发要求图、第 2 轮发模板图」时模型看不到第 1 轮那张（线上就是这么丢上下文的）。
+  // 这里先不按 EARLIER_IMAGE_MAX 截断：窗口里可能混有 PDF/Word 文档，必须先过滤出 isChatImage 再截断。
+  const earlierImageIds = [...new Set((input.earlierImageUploadIds ?? []).map((id) => id.trim()).filter((id) => id && !ids.includes(id)))];
   if (ids.length === 0 && earlierIds.length === 0 && earlierImageIds.length === 0) return EMPTY;
 
   const { uploads } = input;
@@ -173,6 +189,7 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
         ? `（这条消息附带了 ${ids.length} 个附件，但图片内容暂时无法读取；请只根据文字回答，**不要**声称看到了图片或文件内容。）`
         : null,
       imageCount: 0,
+      earlierImageCount: 0,
       skippedCount: ids.length,
       documentCount: 0,
       files: [],
@@ -186,6 +203,8 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
   const owned = ids.map((id) => byId.get(id)).filter((record): record is UploadRecord => record !== undefined);
 
   const images: string[] = [];
+  /** 本轮图片的文件名（按 images 的顺序，只用于 note 里的「第 K+1~N 张」说明）。 */
+  const imageNames: string[] = [];
   const nonImages: string[] = [];
   const documents: UploadRecord[] = [];
   const unsupportedImages: string[] = [];
@@ -209,27 +228,33 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
       // 与消息气泡一样用 inline + 登记的类型；1 小时有效期足够一个回合。
       // 【重要】URL 不能进日志、不能进消息库。
       images.push(await uploads.signer.getUrl(record.objectKey, 'inline', record.name, record.contentType));
+      imageNames.push(shortName(record.name));
     } catch {
       signFailed += 1;
     }
   }
 
-  // 2026-12：当前消息没有图时，把历史里最近一条带图片的消息重新附上。
-  // 复用同一条签名通路（inline + 登记类型），所以权限校验与大小限制与当前消息完全一致：
+  // 2026-12 多轮图片上下文：本轮新图优先，剩余名额（CHAT_MAX_IMAGES - 本轮图数）按**由近到远**
+  // 补历史图片。复用同一条签名通路（inline + 登记类型），所以权限校验 / 大小限制与当前消息完全一致：
   // store.list 已经按 userId 过滤（别人的 id 不会出现），签名失败只计数不报错。
+  const earlierCandidates = earlierImageIds
+    .map((id) => allRecords.find((record) => record.id === id))
+    .filter((record): record is UploadRecord => record !== undefined && isChatImage(record.contentType));
+  const earlierBudget = Math.min(EARLIER_IMAGE_MAX, Math.max(0, CHAT_MAX_IMAGES - images.length));
+  const earlierToAttach = earlierCandidates.slice(0, earlierBudget);
   const earlierImages: string[] = [];
+  const earlierNames: string[] = [];
   let earlierImageSignFailed = 0;
-  if (images.length === 0 && earlierImageIds.length > 0) {
-    for (const id of earlierImageIds) {
-      const record = allRecords.find((r) => r.id === id);
-      if (!record || !isChatImage(record.contentType)) continue;
-      try {
-        earlierImages.push(await uploads.signer.getUrl(record.objectKey, 'inline', record.name, record.contentType));
-      } catch {
-        earlierImageSignFailed += 1;
-      }
+  for (const record of earlierToAttach) {
+    try {
+      earlierImages.push(await uploads.signer.getUrl(record.objectKey, 'inline', record.name, record.contentType));
+      earlierNames.push(shortName(record.name));
+    } catch {
+      earlierImageSignFailed += 1;
     }
   }
+  // 名额不够而没提供的历史图片：在 note 里说清楚「省略了更早的」，不静默截断。
+  const earlierImagesOmitted = Math.max(0, earlierCandidates.length - earlierToAttach.length);
 
   // 3.7.0：文档转文字。本条消息的在前，之前消息里的在后（只取文档，最多 CHAT_EARLIER_FILES_MAX 个）。
   const earlierDocs = uploads.reader
@@ -295,21 +320,39 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
     );
   }
   if (signFailed > 0) notes.push(`（有 ${signFailed} 张图片读取失败，没有提供给你；请按现有信息回答，不要编造图里的内容。）`);
-  if (truncated > 0) notes.push(`（图片超过单条消息上限 ${CHAT_MAX_IMAGES} 张，这次只提供了前 ${images.length} 张。）`);
-  // 2026-12：这些图来自**前面的消息**——必须是清告诉模型，否则它会把图当成用户刚发的新图，
+  if (truncated > 0 || earlierImagesOmitted > 0) {
+    const parts: string[] = [];
+    if (truncated > 0) parts.push(`本轮图片超过单条消息上限 ${CHAT_MAX_IMAGES} 张，只提供了前 ${images.length} 张`);
+    if (earlierImagesOmitted > 0) {
+      parts.push(`前面消息里还有 ${earlierImagesOmitted} 张更早的图片没附上（总上限 ${CHAT_MAX_IMAGES} 张，本轮新图优先）`);
+    }
+    notes.push(`（${parts.join('；')}，需要哪张可以说一声。）`);
+  }
+  // 2026-12 多轮图片上下文：把「哪张是前面发的、哪张是刚发的」按顺序写清楚，否则模型会张冠李戴，
   // 或者反过来又说「没看到图」（线上就是这么回「图片没有传上来」的）。
-  if (earlierImages.length > 0) {
+  if (earlierImages.length > 0 && images.length > 0) {
+    const historyRange = earlierImages.length === 1 ? '1' : `1~${earlierImages.length}`;
+    const currentRange = earlierImages.length + 1 === earlierImages.length + images.length
+      ? `${earlierImages.length + 1}`
+      : `${earlierImages.length + 1}~${earlierImages.length + images.length}`;
+    notes.push(
+      `（附图共 ${earlierImages.length + images.length} 张：第 ${historyRange} 张为前文消息上传的历史图片（${earlierNames.join('、')}），` +
+        `第 ${currentRange} 张为本轮新上传的图片（${imageNames.join('、')}）。` +
+        '历史图片是用户更早发的、不是这一条新发的：先按历史图片里的要求 / 素材，再结合本轮新图回答。' +
+        '**不要**说「图片没传上来 / 看不到图片」，也不要把图转成文件。）',
+    );
+  } else if (earlierImages.length > 0) {
     notes.push(
       `（附带的 ${earlierImages.length} 张图片来自前面消息（用户更早发的那几条），不是这一条新发的；` +
-        '它们已经附在本条消息里了，直接看就行。**不要**说「图片没传上来 / 看不到图片」，也不要把图转成文件。',
+        '它们已经附在本条消息里了，直接看就行。**不要**说「图片没传上来 / 看不到图片」，也不要把图转成文件。）',
     );
   }
   if (earlierImageSignFailed > 0) {
     notes.push(`（前面消息里有 ${earlierImageSignFailed} 张图片这次没能重新加载；请按现有信息回答，不要编造图里的内容。）`);
   }
 
-  // 图片顺序：当前消息的在前（保持与原消息一致），历史重新附上的在后。
-  const allImages = [...images, ...earlierImages];
+  // 图片顺序与 note 里的编号一致：历史图在前（第 1~K 张），本轮新图在后（第 K+1~N 张）。
+  const allImages = [...earlierImages, ...images];
   const skippedCount = owned.length - images.length - docsFromThisMessage + (ids.length - owned.length);
   input.log?.info(
     {
@@ -317,6 +360,8 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
       requested: ids.length,
       images: allImages.length,
       earlierImages: earlierImages.length,
+      earlierImagesOmitted,
+      earlierImageCount: earlierImages.length,
       documents: documentCount,
       pdfFiles: files.length,
       skipped: skippedCount,
@@ -330,6 +375,7 @@ export async function resolveChatAttachments(input: ResolveChatAttachmentsInput)
     images: allImages,
     note: notes.length > 0 ? notes.join('\n') : null,
     imageCount: allImages.length,
+    earlierImageCount: earlierImages.length,
     skippedCount,
     documentCount,
     files,

@@ -202,7 +202,7 @@ describe('executeTurn：历史消息里的图片接力（2026-12）', () => {
     await fakeLlm.close();
   });
 
-  it('当前消息自己带了图 → 不再把历史图片也附上（只一张）', async () => {
+  it('当前消息自己带了图 → 历史图也一起附上，本轮图在后（不再丢掉前面的图）', async () => {
     const { out, fakeLlm } = await runWith({
       job: { text: '这张呢', uploadIds: ['now'] },
       messageRows: [
@@ -213,12 +213,25 @@ describe('executeTurn：历史消息里的图片接力（2026-12）', () => {
         uploadRecord({ id: 'hw', name: '作业.png', objectKey: 'hw/hw.png' }),
         uploadRecord({ id: 'now', name: '现在.png', objectKey: 'now/now.png' }),
       ],
+      // 这个用例要看「哪张是哪张」，所以签名器把 objectKey 嵌进 URL
+      signer: { getUrl: async (objectKey) => `https://files.example.test/uploads/${objectKey}?X-Amz-Signature=abc` },
     });
     expect(out.status, out.error ?? 'no error').toBe('done');
     const last = fakeLlm.requests.at(-1)!.messages.at(-1)!;
     expect(Array.isArray(last.content)).toBe(true);
-    const images = (last.content as Array<{ type: string }>).filter((part) => part.type === 'image_url');
-    expect(images).toHaveLength(1);
+    const parts = last.content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    const images = parts.filter((part) => part.type === 'image_url');
+    expect(images).toHaveLength(2);
+    // 第 1 张是历史图（hw），第 2 张是本轮图（now）：note 里写明「第 1 张为前文消息…第 2 张为本轮」
+    expect(images[0]!.image_url!.url).toContain('/hw/hw.png');
+    expect(images[1]!.image_url!.url).toContain('/now/now.png');
+    const text = parts.find((part) => part.type === 'text')!;
+    expect(text.text).toContain('附图共 2 张');
+    expect(text.text).toContain('第 1 张为前文消息上传的历史图片（作业.png）');
+    expect(text.text).toContain('第 2 张为本轮新上传的图片（现在.png）');
+    // 历史消息数组里不能出现图片（保护 Prompt Cache 前缀）
+    const history = fakeLlm.requests.at(-1)!.messages.slice(0, -1);
+    expect(JSON.stringify(history)).not.toContain('image_url');
     await fakeLlm.close();
   });
 

@@ -126,6 +126,7 @@ describe('resolveChatAttachments：上限与失败降级', () => {
       images: [],
       note: expect.stringContaining('暂时无法读取'),
       imageCount: 0,
+      earlierImageCount: 0,
       skippedCount: 1,
       documentCount: 0,
       files: [],
@@ -146,6 +147,7 @@ describe('resolveChatAttachments：上限与失败降级', () => {
       images: [],
       note: null,
       imageCount: 0,
+      earlierImageCount: 0,
       skippedCount: 0,
       documentCount: 0,
       files: [],
@@ -291,11 +293,11 @@ describe('resolveChatAttachments：PDF 原文件直接发给模型（3.9.0）', 
   });
 });
 
-describe('2026-12：当前消息没带图时，重新附上历史里最近一条带图的图', () => {
+describe('2026-12 多轮图片上下文：本轮新图优先，剩余名额按由近到远补历史图', () => {
   const deps = () => fakeDeps([
-    record({ id: 'p1', name: '作业1.png', objectKey: 'p1/1.png' }),
-    record({ id: 'p2', name: '作业2.png', objectKey: 'p2/2.png' }),
-    record({ id: 'now', name: 'now.png', objectKey: 'now/n.png' }),
+    record({ id: 'p1', name: '要求图.png', objectKey: 'p1/1.png' }),
+    record({ id: 'p2', name: '配色参考.png', objectKey: 'p2/2.png' }),
+    record({ id: 'now', name: '模板图.png', objectKey: 'now/n.png' }),
   ]);
 
   it('历史里有图 + 当前无图 → 会把历史图片附上，并在说明里标清楚来自前面的消息', async () => {
@@ -305,36 +307,71 @@ describe('2026-12：当前消息没带图时，重新附上历史里最近一条
     });
     expect(out.images).toHaveLength(2);
     expect(out.imageCount).toBe(2);
+    expect(out.earlierImageCount).toBe(2);
     expect(getUrl).toHaveBeenCalledTimes(2);
     expect(out.note).toContain('来自前面消息');
     expect(out.note).toContain('不要');
     expect(out.note).toContain('图片没传上来');
   });
 
-  it('当前消息自己带了图 → 不附历史图片（不重复占 token）', async () => {
+  it('本轮有图 + 历史有图 → 两张都附上（历史在前、本轮在后），note 标清出处与顺序', async () => {
     const { deps: d, getUrl } = deps();
     const out = await resolveChatAttachments({
-      uploads: d, userId: 7, uploadIds: ['now'], earlierImageUploadIds: ['p1', 'p2'],
+      uploads: d, userId: 7, uploadIds: ['now'], earlierImageUploadIds: ['p1'],
     });
-    expect(out.imageCount).toBe(1);
-    expect(out.images).toHaveLength(1);
-    expect(getUrl).toHaveBeenCalledTimes(1);
-    expect(getUrl).toHaveBeenCalledWith('now/n.png', 'inline', 'now.png', 'image/png');
-    // 只用当前的，说明里不会出现「来自前面消息」
-    expect(out.note ?? '').not.toContain('来自前面消息');
+    // 最终顺序：历史在前（p1）、本轮在后（now），与 note 里的编号一致（签名时本轮先签）
+    expect(out.imageCount).toBe(2);
+    expect(out.earlierImageCount).toBe(1);
+    expect(out.images[0]).toContain('/p1/1.png');
+    expect(out.images[1]).toContain('/now/n.png');
+    expect(getUrl.mock.calls.map((call) => call[0]).sort()).toEqual(['now/n.png', 'p1/1.png']);
+    expect(out.note).toContain('附图共 2 张');
+    expect(out.note).toContain('第 1 张为前文消息上传的历史图片（要求图.png）');
+    expect(out.note).toContain('第 2 张为本轮新上传的图片（模板图.png）');
+    // 不再出现旧的「只用当前的」措辞
+    expect(out.note).not.toContain('来自前面消息');
   });
 
-  it('历史图片最多附 EARLIER_IMAGE_MAX 张（超过的丢掉）', async () => {
-    const many = Array.from({ length: 8 }, (_, i) => `h${i}`);
-    const { deps: d } = fakeDeps(many.map((id) => record({ id, name: `${id}.png`, objectKey: `${id}/${id}.png` })));
+  it('本轮 6 张 + 历史 4 张 → 保留本轮 6 张 + 历史最新 2 张，并明确提示省略了更早的图', async () => {
+    const records = [
+      ...Array.from({ length: 4 }, (_, i) => record({ id: `h${i}`, name: `历史${i}.png`, objectKey: `h${i}/${i}.png` })),
+      ...Array.from({ length: 6 }, (_, i) => record({ id: `n${i}`, name: `本轮${i}.png`, objectKey: `n${i}/${i}.png` })),
+    ];
+    const { deps: d } = fakeDeps(records);
     const out = await resolveChatAttachments({
-      uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: many,
+      uploads: d,
+      userId: 7,
+      uploadIds: ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'],
+      earlierImageUploadIds: ['h0', 'h1', 'h2', 'h3'],
     });
-    expect(out.imageCount).toBe(EARLIER_IMAGE_MAX);
-    expect(EARLIER_IMAGE_MAX).toBe(4);
+    expect(CHAT_MAX_IMAGES).toBe(8);
+    expect(out.imageCount).toBe(8);
+    expect(out.earlierImageCount).toBe(2);
+    // 历史图取「最近的」两张（由近到远的前两个）：URL 形状 https://…/uploads/<id>/<file>?sig=…
+    expect(out.images.slice(0, 2).map((url) => url.split('/')[4])).toEqual(['h0', 'h1']);
+    expect(out.images.slice(2)).toHaveLength(6);
+    expect(out.note).toContain('附图共 8 张');
+    expect(out.note).toContain('前面消息里还有 2 张更早的图片没附上');
+    expect(out.note).toContain(`总上限 ${CHAT_MAX_IMAGES} 张`);
   });
 
-  it('历史 id 里混着别人的 / 不存在的 / 非图片的 → 静默跳过', async () => {
+  it('本轮已满 8 张 → 不补历史图，并说明历史图没附上', async () => {
+    const records = [
+      record({ id: 'h1', name: '历史.png', objectKey: 'h1/1.png' }),
+      ...Array.from({ length: 8 }, (_, i) => record({ id: `n${i}`, name: `本轮${i}.png`, objectKey: `n${i}/${i}.png` })),
+    ];
+    const { deps: d, getUrl } = fakeDeps(records);
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'], earlierImageUploadIds: ['h1'],
+    });
+    expect(out.imageCount).toBe(CHAT_MAX_IMAGES);
+    expect(out.earlierImageCount).toBe(0);
+    expect(getUrl).toHaveBeenCalledTimes(CHAT_MAX_IMAGES);
+    expect(out.images.every((url) => url.includes('/n'))).toBe(true);
+    expect(out.note).toContain('前面消息里还有 1 张更早的图片没附上');
+  });
+
+  it('历史 id 里混着别人的 / 不存在的 / 非图片的 → 静默跳过，不占名额', async () => {
     const { deps: d } = fakeDeps([
       record({ id: 'ok', name: 'ok.png', objectKey: 'ok/ok.png' }),
       record({ id: 'foreign', userId: 9, name: 'f.png', objectKey: 'f/f.png' }),
@@ -345,6 +382,20 @@ describe('2026-12：当前消息没带图时，重新附上历史里最近一条
     });
     expect(out.imageCount).toBe(1);
     expect(out.images).toHaveLength(1);
+    // 没提供的历史图不算「被名额挤掉」，不该说省略
+    expect(out.note ?? '').not.toContain('没附上');
+  });
+
+  it('历史里重复的 id 只算一张（去重，不重复占名额）', async () => {
+    const { deps: d } = fakeDeps([
+      record({ id: 'p1', name: 'p1.png', objectKey: 'p1/1.png' }),
+      record({ id: 'now', name: 'now.png', objectKey: 'now/n.png' }),
+    ]);
+    const out = await resolveChatAttachments({
+      uploads: d, userId: 7, uploadIds: ['now', 'now'], earlierImageUploadIds: ['p1', 'p1', 'now'],
+    });
+    expect(out.imageCount).toBe(2);
+    expect(out.earlierImageCount).toBe(1);
   });
 
   it('当前消息与历史都不带图 → 仍然返回空（不凭空造消息）', async () => {
@@ -352,6 +403,7 @@ describe('2026-12：当前消息没带图时，重新附上历史里最近一条
     const out = await resolveChatAttachments({ uploads: d, userId: 7, uploadIds: [], earlierImageUploadIds: [] });
     expect(out.images).toEqual([]);
     expect(out.note).toBeNull();
+    expect(out.earlierImageCount).toBe(0);
     expect(list).not.toHaveBeenCalled();
   });
 });

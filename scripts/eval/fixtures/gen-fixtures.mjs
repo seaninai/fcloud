@@ -274,7 +274,7 @@ function escapeXml(text) {
 // ---------- 落盘 ----------
 
 /**
- * 生成题库要用的三个 fixture（已存在时**覆盖**，保证内容与生成器一致）。
+ * 生成题库要用的 fixture（已存在时**覆盖**，保证内容与生成器一致）。
  * 返回绝对路径清单，供 cases.json 的 attachments 使用。
  */
 export async function generateFixtures(dir = FIXTURES_DIR) {
@@ -286,6 +286,9 @@ export async function generateFixtures(dir = FIXTURES_DIR) {
       90 + Math.round(x * 4),
       40 + Math.round(y * 2),
     ]),
+    // 2026-12 多轮连续传图用：左半青（#0F766E）、右半紫（#7C3AED）的双色图。
+    // 两张图颜色完全不同，模型必须同时看两张才能答对「结合两张图的颜色」。
+    'sample-accent.png': makePng(32, 32, (x) => (x < 16 ? [15, 118, 110] : [124, 58, 237])),
     'sample-report.docx': makeDocx(),
     'sample-sheet.xlsx': makeXlsx(),
   };

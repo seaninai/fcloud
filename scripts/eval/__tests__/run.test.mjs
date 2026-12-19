@@ -158,20 +158,25 @@ describe('loadCases：题库过滤', () => {
     await expect(loadCases('all', bad)).rejects.toThrow(/缺 id \/ prompt \/ category/);
   });
 
-  it('真实题库有 12 题、覆盖 8 个 category、附件都在 fixtures 里', async () => {
+  it('真实题库有 13 题、覆盖 8 个 category、附件都在 fixtures 里', async () => {
     const real = await loadCases('all');
-    expect(real).toHaveLength(12);
+    expect(real).toHaveLength(13);
     const categories = new Set(real.map((item) => item.category));
     expect([...categories].sort()).toEqual(
       ['chat-answer', 'docx', 'game', 'image-followup', 'pptx', 'report-chart', 'web', 'xlsx'].sort(),
     );
     for (const item of real) {
-      for (const name of item.attachments ?? []) {
+      for (const name of [...(item.attachments ?? []), ...(item.followUpAttachments ?? [])]) {
         await expect(readFile(join(import.meta.dirname, '..', 'fixtures', name))).resolves.toBeDefined();
       }
     }
     // 反例必须至少有一条：期望不建任务
     expect(real.filter((item) => item.expect?.mustBuild === false).length).toBeGreaterThanOrEqual(2);
+    // 2026-12 多轮连续传图：追问也带附件，且这一步不该建任务
+    const multi = real.find((item) => item.id === 'multi-turn-images-combine');
+    expect(multi?.category).toBe('image-followup');
+    expect(multi?.followUpAttachments).toEqual(['sample-accent.png']);
+    expect(multi?.expect?.mustBuild).toBe(false);
   });
 });
 
@@ -278,6 +283,45 @@ describe('runEval：整轮流程（假服务器）', () => {
     expect(new Set(server.calls.messages.map((message) => message.conversationId)).size).toBe(1);
     expect(result.runs[0].taskIds).toHaveLength(2);
     expect(result.runs[0].build).toBe(true);
+  });
+
+  it('followUpAttachments：追问也上传附件并把 uploadId 放进第二条消息（多轮连续传图）', async () => {
+    server = await startFakeApi([{ build: false, reply: '主色是橙色。' }, { build: false, reply: '配色叫青橙对比。' }]);
+    const casesPath = await writeCases([{
+      ...CHAT_CASE,
+      id: 'multi-turn-images-combine',
+      category: 'image-followup',
+      attachments: ['sample-image.png'],
+      followUp: '再传一张强调色',
+      followUpAttachments: ['sample-accent.png'],
+      expect: { mustBuild: false, keywords: [] },
+    }]);
+    const out = join(dir, 'follow-att.json');
+    const { result } = await runEval(
+      parseArgs(['--base', server.origin, '--out', out]),
+      { log: collectingLog(), casesPath, client: clientFor(server) },
+    );
+    // 两张图各上传一次，且分别落在两条消息上（不能把追问的图塞进第一条）
+    expect(server.calls.uploads.map((upload) => upload.filename)).toEqual(['sample-image.png', 'sample-accent.png']);
+    expect(server.calls.messages[0].uploadIds).toHaveLength(1);
+    expect(server.calls.messages[1].uploadIds).toHaveLength(1);
+    expect(server.calls.messages[1].uploadIds[0]).not.toBe(server.calls.messages[0].uploadIds[0]);
+    expect(server.calls.messages[1].text).toBe('再传一张强调色');
+    // 第二轮回复进了 reply（append 后两段都在）
+    expect(result.runs[0].reply).toContain('青橙对比');
+    expect(result.runs[0].build).toBe(false);
+  });
+
+  it('followUp 不带附件时消息体里没有 uploadIds（旧行为不变）', async () => {
+    server = await startFakeApi([{ build: true, status: 'done' }, { build: true, status: 'done' }]);
+    const casesPath = await writeCases([{ ...SITE_CASE, followUp: '换个配色' }]);
+    const out = join(dir, 'follow-noatt.json');
+    await runEval(
+      parseArgs(['--base', server.origin, '--out', out]),
+      { log: collectingLog(), casesPath, client: clientFor(server) },
+    );
+    expect(server.calls.messages[1]).not.toHaveProperty('uploadIds');
+    expect(server.calls.uploads).toHaveLength(0);
   });
 
   it('--auto-continue：失败后补一次「继续」并记次数', async () => {
