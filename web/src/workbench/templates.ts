@@ -11,7 +11,7 @@
 import { styleSpec, type StyleId } from './styles.js';
 import { PROMPTS_EN } from './templates-en.js';
 
-export type TemplateKind = 'site' | 'slides' | 'video' | 'docx' | 'xlsx';
+export type TemplateKind = 'site' | 'game' | 'slides' | 'video' | 'docx' | 'xlsx';
 
 export interface Template {
   id: string;
@@ -45,6 +45,11 @@ export const KIND_META: Record<TemplateKind, {
   site: {
     label: '网页', action: '做网页', hint: '能直接访问的网站', ready: true,
     labelEn: 'Web', actionEn: 'Make a site', hintEn: 'A site you can visit',
+  },
+  // 3.24.2：小游戏单独一个分类（与「网页」分开）；后端任务类型仍是 site，只是模板分栏不同。
+  game: {
+    label: '小游戏', action: '做小游戏', hint: '能直接玩的网页游戏', ready: true,
+    labelEn: 'Games', actionEn: 'Make a game', hintEn: 'A browser game you can play',
   },
   slides: {
     label: 'PPT', action: '做 PPT', hint: '可下载的 .pptx（同时生成 PDF）', ready: true,
@@ -115,7 +120,7 @@ const COMMON_GAME = `
 export const TEMPLATES: Template[] = [
   // ---- 3.21 网页游戏（fcloud 自己做的成品当演示；玩法是社区里 AI 最常做的几类，设计全部原创） ----
   {
-    id: 'game-sky-courier', kind: 'site', name: '云海信使', desc: '3D 飞行：黄昏云海里开纸飞机穿圆环、躲浮空岛', nameEn: 'Cloud Courier', descEn: '3D flight: steer a paper plane through rings among floating islands at dusk',
+    id: 'game-sky-courier', kind: 'game', name: '云海信使', desc: '3D 飞行：黄昏云海里开纸飞机穿圆环、躲浮空岛', nameEn: 'Cloud Courier', descEn: '3D flight: steer a paper plane through rings among floating islands at dusk',
     palette: ['#2a1838', '#f08a4b', '#ffd27a', '#fff4e6'], layout: 'hero', image: '/templates/game-sky-courier.webp',
     demoUrl: '/templates/game-sky-courier/',
     prompt: `帮我做一个 3D 飞行网页游戏《[游戏名，例如 云海信使]》。
@@ -129,7 +134,7 @@ export const TEMPLATES: Template[] = [
 视觉：用 three.js（npm 安装打包），暖橙到深紫的黄昏天空渐变、体积感的云层（多层半透明平面或粒子即可）、雾效让远处岛屿变淡；飞机后面有一条渐隐的拖尾。整体低多边形 + 柔和光照，帧率优先，在普通笔记本上保持 60fps（控制面数，岛屿合并几何体）。${COMMON_GAME}`,
   },
   {
-    id: 'game-neon-survivor', kind: 'site', name: '霓虹幸存者', desc: '割草生存：自动攻击、升级三选一、同屏数百个怪', nameEn: 'Neon Survivor', descEn: 'Survivor-like: auto-attacks, pick-one-of-three upgrades, hundreds of enemies',
+    id: 'game-neon-survivor', kind: 'game', name: '霓虹幸存者', desc: '割草生存：自动攻击、升级三选一、同屏数百个怪', nameEn: 'Neon Survivor', descEn: 'Survivor-like: auto-attacks, pick-one-of-three upgrades, hundreds of enemies',
     palette: ['#070a14', '#0f1830', '#2ef2e0', '#ff4fd8'], layout: 'grid', image: '/templates/game-neon-survivor.webp',
     demoUrl: '/templates/game-neon-survivor/',
     prompt: `帮我做一个俯视角割草生存网页游戏《[游戏名，例如 霓虹幸存者]》。
@@ -144,7 +149,7 @@ export const TEMPLATES: Template[] = [
 视觉：Canvas 2D，深蓝黑地面上的霓虹网格，角色与敌人用发光的几何形状（描边 + shadowBlur 辉光），子弹有拖尾，击杀时迸出粒子；镜头跟随玩家，地图无限平铺。${COMMON_GAME}`,
   },
   {
-    id: 'game-star-defense', kind: 'site', name: '星环防线', desc: '竖版射击：9 波编队、3 个多阶段 Boss、擦弹加分', nameEn: 'Star Ring Defense', descEn: 'Vertical shooter: 9 waves, 3 multi-phase bosses, graze scoring',
+    id: 'game-star-defense', kind: 'game', name: '星环防线', desc: '竖版射击：9 波编队、3 个多阶段 Boss、擦弹加分', nameEn: 'Star Ring Defense', descEn: 'Vertical shooter: 9 waves, 3 multi-phase bosses, graze scoring',
     palette: ['#05060f', '#141a3a', '#7c5cff', '#e8ecff'], layout: 'film', image: '/templates/game-star-defense.webp',
     demoUrl: '/templates/game-star-defense/',
     prompt: `帮我做一个竖版太空射击网页游戏《[游戏名，例如 星环防线]》。
@@ -159,7 +164,7 @@ export const TEMPLATES: Template[] = [
 视觉：Canvas 2D，深空背景三层视差星空 + 缓慢漂过的星云；战机与敌机用几何造型 + 发光描边，爆炸是粒子 + 冲击波圆环 + 轻微屏幕震动；Boss 出场时背景变暗、警告条滚动。${COMMON_GAME}`,
   },
   {
-    id: 'game-mushroom-td', kind: 'site', name: '蘑菇森林保卫战', desc: '塔防：4 种塔各 3 级、12 波、绘本画风', nameEn: 'Mushroom Forest Defense', descEn: 'Tower defense: 4 towers with 3 levels each, 12 waves, storybook art',
+    id: 'game-mushroom-td', kind: 'game', name: '蘑菇森林保卫战', desc: '塔防：4 种塔各 3 级、12 波、绘本画风', nameEn: 'Mushroom Forest Defense', descEn: 'Tower defense: 4 towers with 3 levels each, 12 waves, storybook art',
     palette: ['#cfe3a6', '#f6efd9', '#d9773a', '#3b2a1f'], layout: 'split', image: '/templates/game-mushroom-td.webp',
     demoUrl: '/templates/game-mushroom-td/',
     prompt: `帮我做一个塔防网页游戏《[游戏名，例如 蘑菇森林保卫战]》。

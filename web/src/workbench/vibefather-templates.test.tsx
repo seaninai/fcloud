@@ -31,12 +31,17 @@ afterEach(cleanup);
 const byId = (id: string): Template => TEMPLATES.find((template) => template.id === id)!;
 
 describe('置顶的 VibeFather 免费模板', () => {
-  it('网页模板：先是 4 个网页游戏（3.21），紧接着就是这 8 个，顺序固定', () => {
-    const games = ['game-sky-courier', 'game-neon-survivor', 'game-star-defense', 'game-mushroom-td'];
+  it('网页分类：先是这 8 个 VibeFather 模板，顺序固定（3.24.2 起游戏已拆到独立分类）', () => {
     const ids = templatesOf('site').map((template) => template.id);
-    expect(ids.slice(0, games.length)).toEqual(games);
-    expect(ids.slice(games.length, games.length + IDS.length)).toEqual(IDS);
+    // 3.21 时 4 个网页游戏排在网页分类最前面；3.24.2 把它们拆到「小游戏」分类，
+    // 所以网页分类现在直接从这 8 个 VibeFather 模板开始。
+    expect(ids.slice(0, IDS.length)).toEqual(IDS);
     for (const id of IDS) expect(byId(id).kind).toBe('site');
+    // 游戏不再混在网页分类里
+    for (const id of ['game-sky-courier', 'game-neon-survivor', 'game-star-defense', 'game-mushroom-td']) {
+      expect(ids).not.toContain(id);
+      expect(byId(id).kind).toBe('game');
+    }
   });
 
   it('每个模板都有仓库里真实存在的预览图，且不是外链', () => {

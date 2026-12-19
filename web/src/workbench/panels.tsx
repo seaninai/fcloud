@@ -4,7 +4,7 @@ import { isOfficeTaskType, isTerminal, type AskOption } from '@fcloud/shared';
 import type { Conversation, MemorySource, ProgressEvent, Task, TaskResultFile, TaskStatus, TaskType, TurnToolEvent } from '@fcloud/shared';
 import {
   ArrowUp, Brain, Check, ChevronDown, CircleAlert, CircleCheck, CircleHelp, Clapperboard, Code, Copy, Download, Eye, EyeOff, ExternalLink, FileArchive, FileText,
-  FilePlus, FolderOpen, Globe, History, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
+  FilePlus, FolderOpen, Gamepad2, Globe, History, LayoutTemplate, Lightbulb, Maximize2, MoreHorizontal, Paperclip, PencilLine, Presentation, RotateCw, Search, ShieldCheck, Sheet, SquareTerminal, Trash2, Wrench, X,
 } from 'lucide-react';
 import { AttachmentStrip, MessageAttachments, type AttachmentSummary, type AttachmentView, type DraftAttachment } from './attachments.js';
 import { MAX_ATTACHMENTS, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES, contentTypeForFile, isImageType, uploadErrorKey, uploadFile } from '../upload.js';
@@ -1401,7 +1401,7 @@ export function EmptyState({ onPick }: { onPick: (kind: TemplateKind) => void })
 }
 
 export function KindIcon({ kind, size = 15 }: { kind: TemplateKind; size?: number }): React.JSX.Element {
-  const Icon = kind === 'site' ? Globe : kind === 'slides' ? Presentation : kind === 'video' ? Clapperboard : kind === 'docx' ? FileText : Sheet;
+  const Icon = kind === 'site' ? Globe : kind === 'game' ? Gamepad2 : kind === 'slides' ? Presentation : kind === 'video' ? Clapperboard : kind === 'docx' ? FileText : Sheet;
   return <Icon size={size} strokeWidth={1.7} aria-hidden />;
 }
 

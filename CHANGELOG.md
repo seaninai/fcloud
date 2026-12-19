@@ -14,6 +14,14 @@
   - Historical turns remain append-only plain text + constant attachment anchor (no images or dynamic presigned URLs in prefix) to preserve KV prefix caching; fixed `trimLastUserEntries` to strip current-turn user messages carrying the attachment anchor.
   - Added `multi-turn-images-combine` eval case with `followUpAttachments` support in `scripts/eval`.
 
+## 3.26.2 — 2026-12-19
+
+### 中文
+- **模板弹窗新增「小游戏」独立标签页**：将 4 个网页游戏模板（云海信使、霓虹幸存者、星环防线、蘑菇森林保卫战）从「网页」分栏中拆出，单独展示在「小游戏」标签页下（后端任务类型仍为 `site`）。
+
+### English
+- **Dedicated "Games" tab in the template picker**: separated the 4 browser game templates from the "Web" tab into their own "Games" tab (backend task type remains `site`).
+
 ## 3.26.1 — 2026-12-19
 
 ### 中文
