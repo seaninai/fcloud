@@ -54,7 +54,16 @@ spec:
 ---
 # 沙箱网络策略
 # 入站：全部禁止（worker 通过 k8s API exec，不走 Pod 网络）
-# 出站：只允许 DNS + 公网；禁止集群内网、宿主机、私有网段、云厂商元数据地址
+# 出站：只允许 DNS + 公网，公网**只放行 TCP 80 / 443**；禁止集群内网、宿主机、私有网段、云厂商元数据地址
+#
+# 为什么只开 80/443（与 k8s/02-sandbox-netpol.yaml 同一套理由，改一处要同步改另一处）：
+#   - 沙箱真正需要的只有 HTTP(S)：npm / pip / git clone（https）/ 抓网页；
+#   - 放开全部端口就等于允许沙箱被当成跳板：SSH 爆破（22）、发垃圾邮件（25 / 465 / 587）、
+#     RDP 爆破（3389）、扫库（3306 / 5432 / 6379 / 27017 …）、任意 UDP 出站（泛洪 / 反射放大）。
+#     这些流量从我们的出口 IP 发出去，被投诉 / 被拉黑的是我们自己；
+#   - 端口白名单在**内核网络层**生效（NetworkPolicy 编译成 iptables/nftables 规则），
+#     沙箱里写什么代码都发不出这些包；
+#   - 它防的是「沙箱被当跳板打别人」，不是防沙箱被打（80/443 本身就是被滥用最多的端口）。
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -90,6 +99,11 @@ spec:
               {{- range .Values.sandbox.egressDenyExtra }}
               - {{ . }}
               {{- end }}
+      # 只有 HTTP(S)。**不要**删掉这个 ports 段，也不要把 80/443 换成别的端口 ——
+      # 删掉就等于放开全部端口（SSH / SMTP / RDP / 数据库扫描全部可行）。
+      ports:
+        - { protocol: TCP, port: 80 }
+        - { protocol: TCP, port: 443 }
 ---
 # worker 的身份和权限：只能在沙箱命名空间里创建 / 查看 / 删除 Pod、在 Pod 里执行命令
 apiVersion: v1

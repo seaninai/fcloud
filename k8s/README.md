@@ -9,7 +9,7 @@
 |---|---|
 | `00-namespaces.yaml` | `fcloud`（应用）、`fcloud-sandbox`（沙箱，PSA restricted） |
 | `01-sandbox-quota.yaml` | 沙箱总配额 + 默认/最大资源 |
-| `02-sandbox-netpol.yaml` | 沙箱只能访问公网和 DNS |
+| `02-sandbox-netpol.yaml` | 沙箱只能访问 DNS 与公网（公网**只放行 TCP 80/443**，封死 SSH / SMTP / RDP / 数据库端口与任意 UDP） |
 | `03-worker-rbac.yaml` | worker 只能管理沙箱命名空间的 Pod |
 | `05-worker-alerts-rbac.yaml` | worker 告警只读 `fcloud` 命名空间的 mysql-backup Job / CronJob（最小权限） |
 | `10-mysql.yaml` / `11-redis.yaml` / `12-objstore.yaml` / `13-rabbitmq.yaml` | 数据服务 |
@@ -42,6 +42,25 @@ rm -f k8s/02-sandbox-netpol.yaml.bak     # 别把带真实 IP 的备份留在仓
 **为什么必须挡**：沙箱可以访问公网（npm / git），如果不挡住宿主机公网 IP，
 沙箱里的任意代码就能打到宿主机上的 nginx（暴露控制台入口）和 ssh（爆破）。
 私人网段已经在 `except` 里挡了，但公网 IP 只能由部署者填 —— 仓库里猜不出来。
+
+### 公网出站只放行 TCP 80 / 443
+
+挡住宿主机 IP 只能防「打自己」。另一半是防止沙箱被当成**跳板去打别人**，
+所以公网 egress 显式写了端口白名单：只放 `TCP 80` 与 `TCP 443`。
+
+- 沙箱真正需要的：npm / pip 下载、`git clone`（https）、抓网页 —— 全部是 HTTP(S)；
+- 被内核网络层封死的：SSH（22）、SMTP（25 / 465 / 587）、RDP（3389）、
+  数据库端口（3306 / 5432 / 6379 / 27017 …）以及**任意 UDP 出站**（UDP 泛洪 / 反射放大）。
+  这些没有一个是「做网页」需要的，但都能让我们的出口 IP 被投诉 / 拉黑；
+- 白名单在 NetworkPolicy 里编译成 iptables/nftables 规则，比在应用层拦命令可靠；
+- DNS（`UDP/TCP 53` 到 kube-dns）是单独一条规则，不受影响。
+
+它挡不住「通过 80/443 的定向流量攻击」—— 那本来也是被滥用最多的端口。
+这层的作用是**不给沙箱开新的攻击面**。
+
+> Helm 部署（`charts/fcloud`）有同一套规则（`templates/sandbox.yaml`）；
+> 两条路径的端口白名单都有单测守着（`worker/src/sandbox/netpol.test.ts`），
+> 改一处忘了另一处会红。
 
 **改完怎么确认**（应该只剩占位符，没有真实 IP）：
 
