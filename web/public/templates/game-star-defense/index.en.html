@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#04060f" />
+<title>Star Ring Defense</title>
+  <script type="module" crossorigin src="./assets/index-DCGfMkUn.en.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CWC1sFPP.css">
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="game" aria-label="Star Ring Defense game canvas"></canvas>
+
+    <!-- Top buttons -->
+    <div class="topbar" id="topbar">
+      <button class="icon-btn" id="btnMute" title="Mute toggle" aria-label="Mute toggle">
+        <span id="muteIcon">🔊</span>
+      </button>
+      <button class="icon-btn" id="btnPause" title="Pause" aria-label="Pause">❚❚</button>
+    </div>
+
+    <!-- Touch controls -->
+    <div class="touchbar">
+      <button class="round-btn" id="btnBomb" aria-label="Bomb">B</button>
+    </div>
+
+    <!-- Start screen -->
+    <section class="overlay" id="scrMenu">
+      <div class="panel">
+        <div class="kicker">STAR HALO DEFENSE</div>
+        <h1>Star Ring Defense</h1>
+        <p class="lead">Fly your fighter to defend the halo station against 9 waves of attackers — with a boss fight every 3 waves.</p>
+        <div class="controls">
+          <div class="ctrl-row"><span class="keys">WASD / ↑↓←→</span><span>Move · auto-fire</span></div>
+          <div class="ctrl-row"><span class="keys">Space</span><span>Screen-clearing bomb (2 charges)</span></div>
+          <div class="ctrl-row"><span class="keys">Shift</span><span>Precise movement (shows hitbox)</span></div>
+          <div class="ctrl-row"><span class="keys">Esc / P</span><span>Pause</span></div>
+          <div class="ctrl-row mobile"><span class="keys">Finger drag</span><span>Move the fighter · double-tap to bomb</span></div>
+        </div>
+        <p class="hint">Graze bullets for bonus points and a higher multiplier · P raises firepower · B refills bombs · S grants a shield</p>
+        <button class="cta" id="btnStart">Start Battle</button>
+        <p class="best">Best <b id="bestMenu">0</b></p>
+      </div>
+    </section>
+
+    <!-- Pause -->
+    <section class="overlay hidden" id="scrPause">
+      <div class="panel small">
+        <div class="kicker">PAUSED</div>
+        <h2>Paused</h2>
+        <div class="btn-row">
+          <button class="cta" id="btnResume">Resume</button>
+          <button class="ghost" id="btnRestartFromPause">Restart</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section class="overlay hidden" id="scrOver">
+      <div class="panel small">
+        <div class="kicker" id="overKicker">MISSION END</div>
+        <h2 id="overTitle">Defense Lost</h2>
+        <div class="stats">
+          <div class="stat"><span>Run score</span><b id="overScore">0</b></div>
+          <div class="stat"><span>Wave reached</span><b id="overWave">1 / 9</b></div>
+          <div class="stat"><span>Best</span><b id="overBest">0</b></div>
+        </div>
+        <button class="cta" id="btnAgain">Play Again</button>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>

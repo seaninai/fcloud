@@ -10,6 +10,8 @@ export const EN_DEMOS: ReadonlySet<string> = new Set([
   'firm-paper', 'hot-air-balloon-rides-website', 'perfume-product-page', 'portfolio-brutal',
   'saas-swiss', 'shop-swiss', 'snow-globe-toy', 'sushi-omakase-restaurant-website',
   'techno-club-night-event-page', 'y2k-chrome-fashion-drop-page',
+  // 3.24.2 的 4 个小游戏（game 分类）：英文版演示页与英文封面
+  'game-sky-courier', 'game-neon-survivor', 'game-star-defense', 'game-mushroom-td',
 ]);
 
 const idFromDemoPath = (path: string): string | null => path.match(/^\/templates\/([\w-]+)\/$/)?.[1] ?? null;

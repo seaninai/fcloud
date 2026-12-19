@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Cloud Courier</title>
+    <meta name="theme-color" content="#1a1024" />
+    <script type="module" crossorigin src="./assets/index-CLAx-9-j.en.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CEd0TqXK.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <!-- ===== HUD ===== -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-top">
+          <div class="panel score-panel">
+            <div class="label">Score</div>
+            <div id="score" class="value">0</div>
+          </div>
+
+          <div class="center-col">
+            <div class="panel time-panel">
+              <div id="time" class="value big">03:00</div>
+              <div id="timebar" class="timebar"><span id="timebarfill"></span></div>
+              <div id="combo" class="combo">×2</div>
+            </div>
+          </div>
+
+          <div class="panel right-panel">
+            <div id="hearts" class="hearts">
+              <span class="heart">♥</span><span class="heart">♥</span><span class="heart">♥</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="arrow" class="arrow">➤</div>
+
+        <div class="hud-bottom">
+          <div class="boost-wrap">
+            <div class="boost-label">Boost</div>
+            <div id="boostbar" class="boostbar"><span id="boostfill"></span></div>
+          </div>
+        </div>
+
+        <div id="toast" class="toast"></div>
+      </div>
+
+      <!-- ===== PERSISTENT TOP-RIGHT CONTROLS ===== -->
+      <div class="topright">
+        <button id="pausebtn" class="iconbtn hidden" aria-label="Pause" title="Pause (Esc)">⏸</button>
+        <button id="mute" class="iconbtn" aria-label="Mute toggle" title="Mute toggle">🔊</button>
+      </div>
+
+      <!-- ===== TOUCH CONTROLS ===== -->
+      <div id="touchui" class="touchui hidden">
+        <div id="stickzone" class="stickzone"></div>
+        <div id="stick" class="stick"><div id="knob" class="knob"></div></div>
+        <button id="boostbtn" class="boostbtn" aria-label="Boost">Boost<br /><small>HOLD</small></button>
+      </div>
+
+      <!-- ===== START ===== -->
+      <div id="start" class="overlay">
+        <div class="card">
+          <div class="kicker">DUSK · SEA OF CLOUDS · FLOATING ISLES</div>
+          <h1>Cloud Courier</h1>
+          <div class="sub">PAPER PLANE DELIVERY</div>
+          <p class="lead">Fly a paper plane through the dusk-lit clouds and deliver letters by passing through glowing rings — every ring adds time, and chaining rings multiplies your score.</p>
+          <div class="keys">
+            <div class="keyrow"><span class="kbd">W / S</span><span class="kbd">↑ / ↓</span> pitch</div>
+            <div class="keyrow"><span class="kbd">A / D</span><span class="kbd">← / →</span> steer (auto bank)</div>
+            <div class="keyrow"><span class="kbd">Space</span> boost (limited energy)</div>
+            <div class="keyrow"><span class="kbd">Esc / P</span> pause</div>
+            <div class="keyrow touchline"><span class="kbd">Drag left half</span> steer · <span class="kbd">Hold bottom-right</span> boost</div>
+          </div>
+          <p class="tip">3 hearts · 3 minutes per run · hitting an island or falling into the clouds costs a heart · Best: <b id="bestmenu">0</b></p>
+          <button id="startbtn" class="primary">Start Flying</button>
+        </div>
+      </div>
+
+      <!-- ===== PAUSE ===== -->
+      <div id="pause" class="overlay hidden">
+        <div class="card small">
+          <h2>Paused</h2>
+          <p class="lead">The clouds hold still. Ready to keep delivering?</p>
+          <div class="btnrow">
+            <button id="resume" class="primary">Resume</button>
+            <button id="restartpause" class="ghost">Restart</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== GAME OVER ===== -->
+      <div id="over" class="overlay hidden">
+        <div class="card small">
+          <h2>Delivery Ended</h2>
+          <div class="stats">
+            <div><span>Run score</span><b id="finalScore">0</b></div>
+            <div><span>Rings cleared</span><b id="finalRings">0</b></div>
+            <div><span>Best</span><b id="bestScore">0</b></div>
+          </div>
+          <div id="newRecord" class="record hidden">New record!</div>
+          <div class="btnrow">
+            <button id="again" class="primary">Play Again</button>
+            <button id="backmenu" class="ghost">Back to Menu</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="flash" class="flash"></div>
+    </div>
+  </body>
+</html>
