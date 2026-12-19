@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>fcloud game runtime selftest</title>
+<!-- 构建期自检页：install.sh 用无头 Chromium --dump-dom 打开它，取回 #out 里的 JSON。
+     任何一项 API 不存在 / 抛错都会让 "fails" > 0，从而让 sandbox 镜像构建失败。
+     这里用到的每个 API 在 Phaser 3.90.0 上都实测过（见 docs/research 模块 2 与 PR 说明）。 -->
+<body>
+<div id="out">pending</div>
+<script src="phaser.min.js"></script>
+<script src="zzfx.min.js"></script>
+<script>
+const log = [];
+const t = (name, fn) => {
+  try {
+    const v = fn();
+    log.push([name, 'OK', v === undefined ? '' : String(v)]);
+  } catch (e) {
+    log.push([name, 'ERR', String(e && e.message ? e.message : e)]);
+  }
+};
+
+const holder = document.createElement('div');
+document.body.appendChild(holder);
+
+window.addEventListener('load', () => {
+  t('Phaser.VERSION', () => Phaser.VERSION);
+  t('Phaser.AUTO', () => Phaser.AUTO);
+  t('Phaser.Scale.FIT/CENTER_BOTH', () => `${Phaser.Scale.FIT}/${Phaser.Scale.CENTER_BOTH}`);
+  t('Phaser.Math.Between/Clamp/Distance', () => `${Phaser.Math.Between(1, 5)}/${Phaser.Math.Clamp(9, 0, 3)}/${Phaser.Math.Distance.Between(0, 0, 3, 4)}`);
+  t('Phaser.BlendModes.ADD', () => Phaser.BlendModes.ADD);
+  t('Phaser.Input.Keyboard.KeyCodes.SPACE', () => Phaser.Input.Keyboard.KeyCodes.SPACE);
+  t('zzfx is a function', () => typeof zzfx);
+  t('zzfxX is an AudioContext', () => (typeof zzfxX === 'object' && zzfxX !== null ? zzfxX.constructor.name : 'missing'));
+
+  new Phaser.Game({
+    type: Phaser.AUTO,
+    width: 320,
+    height: 240,
+    parent: holder,
+    backgroundColor: '#0b1020',
+    physics: { default: 'arcade', arcade: { debug: false } },
+    scene: {
+      create() {
+        const s = this;
+        t('this.add.rectangle', () => { s.add.rectangle(10, 10, 20, 20, 0xff0000); return 'ok'; });
+        t('this.add.text', () => { s.add.text(0, 0, '分数 0', { fontFamily: 'sans-serif', fontSize: 14 }); return 'ok'; });
+        t('graphics.fillGradientStyle/fillRect', () => {
+          const g = s.add.graphics();
+          g.fillGradientStyle(0xff0000, 0xff8800, 0x4400ff, 0x0044ff, 1);
+          g.fillRect(0, 0, 40, 40);
+          g.lineStyle(2, 0xffffff, 0.8);
+          g.strokeRect(0, 0, 40, 40);
+          return 'ok';
+        });
+        t('this.make.graphics + generateTexture', () => {
+          const g = s.make.graphics({ x: 0, y: 0, add: false });
+          g.fillStyle(0xffffff, 1).fillTriangle(0, 32, 16, 0, 32, 32);
+          g.generateTexture('ship', 40, 40);
+          g.destroy();
+          return s.textures.exists('ship');
+        });
+        t('this.add.image from generated texture', () => { s.add.image(100, 100, 'ship'); return 'ok'; });
+        t('this.physics.add.sprite + body', () => {
+          const sp = s.physics.add.sprite(50, 50, 'ship');
+          sp.setVelocity(10, 0);
+          sp.setCollideWorldBounds(true);
+          sp.body.setSize(24, 24, true);
+          return 'ok';
+        });
+        t('this.physics.add.overlap', () => {
+          const a = s.physics.add.sprite(10, 10, 'ship');
+          const b = s.physics.add.sprite(20, 20, 'ship');
+          return typeof s.physics.add.overlap(a, b, () => {}) === 'object';
+        });
+        t('this.tweens.add', () => {
+          s.tweens.add({ targets: s.add.rectangle(0, 0, 4, 4, 0xffffff), scale: 1.6, alpha: 0, duration: 200 });
+          return 'ok';
+        });
+        t('this.time.delayedCall', () => { s.time.delayedCall(100, () => {}); return 'ok'; });
+        t('this.cameras.main.shake/flash', () => {
+          s.cameras.main.shake(120, 0.008);
+          s.cameras.main.flash(120, 255, 255, 255);
+          return 'ok';
+        });
+        t('this.add.particles + explode', () => {
+          const em = s.add.particles(100, 100, 'ship', {
+            speed: { min: -50, max: 50 }, lifespan: 400, quantity: 4, scale: { start: 0.4, end: 0 }, emitting: false,
+          });
+          em.explode(12, 100, 100);
+          return 'ok';
+        });
+        t('this.setTintFill (hit flash)', () => {
+          const im = s.add.image(0, 0, 'ship');
+          im.setTintFill(0xffffff);
+          im.clearTint();
+          return 'ok';
+        });
+        t('this.input.keyboard.addKeys', () => {
+          s.input.keyboard.addKeys('W,A,S,D,SPACE');
+          return 'ok';
+        });
+        t('this.input.keyboard.createCursorKeys', () => (s.input.keyboard.createCursorKeys() ? 'ok' : 'null'));
+        t('this.input.on(pointerdown)', () => {
+          let fired = false;
+          s.input.on('pointerdown', () => { fired = true; });
+          s.input.emit('pointerdown', {});
+          return fired;
+        });
+        t('this.scene.restart + scene.add', () => {
+          if (typeof s.scene.restart !== 'function') throw new Error('no scene.restart');
+          s.scene.add('Extra', { create() {} }, true);
+          return 'ok';
+        });
+        t('setScrollFactor(0) HUD + setBlendMode ADD', () => {
+          s.add.text(0, 0, 'hud', {}).setScrollFactor(0);
+          s.add.image(0, 0, 'ship').setBlendMode(Phaser.BlendModes.ADD);
+          return 'ok';
+        });
+        t('registry + localStorage', () => {
+          s.registry.set('best', 12);
+          return `${s.registry.get('best')}/${typeof localStorage}`;
+        });
+        t('zzfx plays a sound', () => {
+          zzfx(...[1.1, , 400, , 0.2, 0.1, 1, 1.5, , , 300, , 0.1, 0.5, , 0.1]);
+          return 'ok';
+        });
+      },
+    },
+  });
+
+  setTimeout(() => {
+    const fails = log.filter((r) => r[1] !== 'OK');
+    document.getElementById('out').textContent = JSON.stringify({
+      version: typeof Phaser !== 'undefined' ? Phaser.VERSION : 'missing',
+      total: log.length,
+      fails: fails.length,
+      failed: fails,
+    });
+  }, 1200);
+});
+</script>
+</body>

@@ -23,7 +23,7 @@ import type { SandboxDriver } from '@fcloud/shared';
 import { createSandboxTracked } from '../alerts/tracked-create.js';
 import { SandboxLostError } from '../sandbox/errors.js';
 import { runAgent, listArtifactFiles, type RunAgentResult } from '../agent/loop.js';
-import { systemPromptWithUserProfile } from '../agent/prompts.js';
+import { isGameTask, systemPromptWithUserProfile } from '../agent/prompts.js';
 import { loadTaskUserProfile } from '../agent/user-profile.js';
 import { attachSlidesPreviewPdf } from './slides-preview.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
@@ -1045,7 +1045,11 @@ export function createLifecycle(deps: LifecycleDeps) {
         return null;
       });
       // issue #82 第 5 条：任务开始时也注入同一段「关于这个用户」（只读，不在任务里写记忆）。
-      const systemPrompt = systemPromptWithUserProfile(task.type, userProfile);
+      // 网页游戏专项提示词（2026-12）：游戏模板与用户随口提的「做个 2048」都走 site 类型，
+      // 只在需求原文能判定为游戏时追加游戏段，普通网页一字不变（isGameTask 只看 task.prompt）。
+      const gameTask = task.type === 'site' && isGameTask(task.prompt);
+      const systemPrompt = systemPromptWithUserProfile(task.type, userProfile, { game: gameTask });
+      if (gameTask) logger.info(`任务 ${taskId} 判定为网页游戏，已追加游戏提示词段`);
 
       // issue #81：把上一轮的记忆交给 agent。
       //   notes   —— 从恢复出来的工作区里读 .fcloud/NOTES.md（传下去之后不再重读）

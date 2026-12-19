@@ -404,14 +404,66 @@ export const DATA_ANALYSIS_PROMPT = [
  * 追加在这里而不是逐个 const 里加，是为了让「每种类型都带笔记要求」由这一个出口保证，
  * 以后加新类型也不会漏。
  */
-export function systemPromptForTask(taskType: string): string {
+export function systemPromptForTask(taskType: string, opts: SystemPromptOptions = {}): string {
   const base =
     taskType === 'docx' ? DOCX_SYSTEM_PROMPT
     : taskType === 'xlsx' ? XLSX_SYSTEM_PROMPT
     : taskType === 'slides' ? SLIDES_SYSTEM_PROMPT
     : taskType === 'video' ? VIDEO_SYSTEM_PROMPT
     : SITE_SYSTEM_PROMPT;
-  return `${base}\n\n${LANGUAGE_RULE}\n\n${DATA_ANALYSIS_PROMPT}\n\n${notesInstructions()}`;
+  // 游戏段只追加在 site 上：游戏模板 / 用户随口提的「做个 2048」都走 site 类型，
+  // 而且只在调用方明确判定为游戏时才加（默认 false，普通网页一个字都不变）。
+  const game = opts.game === true && taskType === 'site' ? `\n\n${GAME_PROMPT_SECTION}` : '';
+  return `${base}${game}\n\n${LANGUAGE_RULE}\n\n${DATA_ANALYSIS_PROMPT}\n\n${notesInstructions()}`;
+}
+
+/** systemPromptForTask 的可选开关（目前只有「这个 site 任务是不是网页游戏」）。 */
+export interface SystemPromptOptions {
+  /** true 时在 site 提示词里追加 GAME_PROMPT_SECTION（由 isGameTask 判定，调用方传入）。 */
+  game?: boolean;
+}
+
+/**
+ * 网页游戏专项提示词（2026-12，调研报告模块 2 的落地）。
+ *
+ * 背景：线上网页游戏（4 个模板 + 用户随口提出的 2048 / 贪吃蛇 / 格斗）都走的 `site` 类型，
+ * 而 site 提示词只说要「用纯 HTML + CSS + JS 就能交付」，没有一句视觉基线，于是模型交出来的
+ * 主角 / 敌人是单色 `fillRect` 方块，标题页是黑幕 + 弹窗。调研结论是「裸色块问题的根因在提示词」。
+ *
+ * 这份段只在**能判定为游戏的需求**上追加（见 isGameTask），普通网页 / 文档 / PPT / 视频不受影响：
+ * 由 systemPromptForTask 在 opts.game 为 true 时接到 site 提示词末尾，不改 SITE_SYSTEM_PROMPT 本体。
+ *
+ * 控制长度：整段 ≤500 字符（单测里用 length 断言锁住），只写「怎么做」和「不许做什么」，
+ * 详细的 API 用法交给沙箱里的 `/opt/fcloud-game/PHASER_CHEATSHEET.md`，由模型用 exec 读。
+ */
+export const GAME_PROMPT_SECTION = [
+  '# 网页游戏：运行时与视觉底线',
+  '- 引擎：`cp /opt/fcloud-game/*.min.js dist/js/`（Phaser 3.x + ZzFX），`./js/phaser.min.js` 相对引用；',
+  '  用法见 `/opt/fcloud-game/PHASER_CHEATSHEET.md`（用 `exec` 读，`read_file` 读不了 /opt）；',
+  '  禁 CDN / `npm i phaser` / import，离线可玩。',
+  '- 美术：禁单色 `fillRect` / `add.rectangle` 裸方块；Graphics 分层画轮廓/渐变/描边再 `generateTexture()`。',
+  '- 标题页用活的游戏世界当背景（星空/云层运动），禁黑幕弹窗。',
+  '- 手感：受击闪白 `setTintFill`；得分/伤害飘字；粒子爆发 `add.particles().explode()`；',
+  '  震屏 `cameras.main.shake(120, 0.008)`；zzfx 音效（`zzfxX.resume()`）。',
+  '- 位移用 `delta`；竖屏不出滚动条。',
+].join('\n');
+
+/**
+ * 判断一个 site 任务是不是网页游戏（只影响是否追加游戏段）。
+ *
+ * 判据刻意保守：必须同时出现「游戏」语义和「做 / 写 / 开发」的意图，或者需求里直接点了游戏品类。
+ * 只在**用户需求原文**上跑，不去猜最终产物：
+ *   - 「游戏公司官网」「游戏行业报告」这类是普通网页，先排除掉；
+ *   - 命中时只在 site 提示词末尾追加一段，不改 SITE_SYSTEM_PROMPT 本体，普通网页任务一字不变。
+ */
+export function isGameTask(prompt: string): boolean {
+  const text = prompt.toLowerCase();
+  if (/游戏(公司|行业|资讯|新闻|媒体|杂志|门户|官网)|game\s+(company|studio|industry|news|magazine|portal)/.test(text)) return false;
+  const gameWord = /游戏|\bgame\b|\barcade\b|\bphaser\b/.test(text);
+  const doWord = /做|写|开发|实现|build|make|create|implement|develop|clone|复刻/.test(text);
+  // 明确的游戏品类名直接算游戏（用户可能只说「做一个 2048 / 贪吃蛇」而不带「游戏」二字）
+  const genre = /\b2048\b|贪吃蛇|俄罗斯方块|\bsnake\b|\btetris\b|\bplatformer\b|\bshooter\b|\bsurvivor\b|\broguelike\b|\btower.?defense\b|塔防|割草|打飞机|保卫战|扫雷|\bminesweeper\b|\bpong\b/.test(text);
+  return (gameWord && doWord) || genre;
 }
 
 /**
@@ -431,8 +483,12 @@ export const LANGUAGE_RULE = [
  * 与对话回合注入的是**同一段文本**（api 侧 memory-profile.ts 生成，worker 只读、不写记忆）。
  * 放在最后：它是对具体任务的补充背景，放前面会让「交付要求」离模型更远。
  */
-export function systemPromptWithUserProfile(taskType: string, userProfile: string | null | undefined): string {
-  const base = systemPromptForTask(taskType);
+export function systemPromptWithUserProfile(
+  taskType: string,
+  userProfile: string | null | undefined,
+  opts: SystemPromptOptions = {},
+): string {
+  const base = systemPromptForTask(taskType, opts);
   if (!userProfile || userProfile.trim() === '') return base;
   return `${base}\n\n${userProfile.trim()}`;
 }
