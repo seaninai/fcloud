@@ -1655,6 +1655,43 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 - **Processes must be truly killable**: `kubectl exec` disconnecting does not kill the remote process, so start a process group with `setsid` and kill the whole group by pgid. Abort has to reach the process, not just the wait.
 - **Reclaim leftovers by "is the owner still alive"**, not by age: how long something has lived says nothing about whether anyone is looking after it. A heartbeat plus an owner label is the right basis for reaping.
 
+## 34. Multi-turn chat image context orchestration & Prompt Cache prefix protection (v3.27.0)
+
+**What happened**
+v3.24.3 added "carry the previous image on follow-up", but only when the current turn had **no** images. As soon as a user sent Image A in Turn 1 (e.g. "here are the requirements") and Image B in Turn 2 (e.g. "here is the template, apply Turn 1 to this"), the guard "skip history if the current turn has uploads" dropped Image A completely.
+
+**How I investigated**
+1. Tracing `api/src/chat-turn-runner.ts` and `api/src/chat-attachments.ts` surfaced three gaps:
+   - The trigger was too narrow: history lookup only ran when `(job.uploadIds?.length ?? 0) === 0`;
+   - History lookup only checked the single most recent message with uploads, and truncated candidates *before* filtering out non-image attachments (PDF/DOCX), letting documents crowd out real images;
+   - Leaving images inside earlier turns and later replacing them with placeholders when they age out mutates the conversation prefix and **invalidates the Prompt Cache (KV cache)** from the earliest mutated turn onward.
+2. Using the new `scripts/eval/run.mjs` harness (v3.25.0), I added a leak-free test case `multi-turn-images-combine`:
+   - Turn 1 uploads Image 1 (orange) and asks the model to reply **only** "收到" without describing its colour (preventing Turn 1 text from leaking the answer into Turn 2);
+   - Turn 2 uploads Image 2 (teal/purple) and asks for the dominant colours of both images.
+   - Running 3 repeats against live `v3.26.1` scored **0/3 (0%)** — all 3 runs failed with missing keyword `橙`, proving Image 1 was dropped.
+
+**What I changed**
+Design rule: **keep the history prefix strictly append-only (protect Prompt Cache), and attach active multi-turn images only on the latest user turn**.
+1. **Append-only pure-text history prefix** (`api/src/chat-turn.ts`): fold historical `{type: 'uploads'}` rows into a fixed plain-text `ATTACHMENTS_ANCHOR` after the user message text (no filenames, rotating presigned URLs, or changing counts), so historical turns never mutate.
+2. **Merge history + current images onto the latest turn** (`api/src/chat-turn-runner.ts`, `api/src/chat-attachments.ts`):
+   - Remove the "skip history when current turn has uploads" guard;
+   - Collect all upload candidates across the last 10 messages, **filter with `isChatImage` first, then apply the cap** so PDFs/docs never crowd out images;
+   - Cap total attached images at 8 (current-turn images take priority; remaining slots fill from newest to oldest history images), ordered history-first then current-turn, with an explicit index note mapping each image to its turn.
+3. **Align system prompt**: tell the model that attached images may include earlier turns (referenced as "the previous image"), while keeping dynamic image counts out of the system prompt.
+
+**Result (live `before-3.26.1` vs `after-3.27.0`, repeat=3)**
+
+| Metric | Before (`v3.26.1`) | After (`v3.27.0`) | Delta |
+|---|---|---|---|
+| `multi-turn-images-combine` pass rate | 0/3 (0.0%) | 3/3 (100.0%) | **+100.0 pp ✅** |
+| Avg duration | 17s | 13s | **-4s ✅** |
+| Regressions | — | 0 | None ✅ |
+
+**Lessons**
+- **Context orchestration must balance visibility and Prompt Cache hit rate**: mutating old turns to swap images for placeholders looks cheaper on paper but busts the KV-cache prefix. Keeping history as an immutable text anchor and mounting the sliding image window on the latest turn gives the model full multi-turn vision while preserving prefix caching.
+- **Prevent text leakage in multimodal evals**: the first draft asked Turn 1 to describe Image 1's colour, letting the broken baseline pass 3/3 from text alone. Restricting Turn 1 to a two-character acknowledgement immediately exposed the real `0/3 → 3/3` signal.
+- **Filter before truncating**: slicing a mixed attachment list before filtering for images lets PDFs/DOCX files silently evict earlier images.
+
 ---
 
 ## Mapping to standard practice
@@ -1695,3 +1732,4 @@ Work prompt ("plan + output the first 60 lines of index.html"), two rounds:
 | Verification messages name the tool to use next, not how to hand-edit; a first version before half-time; a text-only reply to "continue" forces a tool call | Actionable errors / tool affordance / incremental delivery / checkpoint & restore in three layers / say-do consistency check |
 | Answer homework in chat and build only on an explicit file request; re-attach the latest images on follow-up (window + count cap) | Contrastive intent rules / multimodal context carry-over (window + cap) / token budgeting |
 | Make the outer safety net (MQ ack timeout) longer than the inner budget (capacity wait + per-task watchdog); a disconnect only stops accepting new messages; a per-task watchdog plus a `heartbeat_at` lease; sandbox names scoped by attempt with uid-preconditioned deletes | Layered deadlines (outer timeout > inner budget) / separating disconnects from failures (disconnect ≠ failure) / lease and heartbeat / per-task watchdog / conditional delete (compare-and-delete) |
+| Keep historical turns as an immutable plain-text anchor and attach up to 8 recent + current images only on the latest turn; design leak-free multimodal evals before/after | Append-only Prompt Cache prefix stability / sliding multimodal window / leak-free before/after evaluation |
