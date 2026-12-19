@@ -58,6 +58,7 @@ function fakeDb(row: TaskRow) {
     },
     async markRunning(_taskId: string, opts?: { allowTakeover?: boolean; attempt?: number; bumpOnTakeover?: boolean }) {
       calls.markRunningOpts.push(opts ?? {});
+      if (state.status !== 'queued' && !opts?.allowTakeover) return false;
       // 与 SQL 同语义：GREATEST(attempt, ?) [+ 1 if bump]
       const incoming = opts?.attempt ?? state.attempt;
       state.attempt = Math.max(state.attempt, incoming) + (opts?.bumpOnTakeover === true ? 1 : 0);
@@ -151,12 +152,16 @@ const failingLLM: LLMClient = {
   },
 };
 
-function delivery(attempt: number, redelivered: boolean): { d: Delivery; acks: () => number } {
+function delivery(
+  attempt: number,
+  redelivered: boolean,
+  headers?: Record<string, unknown>,
+): { d: Delivery; acks: () => number } {
   let acked = 0;
   return {
     d: {
       message: { v: 1, taskId: 'task-1', type: 'site', attempt },
-      raw: {} as Delivery['raw'],
+      raw: (headers ? { properties: { headers } } : {}) as Delivery['raw'],
       redelivered,
       ack: () => {
         acked += 1;
@@ -295,5 +300,31 @@ describe('redelivered 接管要计入尝试次数（崩溃实验的缺口）', (
     expect(createSandbox).not.toHaveBeenCalled();
     // 仍然 ack（否则 broker 会无限重投同一条消息）
     expect(acks()).toBe(1);
+  });
+
+  it('3.27.1：lease-fresh 从 fcloud.retry 死信回来时 redelivered=false，仍须识别为接管并重跑（不能 skipped/not-queued 丢单）', async () => {
+    const { lifecycle, state, createSandbox } = setup(1);
+    state.status = 'running';
+    const { d } = delivery(1, false, { 'x-retry-reason': 'lease-fresh' });
+
+    const result = await lifecycle.handle(d);
+
+    // 不再被误判成 skipped/not-queued：心跳过期后按接管推进 attempt 并真正建沙箱执行
+    expect(result.outcome).toBe('retry');
+    expect(state.attempt).toBe(2);
+    expect(createSandbox).toHaveBeenCalledTimes(1);
+  });
+
+  it('普通投递（redelivered=false 且无 lease-fresh 头）遇到 running 仍跳过，不影响防重语义', async () => {
+    const { lifecycle, state, createSandbox } = setup(1);
+    state.status = 'running';
+    const { d, acks } = delivery(1, false);
+
+    const result = await lifecycle.handle(d);
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'not-queued' });
+    expect(acks()).toBe(1);
+    expect(state.attempt).toBe(1);
+    expect(createSandbox).not.toHaveBeenCalled();
   });
 });
