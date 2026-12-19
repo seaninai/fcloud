@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.27.1 — 2026-12-19
+
+### 中文
+- **修复 worker 滚动更新期间 `lease-fresh` 延迟重投丢单卡死**：当心跳新鲜的重投消息被推迟到 `fcloud.retry`（`x-retry-reason: lease-fresh`），30 秒后死信回主队列时 RabbitMQ 会将 `redelivered` 重置为 `false`；修复 `lifecycle.ts` 将 `x-retry-reason === 'lease-fresh'` 同样视为可接管重投，避免被误判为 `skipped (not-queued)` 而永久卡死在 `running`。
+
+### English
+- **Fix dropped tasks after `lease-fresh` retry during worker rolling updates**: when a fresh-heartbeat redelivery is deferred to `fcloud.retry` (`x-retry-reason: lease-fresh`), RabbitMQ resets `redelivered=false` when it dead-letters back 30s later. Updated `lifecycle.ts` to treat `x-retry-reason === 'lease-fresh'` as eligible for lease takeover so the task is resumed once the stale heartbeat expires instead of being permanently skipped as `not-queued`.
+
 ## 3.27.0 — 2026-12-19
 
 ### 中文

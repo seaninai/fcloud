@@ -3,8 +3,8 @@ name: fcloud
 description: fcloud — cloud AI agent that writes documents, decks, spreadsheets, sites and videos in per-task sandboxes, with automatic acceptance checks.
 type: application
 # Chart 版本跟着应用版本走（scripts/bump 时一起改）。
-version: 3.27.0
-appVersion: "3.27.0"
+version: 3.27.1
+appVersion: "3.27.1"
 home: https://github.com/seaninai/fcloud
 sources:
   - https://github.com/seaninai/fcloud

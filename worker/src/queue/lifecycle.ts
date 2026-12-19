@@ -499,7 +499,11 @@ export function createLifecycle(deps: LifecycleDeps) {
     //    - 普通投递：只有 queued 能抢，重复投递的并发消费者在这里拿不到就跳过。
     //    - 重投接管要把 attempt 加一（bumpOnTakeover）：让崩溃重跑也消耗重试额度，
     //      否则 worker 反复崩会无限重跑、无限烧 token（2026-12-06 崩溃实验）。
-    const takeover = delivery.redelivered;
+    //    - 2026-12 线上事故（3.27.1）：心跳新鲜时推迟到 fcloud.retry（带 x-retry-reason: lease-fresh），
+    //      30 秒后死信回主队列时 RabbitMQ 会把 redelivered 重置为 false；若这里只认 delivery.redelivered，
+    //      延迟回来的消息就会走普通抢单（只抢 queued），看到 running 直接 ack 跳过，导致任务永久卡死在 running。
+    const retryReason = delivery.raw?.properties?.headers?.['x-retry-reason'];
+    const takeover = delivery.redelivered || retryReason === 'lease-fresh';
 
     // 2a. 2026-12 事故的租约：多 worker 防重。
     //     重投 + 库里还在 running/verifying 时，先问一句「另一个 worker 是不是还在跑它」。
