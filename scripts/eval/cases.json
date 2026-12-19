@@ -54,7 +54,7 @@
   {
     "id": "pptx-pitch",
     "category": "pptx",
-    "prompt": "做一个 6 页的产品推介 PPT：封面、痛点、方案、竞品对比、路线图、结尾行动号召。每页都要有标题。",
+    "prompt": "做一个 6 页的「智能恒温保温杯」产品推介 PPT：封面、痛点、方案、竞品对比、路线图、结尾行动号召。每页都要有标题，直接做成可下载的 PPTX，不需要先反问确认。",
     "expect": {
       "mustBuild": true,
       "deliverableType": "pptx",
