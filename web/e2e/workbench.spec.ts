@@ -210,9 +210,9 @@ test.describe('工作台完整链路', () => {
     await workbench.templateButton(page).click();
     await expect(workbench.templateDialog(page)).toBeVisible();
     await expect(workbench.templateTab(page, '网页')).toBeVisible();
-    // #79：五个产物类型标签，视频排在 PPT 后面
+    // 3.26.2：六个产物类型标签，小游戏紧跟网页
     expect(await workbench.templateDialog(page).getByRole('tab').allTextContents()).toEqual([
-      '网页', 'PPT', '视频', '文档', '表格',
+      '网页', '小游戏', 'PPT', '视频', '文档', '表格',
     ]);
 
     // 视频标签（#79）：模板数量会随版本增减（2026-12 从 4 个扩到 8 个），
