@@ -27,6 +27,8 @@ describe('工具清单', () => {
       // 2026-12：exec 超长输出的完整日志回查
       'grep_log',
       'exec',
+      // 2026-12：高审美设计 token（按需注入，见 design-presets.ts）
+      'apply_design',
       'web_fetch',
       'web_search',
       'render_video',
