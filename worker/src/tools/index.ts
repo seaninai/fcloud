@@ -13,6 +13,7 @@ import { wrapWithProcessGroup } from '../sandbox/process-group.js';
 import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
 import { webFetch, webSearch } from '@fcloud/web-tools';
 import { reviewDiffTool } from './review-diff-tool.js';
+import { applyDesignTool } from './design-presets.js';
 import {
   EXEC_LOG_DIR,
   EXEC_OUTPUT_CAP,
@@ -1371,6 +1372,8 @@ export const AGENT_TOOLS: AgentTool[] = [
   grepTool,
   grepLogTool,
   execTool,
+  // 2026-12：高审美设计 token（按需注入，见 design-presets.ts）
+  applyDesignTool,
   webFetchTool,
   webSearchTool,
   renderVideoTool,
@@ -1393,6 +1396,8 @@ const GENERAL_TOOLS: AgentTool[] = [
   grepTool,
   grepLogTool,
   execTool,
+  // apply_design 放通用清单：网页 / 文档 / 图表任务都用得上，schema 只有两个字段
+  applyDesignTool,
   webFetchTool,
   webSearchTool,
   reviewDiffTool,
