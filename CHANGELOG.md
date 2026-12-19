@@ -1,5 +1,13 @@
 # 更新日志 / Changelog
 
+## 3.26.1 — 2026-12-19
+
+### 中文
+- **修复重活进程组包装导致 `cd ... &&` 命令报 `exit 127`**：`wrapWithProcessGroup` 去掉原命令前多余的 shell 关键字 `exec`，修复 `render_video` 与带 `cd &&` 的重构建命令无法执行的回归（`kill -TERM -<pgid>` 本身即终止整个进程组）。
+
+### English
+- **Fix `exit 127` on compound heavy commands (`cd ... && ...`)**: removed the stray `exec` prefix inside `wrapWithProcessGroup` so `render_video` and `cd &&` build commands execute normally while `kill -TERM -<pgid>` still terminates the entire process group.
+
 ## 3.26.0 — 2026-12-19
 
 ### 中文

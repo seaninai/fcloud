@@ -27,7 +27,7 @@ export function pgidPath(opId: string): string {
  * 把一个要跑的命令包成「新进程组 + 记录 pgid」的形式。
  *
  * 结构（注意只有**一层**单引号，`quoted` 里的 `'\''` 转义正好在这种上下文里有效）：
- *   setsid sh -c 'echo $$ > /tmp/heavy-<id>.pgid; exec <原命令>' &
+ *   setsid sh -c 'echo $$ > /tmp/heavy-<id>.pgid; <原命令>' &
  *   bg=$!; [ -f 文件 ] || echo $bg > 文件; wait $bg
  *
  * **为什么 pgid 要在 setsid 子进程内部写**（原先的 `echo $!` 是 bug）：
@@ -39,15 +39,18 @@ export function pgidPath(opId: string): string {
  * 兜底：子 shell 还没来得及写文件时用外层 `$!` 补一次（对「setsid 没二次 fork」的
  * 情况两条路径指向同一个 pid）。
  *
- * `exec` 是必须的：不 exec 就多一层 sh，`kill -TERM -pgid` 杀掉 sh 之后命令本身
- * 会被 init 收养继续跑。
+ * **为什么不能在原命令前加 `exec`**（3.26.0 线上事故）：
+ * 重活命令大多是复合命令（例如 `cd /workspace/video && npx remotion render ...`），
+ * `exec` 不能接 shell 内建命令 `cd` 或 `&&`，会直接 `exit 127`（cd: not found）。
+ * 不加 `exec` 时，子 shell 是新进程组组长（pgid = $$），所有子孙进程都在同一进程组里，
+ * `kill -TERM -<pgid>` / `kill -KILL -<pgid>`（负号）会杀掉整个进程组，不会漏网。
  */
 export function wrapWithProcessGroup(command: string, opId: string): string {
   const path = pgidPath(opId);
   // 单引号包住原命令：里面的单引号按 shell 规则转义
   const quoted = command.replace(/'/g, `'\\''`);
   return (
-    `setsid sh -c 'echo $$ > ${path}; exec ${quoted}' & ` +
+    `setsid sh -c 'echo $$ > ${path}; ${quoted}' & ` +
     `bg=$!; [ -f ${path} ] || echo $bg > ${path}; wait $bg`
   );
 }

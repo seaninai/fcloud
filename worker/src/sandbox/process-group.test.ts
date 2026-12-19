@@ -56,8 +56,12 @@ describe('pgidPath / wrapWithProcessGroup', () => {
     // 2026-12：pgid 要在 setsid 子进程**内部**写（`echo $$`），不能只靠外层 `$!` ——
     // setsid 二次 fork 时 `$!` 是已退出的父进程 pid，那个 pgid 杀不到任何东西。
     expect(wrapped).toContain('echo $$ >');
-    // 命令用 exec 接在子 shell 里，避免多一层 sh 被 init 收养
-    expect(wrapped).toContain('exec soffice');
+    // 3.26.1 回归：原命令前绝不能加 exec（cd /workspace/video && ... 会被 exec 报 exit 127）
+    expect(wrapped).not.toContain('exec soffice');
+    expect(wrapped).toContain('echo $$ > /tmp/heavy-op-9.pgid; soffice');
+    const compound = wrapWithProcessGroup('cd /workspace/video && npx remotion render src/index.ts Main /workspace/dist/video.mp4', 'op-vid');
+    expect(compound).toContain('echo $$ > /tmp/heavy-op-vid.pgid; cd /workspace/video && npx remotion render');
+    expect(compound).not.toContain('exec cd');
     // 外层兜底：子 shell 没来得及写文件时才用 $! 补一次
     expect(wrapped).toContain('[ -f /tmp/heavy-op-9.pgid ] || echo $bg >');
     expect(wrapped).toContain('wait $bg');
