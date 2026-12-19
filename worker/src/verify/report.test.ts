@@ -3,17 +3,23 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFixPrompt,
+  checkPriority,
   checksForLinks,
   checksForMedia,
   checksForViewport,
+  dedupeEvidence,
   describeFailedRequest,
   humanizeError,
   infraFailureReport,
   shortPath,
+  sortChecksByPriority,
   summarize,
   truncate,
   verifyFailureDetail,
+  FIX_PROMPT_BUDGET,
+  MAX_EVIDENCE_LINES,
   READY_TIMEOUT_TEXT,
+  VERIFY_CHECK_PRIORITY,
   type BrowserVerifyReport,
   type ViewportReport,
 } from './report.js';
@@ -236,6 +242,270 @@ describe('buildFixPrompt：喂回 agent 的提示', () => {
     expect(prompt).not.toContain('控制台没有报错'); // 通过的项不往里塞
     expect(prompt).toContain('390');
     expect(prompt).toContain('不要重写整个项目');
+  });
+});
+
+describe('VERIFY_CHECK_PRIORITY：优先级表', () => {
+  it('下标顺序与约定一致（overflow 最严重，visual 最后）', () => {
+    expect([...VERIFY_CHECK_PRIORITY]).toEqual([
+      'overflow',
+      'network',
+      'links',
+      'video',
+      'blank',
+      'font',
+      'pages',
+      'pdf',
+      'aspect',
+      'preview',
+      'console',
+      'open',
+      'visual',
+    ]);
+  });
+
+  it('按后缀匹配检查项名；不认识的排最后', () => {
+    expect(checkPriority('verify.mobile.overflow')).toBe(0);
+    expect(checkPriority('verify.desktop.console')).toBe(10);
+    expect(checkPriority('verify.visual')).toBe(VERIFY_CHECK_PRIORITY.length - 1);
+    expect(checkPriority('verify.something-unknown')).toBe(VERIFY_CHECK_PRIORITY.length);
+  });
+
+  it('排序稳定：同优先级保持输入顺序，未知项排在最后', () => {
+    const sorted = sortChecksByPriority([
+      { name: 'verify.desktop.console' },
+      { name: 'verify.whatever' },
+      { name: 'verify.mobile.overflow' },
+      { name: 'verify.links' },
+      { name: 'verify.desktop.open' },
+    ]);
+    expect(sorted.map((c) => c.name)).toEqual([
+      'verify.mobile.overflow',
+      'verify.links',
+      'verify.desktop.console',
+      'verify.desktop.open',
+      'verify.whatever',
+    ]);
+  });
+});
+
+describe('dedupeEvidence：同类报错去重 + 折叠', () => {
+  it('保留前 3 条不同的，重复与超出上限的折叠成一个计数', () => {
+    const out = dedupeEvidence(['a', 'a', 'b', 'c', 'd', 'b']);
+    expect(out.kept).toEqual(['a', 'b', 'c']);
+    expect(out.omitted).toBe(3); // a 重复 1 + d 超限 1 + b 重复 1
+  });
+
+  it('完全相同但换行 / 多空格算同一条', () => {
+    const out = dedupeEvidence(['Uncaught TypeError: x\n  is undefined', 'Uncaught TypeError:  x   is undefined']);
+    expect(out.kept).toHaveLength(1);
+    expect(out.omitted).toBe(1);
+  });
+
+  it('空串条目直接跳过，不算省略', () => {
+    const out = dedupeEvidence(['', '   ', 'real']);
+    expect(out.kept).toEqual(['real']);
+    expect(out.omitted).toBe(0);
+  });
+
+  it('limit 可调，且每条都压成一行、截断到 90 字', () => {
+    const out = dedupeEvidence(['a', 'b', 'c', 'd'], 1);
+    expect(out.kept).toHaveLength(1);
+    expect(out.omitted).toBe(3);
+    const long = dedupeEvidence([`${'x'.repeat(200)}\n尾巴`]);
+    expect(long.kept[0]).not.toContain('\n');
+    expect(long.kept[0]!.length).toBeLessThanOrEqual(90);
+  });
+});
+
+describe('buildFixPrompt：结构化格式', () => {
+  const report = (over: Partial<BrowserVerifyReport> = {}): BrowserVerifyReport => ({
+    ok: false,
+    summary: 'x',
+    viewports: [],
+    checks: [],
+    ...over,
+  });
+
+  it('每条失败项输出：检查项名 + FAIL / 现象 / 定位 / 修复', () => {
+    const prompt = buildFixPrompt(
+      report({
+        viewports: [viewport({ name: 'mobile', width: 390, overflowPx: 120 })],
+        checks: [
+          { name: 'verify.mobile.overflow', ok: false, detail: '手机宽度（390px）下页面横向溢出 120px（用户要左右拖动才能看全）' },
+        ],
+      }),
+    );
+    expect(prompt).toContain('[1] verify.mobile.overflow · FAIL');
+    expect(prompt).toContain('  现象：手机宽度（390px）下页面横向溢出 120px');
+    expect(prompt).toContain('  定位：/workspace/dist/index.html（390px 视口）');
+    expect(prompt).toContain('  修复：');
+    // 修复动作要指向真正要改的 CSS，而不是泛泛的「修一下」
+    expect(prompt).toContain('max-width:100%');
+    // 裁剪遮盖是禁止项（不是建议做法）
+    expect(prompt).toContain('不要用 overflow-x:hidden');
+  });
+
+  it('按优先级排序：overflow 在前，console / visual 在后（即使输入顺序相反）', () => {
+    const prompt = buildFixPrompt(
+      report({
+        checks: [
+          { name: 'verify.visual', ok: false, detail: '视觉检查发现：卡片重叠' },
+          { name: 'verify.desktop.console', ok: false, detail: '控制台有 1 条报错：boom' },
+          { name: 'verify.mobile.overflow', ok: false, detail: '手机宽度（390px）下页面横向溢出 40px' },
+        ],
+      }),
+    );
+    const at = (needle: string): number => prompt.indexOf(needle);
+    expect(at('verify.mobile.overflow · FAIL')).toBeGreaterThan(-1);
+    expect(at('verify.mobile.overflow · FAIL')).toBeLessThan(at('verify.desktop.console · FAIL'));
+    expect(at('verify.desktop.console · FAIL')).toBeLessThan(at('verify.visual · FAIL'));
+    // 编号按渲染顺序连续
+    expect(prompt).toContain('[1] verify.mobile.overflow · FAIL');
+    expect(prompt).toContain('[3] verify.visual · FAIL');
+  });
+
+  it('console：前 3 条不同错误 + 折叠其余；只带对应视口的报错', () => {
+    const prompt = buildFixPrompt(
+      report({
+        viewports: [
+          viewport({
+            name: 'desktop',
+            consoleErrors: [
+              { text: 'Err A' },
+              { text: 'Err A' },
+              { text: 'Err B' },
+              { text: 'Err C' },
+              { text: 'Err D' },
+            ],
+          }),
+          viewport({ name: 'mobile', consoleErrors: [{ text: 'MobileOnly' }] }),
+        ],
+        checks: [{ name: 'verify.desktop.console', ok: false, detail: '控制台有 5 条报错：Err A' }],
+      }),
+    );
+    expect(prompt).toContain('· Err A');
+    expect(prompt).toContain('· Err B');
+    expect(prompt).toContain('· Err C');
+    expect(prompt).not.toContain('· Err D');
+    expect(prompt).toContain('...另省略 2 条同类报错'); // Err A 重复 1 + Err D 超限 1
+    expect(prompt).not.toContain('MobileOnly'); // 桌面这一项不能串到手机的报错
+  });
+
+  it('network / links：按人话列表去重，且带定位', () => {
+    const prompt = buildFixPrompt(
+      report({
+        viewports: [viewport({ failedRequests: [
+          { url: 'http://x/assets/a.png', status: 404 },
+          { url: 'http://x/assets/a.png', status: 404 },
+        ] })],
+        links: { checked: 3, broken: [{ url: 'http://x/missing.html', status: 404 }] },
+        checks: [
+          { name: 'verify.desktop.network', ok: false, detail: '2 个资源加载失败，例如 /assets/a.png 不存在（404）' },
+          { name: 'verify.links', ok: false, detail: '1 个站内链接打不开，例如 /missing.html 不存在（404）' },
+        ],
+      }),
+    );
+    expect(prompt).toContain('· /assets/a.png 不存在（404）');
+    expect(prompt).toContain('...另省略 1 条同类报错');
+    expect(prompt).toContain('/missing.html 不存在（404）');
+    expect(prompt).toContain('  定位：/workspace/dist 下的页面与链接目标');
+    expect(prompt).toMatch(/修复：.*删掉死链/);
+  });
+
+  it('slides：每条都引导回 /opt/pptx/build.mjs，且不再提 390px / 浏览器', () => {
+    const prompt = buildFixPrompt(
+      report({
+        checks: [
+          { name: 'verify.slides.blank', ok: false, detail: '第 3、5 页是空白页' },
+          { name: 'verify.slides.pages', ok: false, detail: '共 9 页（要求约 6 页，允许 ±1）' },
+        ],
+      }),
+    );
+    expect(prompt).toContain('[1] verify.slides.blank · FAIL');
+    expect(prompt).toContain('第 3、5 页对应的 slide'); // 页码进定位行
+    expect(prompt).toContain('[2] verify.slides.pages · FAIL');
+    expect(prompt).toContain('node /opt/pptx/build.mjs');
+    expect(prompt).toContain('±1');
+    expect(prompt).not.toContain('390px');
+  });
+
+  it('docx / xlsx：指向沙箱预装生成器，不教手写 XML', () => {
+    const prompt = buildFixPrompt(
+      report({
+        checks: [
+          { name: 'verify.docx.parse', ok: false, detail: 'Word 文件打不开：bad zip' },
+          { name: 'verify.xlsx.errors', ok: false, detail: '有 2 个公式错误值（#REF!）' },
+        ],
+      }),
+    );
+    expect(prompt).toContain('/opt/xlsx/build.mjs');
+    expect(prompt).toContain('/opt/office/template.mjs');
+    expect(prompt).toMatch(/不要手写 (XML|OOXML)/);
+  });
+
+  it('视觉失败项：定位到截图路径并提示先用 view_image', () => {
+    const prompt = buildFixPrompt(
+      report({ checks: [{ name: 'verify.visual', ok: false, detail: '视觉检查发现：卡片重叠' }] }),
+    );
+    expect(prompt).toContain('/tmp/.fcloud-shots/desktop.png');
+    expect(prompt).toContain('view_image');
+    expect(prompt).toContain('只修严重的');
+  });
+
+  it('没有失败项时不给「请修好」的空指令', () => {
+    const prompt = buildFixPrompt(report({ ok: true, checks: [{ name: 'verify.desktop.open', ok: true }] }));
+    expect(prompt).toContain('没有发现必须修的问题');
+    expect(prompt).not.toContain('FAIL');
+  });
+});
+
+describe('buildFixPrompt：字符预算', () => {
+  const many = (n: number, detail: string): BrowserVerifyReport => ({
+    ok: false,
+    summary: 'x',
+    viewports: [
+      viewport({
+        name: 'desktop',
+        consoleErrors: Array.from({ length: 40 }, (_, i) => ({ text: `同样的报错 ${i % 2 === 0 ? 'A' : 'B'} ${'x'.repeat(300)}` })),
+      }),
+    ],
+    checks: Array.from({ length: n }, (_, i) => ({ name: `verify.desktop.c${i}`, ok: false, detail })),
+  });
+
+  it('十几条失败项 + 几十条重复报错，整体不超过预算', () => {
+    const checks = [
+      { name: 'verify.mobile.overflow', ok: false, detail: `溢出 ${'a'.repeat(400)}` },
+      { name: 'verify.desktop.console', ok: false, detail: `报错 ${'b'.repeat(400)}` },
+      { name: 'verify.links', ok: false, detail: `断链 ${'c'.repeat(400)}` },
+      ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ name: `verify.slides.k${i}`, ok: false, detail: `问题 ${'d'.repeat(400)}` })),
+    ];
+    const prompt = buildFixPrompt({ ...many(0, 'x'), checks });
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_BUDGET);
+    // 最严重的两项一定还在
+    expect(prompt).toContain('verify.mobile.overflow · FAIL');
+    expect(prompt).toContain('verify.desktop.console · FAIL');
+  });
+
+  it('超预算时低优先级项被折叠成一行，并说明省略了几项', () => {
+    const checks = Array.from({ length: 30 }, (_, i) => ({ name: `verify.unknown.check-${i}`, ok: false, detail: `问题 ${'z'.repeat(300)}` }));
+    const prompt = buildFixPrompt({ ok: false, summary: 'x', viewports: [], checks });
+    expect(prompt.length).toBeLessThanOrEqual(FIX_PROMPT_BUDGET);
+    expect(prompt).toMatch(/另有 \d+ 项问题因长度限制省略/);
+  });
+
+  it('同一视口几十条重复报错：去重后只剩有限的几条，整体仍在预算内', () => {
+    // many() 造的是 40 条「A / B 交替」的报错（每条 300 字），再加一条 console 失败项
+    const report: BrowserVerifyReport = {
+      ...many(0, 'x'),
+      checks: [{ name: 'verify.desktop.console', ok: false, detail: '控制台有 40 条报错：同样的报错 A' }],
+    };
+    expect(MAX_EVIDENCE_LINES).toBe(3);
+    const p = buildFixPrompt(report);
+    expect(p).toContain('...另省略');
+    expect(p.length).toBeLessThanOrEqual(FIX_PROMPT_BUDGET);
+    // 长报错被截到 90 字，不会把 300 字原文整段塞进去
+    expect(p).not.toContain('x'.repeat(120));
   });
 });
 
