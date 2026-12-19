@@ -155,11 +155,11 @@ JSON
     chromium --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage \
       --no-first-run --disable-crash-reporter --user-data-dir="$game_tmp/profile" \
       --virtual-time-budget=5000 --dump-dom "file:///opt/fcloud-game/selftest.html" 2>"$game_tmp/err.log" || true)
-  if printf '%s' "$game_dom" | grep -q '"fails":0'; then
+  if printf "%s" "$game_dom" | grep -q "fails.:0"; then
     echo "OK   phaser/zzfx 在无头 Chromium 里跑通（selftest fails=0）"
   else
     echo "MISS phaser/zzfx 冒烟测试失败" >&2
-    printf '%s\n' "$game_dom" | grep -o '{[^}]*"fails"[^}]*}' >&2 || true
+    printf "%s\n" "$game_dom" | grep -o "{[^}]*fails[^}]*}" >&2 || true
     tail -n 20 "$game_tmp/err.log" >&2 || true
     missing=1
   fi
