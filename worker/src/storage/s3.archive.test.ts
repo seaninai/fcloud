@@ -71,6 +71,18 @@ describe('源码打包命令（PR #35 审查意见）', () => {
     expect(excludes).toContain('--exclude=.cache');
   });
 
+  it('2026-12：exec 日志目录 .fcloud/logs 排除出源码归档（工程笔记仍进归档）', () => {
+    const excludes = sourceArchiveExcludes();
+    // grep_log 要读的完整日志可能几十 MB：重试时重跑命令就能再生成，不该跟着归档走
+    expect(excludes).toContain('--exclude=.fcloud/logs');
+    // 只排除 logs 子目录：不误伤 .fcloud 下的工程笔记（下一轮还要读）
+    expect(excludes).not.toContain('--exclude=.fcloud ');
+    // 原有的上传附件排除项保持不变（3.7.0）
+    expect(excludes).toContain('--exclude=.fcloud/uploads');
+    // 也不排除整个 dist（网页 / 演示类任务直接在 dist 里写文件）
+    expect(excludes).not.toContain('--exclude=dist');
+  });
+
   it('空工作区：exit 0，归档里没有条目（不是靠 || true 才通过）', { timeout: T }, async () => {
     const { code, dir, stderr } = await packWorktree(async () => {
       /* 什么都不放 */

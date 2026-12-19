@@ -13,6 +13,17 @@ import { wrapWithProcessGroup } from '../sandbox/process-group.js';
 import { resolveWorkspacePath, shellQuote, WORKSPACE } from '../sandbox/paths.js';
 import { webFetch, webSearch } from '@fcloud/web-tools';
 import { reviewDiffTool } from './review-diff-tool.js';
+import {
+  EXEC_LOG_DIR,
+  EXEC_OUTPUT_CAP,
+  GREP_LOG_MAX_BYTES,
+  GREP_LOG_MAX_CHARS,
+  GREP_LOG_MAX_PATTERN_CHARS,
+  formatExecOutput,
+  keepEndsSafe,
+  LOG_ID_RE,
+  searchLog,
+} from './exec-output.js';
 
 export interface ToolContext {
   sandbox: Sandbox;
@@ -94,7 +105,6 @@ const READ_FILE_MAX_BYTES = 2 * 1024 * 1024;
 const READ_FILE_DEFAULT_LIMIT = 20_000;
 const READ_FILE_MIN_LIMIT = 1_000;
 const READ_FILE_MAX_LIMIT = 40_000;
-const EXEC_OUTPUT_CAP = 200_000;
 const LIST_DIR_MAX_ENTRIES = 300;
 const GREP_MAX_RESULTS = 200;
 
@@ -102,12 +112,9 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
-/** 超长输出保留头尾各半，接缝注明省略了多少（FinalCheck appendKeepEnds 的口径）。 */
+/** 超长输出保留头尾各半，接缝注明省略了多少（按码点安全切，见 exec-output.ts）。 */
 export function keepEnds(text: string, cap: number): string {
-  if (text.length <= cap) return text;
-  const head = Math.floor(cap / 2);
-  const tail = cap - head;
-  return `${text.slice(0, head)}\n…[输出过长，中间省略 ${text.length - cap} 字符]…\n${text.slice(-tail)}`;
+  return keepEndsSafe(text, cap).text;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -471,9 +478,13 @@ export function classifyHeavyExec(cmd: string): 'exec_build' | null {
 }
 
 /** exec 的结果 → 工具返回值（过闸与不过闸两条路共用）。 */
-function execResultToTool(cmd: string, cwd: string, res: ExecResult): ToolResult {
-  const stdout = keepEnds(res.stdout, EXEC_OUTPUT_CAP);
-  const stderr = keepEnds(res.stderr, EXEC_OUTPUT_CAP / 2);
+async function execResultToTool(cmd: string, cwd: string, res: ExecResult, sandbox: Sandbox): Promise<ToolResult> {
+  // 2026-12：头尾小预览 + 全量落盘 + grep_log 回查。
+  // 单次结果不再把 200k 字符塞进上下文：超限时完整输出写到 .fcloud/logs/cmd-<n>.log，
+  // 预览末尾给一行提示（已截断多少、日志名、用 grep_log 回查）。
+  const preview = await formatExecOutput(sandbox, res.stdout, res.stderr);
+  const stdout = preview.stdout;
+  const stderr = preview.stderr;
   const firstLine = (stdout || stderr).split('\n').find((l) => l.trim() !== '') ?? '';
   return {
     ok: res.exitCode === 0,
@@ -486,6 +497,13 @@ function execResultToTool(cmd: string, cwd: string, res: ExecResult): ToolResult
       durationMs: res.durationMs,
       stdout,
       stderr,
+      ...(preview.truncated
+        ? {
+          truncated: true,
+          omittedChars: preview.omittedChars,
+          ...(preview.logId ? { logId: preview.logId } : {}),
+        }
+        : {}),
     }),
   };
 }
@@ -571,7 +589,7 @@ export const execTool: AgentTool = {
         },
         (opCtx) => ctx.sandbox.exec(opCtx?.opId ? wrapWithProcessGroup(cmd, opCtx.opId) : cmd, { cwd, timeoutMs }),
       );
-      return execResultToTool(cmd, cwd, gated);
+      return execResultToTool(cmd, cwd, gated, ctx.sandbox);
     }
 
     // issue #115 第 3 条：命令耗时超过 5 秒的记一行 exec_heavy，需要执行前后各采样一次。
@@ -599,7 +617,7 @@ export const execTool: AgentTool = {
       }).catch(() => undefined);
     }
 
-    return execResultToTool(cmd, cwd, res);
+    return execResultToTool(cmd, cwd, res, ctx.sandbox);
   },
 };
 
@@ -1226,12 +1244,132 @@ export const webSearchTool: AgentTool = {
   },
 };
 
+/** grep_log 的上下文行默认值 / 上限（与工具说明保持一致）。 */
+const GREP_LOG_DEFAULT_CONTEXT = 2;
+const GREP_LOG_MAX_CONTEXT = 5;
+const GREP_LOG_DEFAULT_MATCHES = 20;
+const GREP_LOG_MAX_MATCHES = 50;
+
+/**
+ * grep_log：在 exec 落盘的完整日志里按关键词 / 正则回查（2026-12）。
+ *
+ * exec 的输出超过 32_768 字符时只给头尾预览，完整 stdout+stderr 落在
+ * `/workspace/.fcloud/logs/cmd-<序号>.log`；模型用这个工具按需取细节，
+ * 而不是让整段日志重新进上下文（Roo Code / Gemini CLI 的同一套做法）。
+ */
+export const grepLogTool: AgentTool = {
+  schema: {
+    type: 'function',
+    function: {
+      name: 'grep_log',
+      description: [
+        `在 exec 落盘的完整日志里按关键词或正则回查（日志在 ${EXEC_LOG_DIR}/cmd-<序号>.log）。`,
+        'exec 输出被截断时会返回 log_id，用它回查报错原文 / 堆栈 / 具体数值；',
+        `context_lines 是每条命中前后各带几行（默认 ${GREP_LOG_DEFAULT_CONTEXT}，上限 ${GREP_LOG_MAX_CONTEXT}），`,
+        `max_matches 是最多几条命中（默认 ${GREP_LOG_DEFAULT_MATCHES}，上限 ${GREP_LOG_MAX_MATCHES}）。`,
+        `单次返回上限 ${GREP_LOG_MAX_CHARS} 字符，超了就把 pattern 写得更精确。`,
+      ].join(''),
+      parameters: {
+        type: 'object',
+        properties: {
+          log_id: { type: 'string', description: '日志 id，形如 cmd-3（exec 截断时返回的那个）' },
+          pattern: { type: 'string', description: '关键词或正则（大小写不敏感；正则非法时按字面量匹配）' },
+          context_lines: { type: 'number', description: `可选：命中前后各带几行，默认 ${GREP_LOG_DEFAULT_CONTEXT}，上限 ${GREP_LOG_MAX_CONTEXT}` },
+          max_matches: { type: 'number', description: `可选：最多几条命中，默认 ${GREP_LOG_DEFAULT_MATCHES}，上限 ${GREP_LOG_MAX_MATCHES}` },
+        },
+        required: ['log_id', 'pattern'],
+      },
+    },
+  },
+  async run(input, ctx) {
+    const logId = str(input.log_id).trim();
+    // 严格形状校验：`^cmd-\d+$` 从根上拒绝 `../`、绝对路径、带空白的拼接。
+    // 再补一道 resolveWorkspacePath：即使形状校验以后被放宽，路径也不能跑出工作区。
+    if (!LOG_ID_RE.test(logId)) {
+      return fail('grep_log 参数错误', `log_id 必须形如 cmd-3（只允许 cmd- 加数字），收到 ${JSON.stringify(logId.slice(0, 60))}`);
+    }
+    let abs: string;
+    try {
+      abs = resolveWorkspacePath(posix.join(EXEC_LOG_DIR, `${logId}.log`));
+    } catch (e) {
+      return fail('grep_log 参数错误', (e as Error).message);
+    }
+    if (abs !== `${EXEC_LOG_DIR}/${logId}.log`) {
+      return fail('grep_log 参数错误', `解析后的路径不在日志目录里：${abs}`);
+    }
+
+    const pattern = str(input.pattern);
+    if (pattern === '') return fail('grep_log 参数错误', 'pattern 必填：要搜的关键词或正则');
+    if (pattern.length > GREP_LOG_MAX_PATTERN_CHARS) {
+      return fail('grep_log 参数错误', `pattern 太长（${pattern.length} 字符，上限 ${GREP_LOG_MAX_PATTERN_CHARS}）`);
+    }
+
+    const rawContext = Number(input.context_lines ?? GREP_LOG_DEFAULT_CONTEXT);
+    const contextLines = Number.isFinite(rawContext)
+      ? clamp(Math.trunc(rawContext), 0, GREP_LOG_MAX_CONTEXT)
+      : GREP_LOG_DEFAULT_CONTEXT;
+    const rawMatches = Number(input.max_matches ?? GREP_LOG_DEFAULT_MATCHES);
+    const maxMatches = Number.isFinite(rawMatches)
+      ? clamp(Math.trunc(rawMatches), 1, GREP_LOG_MAX_MATCHES)
+      : GREP_LOG_DEFAULT_MATCHES;
+
+    // 先看有多大：日志是命令自己写的，一条失控的循环能把文件撑到几百 MB。
+    const probe = await ctx.sandbox.exec(
+      `if [ -d ${shellQuote(abs)} ]; then echo DIR; elif [ ! -e ${shellQuote(abs)} ]; then echo MISSING; else wc -c < ${shellQuote(abs)}; fi`,
+      { timeoutMs: 15_000 },
+    );
+    const probeOut = probe.stdout.trim();
+    if (probe.exitCode !== 0) return fail('grep_log 读取失败', probe.stderr.slice(0, 300) || `退出码 ${probe.exitCode}`);
+    if (probeOut === 'MISSING') {
+      return fail('grep_log 找不到日志', `没有这个日志：${logId}.log（只能用 exec 截断时返回的 log_id；序号写错或沙箱已重建）`);
+    }
+    if (probeOut === 'DIR') return fail('grep_log 读取失败', `${logId}.log 是目录，不是日志文件`);
+    const size = Number(probeOut);
+    if (Number.isFinite(size) && size > GREP_LOG_MAX_BYTES) {
+      return fail('grep_log 日志太大', `日志 ${size} 字节，超过 ${GREP_LOG_MAX_BYTES} 字节上限；请在 exec 里用 grep / head 直接过滤，别整份读。`);
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = await ctx.sandbox.readFile(abs);
+    } catch (e) {
+      return fail('grep_log 读取失败', (e as Error).message.slice(0, 300));
+    }
+    const found = searchLog(new TextDecoder().decode(bytes), pattern, {
+      contextLines,
+      maxMatches,
+      maxChars: GREP_LOG_MAX_CHARS,
+    });
+    const summary = found.matchCount === 0
+      ? `grep_log ${logId}.log「${pattern.slice(0, 40)}」无命中（共 ${found.lineCount} 行）`
+      : `grep_log ${logId}.log「${pattern.slice(0, 40)}」命中 ${found.matchCount} 行（返回 ${found.lines.length} 行）`;
+    return ok(summary, {
+      log_id: logId,
+      pattern,
+      lineCount: found.lineCount,
+      matchCount: found.matchCount,
+      lines: found.lines,
+      mode: found.mode,
+      truncated: found.truncated,
+      ...(found.hitLimit ? { hitLimit: true } : {}),
+      ...(found.truncated
+        ? {
+          hint: found.hitLimit
+            ? `命中超过 ${maxMatches} 条：把 pattern 写得更精确（加报错码 / 函数名）再查`
+            : `返回已到 ${GREP_LOG_MAX_CHARS} 字符上限：把 pattern 写得更精确，或把 context_lines 调小`,
+        }
+        : {}),
+    });
+  },
+};
+
 export const AGENT_TOOLS: AgentTool[] = [
   readFileTool,
   writeFileTool,
   editFileTool,
   listDirTool,
   grepTool,
+  grepLogTool,
   execTool,
   webFetchTool,
   webSearchTool,
@@ -1253,6 +1391,7 @@ const GENERAL_TOOLS: AgentTool[] = [
   editFileTool,
   listDirTool,
   grepTool,
+  grepLogTool,
   execTool,
   webFetchTool,
   webSearchTool,
