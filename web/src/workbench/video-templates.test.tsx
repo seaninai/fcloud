@@ -32,7 +32,8 @@ describe('模板库的视频标签（#79）', () => {
       labelEn: 'Video', actionEn: 'Make a video', hintEn: 'Playable .mp4',
     });
     // 标签顺序里「视频」排在 PPT 后面、文档前面，用户扫一眼就能看到
-    expect(Object.keys(KIND_META)).toEqual(['site', 'slides', 'video', 'docx', 'xlsx']);
+    // 3.24.2：小游戏从「网页」里拆出来，紧跟 site 后面。
+    expect(Object.keys(KIND_META)).toEqual(['site', 'game', 'slides', 'video', 'docx', 'xlsx']);
   });
 
   it('视频标签下正好 8 个模板，id 与预期一致', () => {
