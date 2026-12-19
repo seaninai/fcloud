@@ -1,5 +1,31 @@
 # 更新日志 / Changelog
 
+## 3.28.0 — 2026-12-19
+
+### 中文
+- **Agent 工具提效与验收结构化**：
+  - `exec` 输出上限从 200KB 降为 32KB（按 UTF-16 代理对安全切、双流按比例分预算），超限时完整日志落盘至 `/workspace/.fcloud/logs/cmd-<序号>.log`（已排除出 S3 源码归档），新增 `grep_log` 工具支持按需正则/字面量回查（防路径穿越 + 32MB 读保护）。
+  - FinalCheck 验收回喂提示 `buildFixPrompt` 升级为结构化块（现象 / 同类报错前 3 条去重折叠 / 定位线索 / 按类型工具指引修复动作），并控制总字符预算；同步补齐 `pptx-pitch` 评测题的产品名。
+- **网页与小游戏审美下限升级**：
+  - 沙箱 `/opt/fcloud-game/` 预装 MIT 协议的 **Phaser 3.90 + ZzFX** 合成音效 + 速查卡（更新 `SANDBOX_IMAGE`），并为网页游戏任务追加视觉与手感底线提示（禁单色 `fillRect` 裸方块、活背景标题页、粒子/飘字/震屏/音效）；补齐 4 个小游戏的独立英文版演示页与实机英文封面。
+  - 新增 6 套原创零外网依赖网页设计 Token 预设与 `apply_design` 按需工具（含 `data-report` 报告配色预设）。
+- **安全加固、新能力地基与架构重构**：
+  - 沙箱公网出站 NetworkPolicy 锁死仅放行 `TCP 80 / 443`（DNS 53 保留），内核层封死 SSH/SMTP/RDP/扫库与任意 UDP 滥用。
+  - 落库 `016_domain_auth.sql` 迁移与核心引擎模块：域名强授权校验（DNS TXT / `.well-known`）+ 非破坏性 Web 安全体检引擎、以及参考视频 `ffmpeg` 3×3 分镜拼图与风格单提取引擎。
+  - 将 2007 行 `web/src/workbench/panels.tsx` 拆分为 11 个独立子模块（零行为变更）。
+
+### English
+- **Agent tool efficiency & structured verification feedback**:
+  - Reduced `exec` output cap from 200 KB to 32 KB (surrogate-pair safe, proportional dual-stream budgeting), spilling full output to `/workspace/.fcloud/logs/cmd-<seq>.log` (excluded from S3 source archives), and added `grep_log` for on-demand regex/literal log search with strict path-traversal and 32 MB read guards.
+  - Upgraded FinalCheck `buildFixPrompt` to compact structured blocks (symptom, top-3 deduped errors, location clue, tool-specific fix action) within a strict character budget; fixed `pptx-pitch` eval case product specification.
+- **Higher visual baseline for web & browser games**:
+  - Prebundled MIT **Phaser 3.90 + ZzFX** + cheatsheet in sandbox `/opt/fcloud-game/` (updated `SANDBOX_IMAGE`) with visual/game-juice guidelines for game tasks; shipped standalone English demos & covers for all 4 game templates.
+  - Added 6 zero-CDN design token presets (`apply_design` on-demand tool, including `data-report`).
+- **Security hardening, new core engines & refactor**:
+  - Restricted sandbox public egress NetworkPolicy to `TCP 80 / 443` only (keeping DNS 53), blocking SSH/SMTP/RDP/DB scans and arbitrary UDP at the kernel layer.
+  - Added migration `016_domain_auth.sql` plus core engines for domain-verified passive web security audits and `ffmpeg` 3×3 contact-sheet video style extraction.
+  - Split the 2,007-line `web/src/workbench/panels.tsx` into 11 cohesive sub-modules with zero behavior changes.
+
 ## 3.27.1 — 2026-12-19
 
 ### 中文
