@@ -1692,6 +1692,40 @@ Design rule: **keep the history prefix strictly append-only (protect Prompt Cach
 - **Prevent text leakage in multimodal evals**: the first draft asked Turn 1 to describe Image 1's colour, letting the broken baseline pass 3/3 from text alone. Restricting Turn 1 to a two-character acknowledgement immediately exposed the real `0/3 → 3/3` signal.
 - **Filter before truncating**: slicing a mixed attachment list before filtering for images lets PDFs/DOCX files silently evict earlier images.
 
+## 35. Sandbox egress port allowlisting, rolling-update lease drop fix, and agent tool efficiency (v3.27.1 → v3.28.0)
+
+**What happened**
+1. **Unrestricted sandbox egress ports (security gap)**: `k8s/02-sandbox-netpol.yaml` and Helm `charts/fcloud/templates/sandbox.yaml` blocked private CIDRs and the host IP, but allowed `0.0.0.0/0` on **all ports** — meaning arbitrary code in a sandbox could dial external TCP 22 (SSH brute force), 25/465/587 (SMTP spam), 3389 (RDP), database ports, or arbitrary UDP floods.
+2. **Rolling-update `lease-fresh` retry permanently dropped a live task**: a user submitted a Word task at the exact second `v3.27.0` rolled out. The old worker marked `status = 'running'` with a fresh `heartbeat_at` and exited; RabbitMQ redelivered (`redelivered = true`) to the new worker. Seeing a fresh heartbeat (<90s), the new worker deferred the message to `fcloud.retry` with header `x-retry-reason: lease-fresh` and `ack`ed the original. **30s later, when `fcloud.retry` dead-lettered the message back to `fcloud.tasks`, RabbitMQ reset `redelivered = false`**. Because `lifecycle.ts` only checked `delivery.redelivered`, it fell through to normal `queued`-only claiming, saw `running`, and `ack`ed/dropped the task forever (stuck at `Thinking... 54m`).
+3. **Efficiency & visual gaps exposed by the 13-case eval baseline + OSS survey**:
+   - `EXEC_OUTPUT_CAP = 200_000` chars (~50k tokens) in `worker/src/tools/index.ts` let a single verbose build consume half the context window;
+   - `buildFixPrompt` in `verify/report.ts` concatenated raw natural-language details without deduping repeated console/network errors;
+   - The game prompt forced bare HTML/Canvas, producing `fillRect` block visuals and 949s / 92.7k output tokens on `game-2048`.
+
+**What I changed**
+1. **Kernel-level egress port allowlist (#118)**: restricted public egress in both k8s and Helm NetworkPolicies to `ports: [TCP 80, TCP 443]` (keeping DNS 53), guarded by 12 structural tests keeping both manifests in sync, and patched live k3s without touching the host-IP exclusion.
+2. **Fix `lease-fresh` takeover drop (v3.27.1, #119)**: updated `takeover` in `lifecycle.ts` to `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`, plus 2 regression tests (verifying ordinary non-redelivered duplicates are still skipped).
+3. **Agent tool efficiency & visual baseline (v3.28.0, #121–#124, #128)**:
+   - **`exec` 32 KB head/tail preview + spill-to-disk + `grep_log`**: surrogate-pair-safe truncation, proportional dual-stream budgeting (1,024-char floor each), full output spilled to `/workspace/.fcloud/logs/cmd-<n>.log` (excluded from S3 source archives), and `grep_log` with strict `^cmd-\d+$` validation + 32 MB read cap;
+   - **Structured FinalCheck fix prompt**: unified `VERIFY_CHECK_PRIORITY`, fixed per-item blocks (symptom, top-3 deduped errors, location clue, tool-specific action) within a 2,600-char budget;
+   - **Prebundled MIT Phaser 3.90 + ZzFX + cheatsheet in sandbox `/opt/fcloud-game/`**: build-time MIT license assertion + 27/27 headless Chromium smoke test, plus concise game visual/juice rules;
+   - **6 zero-CDN design token presets (`apply_design` on-demand tool)** and a zero-behavior-change split of the 2,007-line `web/src/workbench/panels.tsx` into 11 sub-modules (#127).
+
+**Result (live `baseline-3.27.0` vs `after-3.28.0`, repeat=1)**
+
+| Case | Before (`v3.27.0`) | After (`v3.28.0`) | Observation |
+|---|---|---|---|
+| `game-2048` | 949s / 9 turns / 20 tools / 184k tok | **854s / 4 turns / 13 tools / 118k tok** | New Phaser sandbox + tool caps: **-56% turns, -35% tools, -36% total tokens** ✅ |
+| `web-landing` | 312s / 7 turns / 114k tok | **219s / 9 turns / 136k tok** | **-30% wall time** ✅ |
+| `pptx-pitch` | 7s (asked clarifying Q) | **331s / 13 turns / 199k tok (delivered 6-slide `.pptx`)** | Specifying product name in case unlocked real 6-slide PPTX + PDF verification ✅ |
+| `docx-from-attachment` | 474s / 13 turns / 277k tok | 562s / 39 turns / 1,177k tok (passed) | Flagged high-turn trial-and-error variance for next trace-level optimization ⚠️ |
+
+**Lessons**
+- **Dead-letter retry queues clear `redelivered`**: a message returning from `fcloud.retry` is a fresh delivery with `redelivered = false`. Lease-deferral retries must carry takeover intent in an explicit AMQP header.
+- **Enforce egress port allowlists in NetworkPolicy**: blocking private CIDRs protects yourself; restricting public egress to `TCP 80/443` stops sandboxes from being abused as a jump host against others.
+- **Never nest single quotes inside `sh -c '...'`**: an embedded single quote silently closed the outer string and stripped double quotes from `grep -q '"fails":0'`, causing a 27/27 passing Chromium smoke test to fail in CI.
+- **Audit LICENSE files before bundling**: verifying licenses up front avoided Remotion (>3-person commercial limits), proprietary UI kits, and GPL/AGPL scanners, keeping the sandbox image strictly MIT-gated at build time.
+
 ---
 
 ## Mapping to standard practice
@@ -1733,3 +1767,4 @@ Design rule: **keep the history prefix strictly append-only (protect Prompt Cach
 | Answer homework in chat and build only on an explicit file request; re-attach the latest images on follow-up (window + count cap) | Contrastive intent rules / multimodal context carry-over (window + cap) / token budgeting |
 | Make the outer safety net (MQ ack timeout) longer than the inner budget (capacity wait + per-task watchdog); a disconnect only stops accepting new messages; a per-task watchdog plus a `heartbeat_at` lease; sandbox names scoped by attempt with uid-preconditioned deletes | Layered deadlines (outer timeout > inner budget) / separating disconnects from failures (disconnect ≠ failure) / lease and heartbeat / per-task watchdog / conditional delete (compare-and-delete) |
 | Keep historical turns as an immutable plain-text anchor and attach up to 8 recent + current images only on the latest turn; design leak-free multimodal evals before/after | Append-only Prompt Cache prefix stability / sliding multimodal window / leak-free before/after evaluation |
+| Restrict sandbox public egress to TCP 80/443, preserve lease-takeover semantics across DLQ retries via custom AMQP headers, spill >32 KB tool logs to disk with `grep_log`, and gate bundled packages on MIT license checks | Least-privilege egress port allowlisting / DLQ header preservation / spill-to-disk tool output + on-demand grep / supply-chain license gate |
