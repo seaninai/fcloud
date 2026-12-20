@@ -1137,7 +1137,7 @@ describe('不引 GPL/AGPL 工具（调研报告 4.7 第 1 条）', () => {
 
   it('web-checks 只导入了 node: 内置模块与本模块', async () => {
     const { readFile } = await import('node:fs/promises');
-    const source = await readFile(new URL('./web-checks.ts', import.meta.url), 'utf8');
+    const source = await readFile(new URL('../../../packages/shared/src/security-audit/web-checks.ts', import.meta.url), 'utf8');
     const imports = [...source.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1] ?? '');
     for (const specifier of imports) {
       expect(specifier.startsWith('node:') || specifier.startsWith('./')).toBe(true);

@@ -28,6 +28,7 @@ import { loadTaskUserProfile } from '../agent/user-profile.js';
 import { attachSlidesPreviewPdf } from './slides-preview.js';
 import { stageUploads, uploadsPromptSection, type StagedUpload } from './stage-uploads.js';
 import { hasTemplatePages, prepareTemplates, runTemplateChecks, TEMPLATE_CHECK_NAME, templatePromptSection, type TemplatePrep } from './template-prep.js';
+import { hasReferenceVideoSheets, prepareReferenceVideos, referenceVideoPromptSection, type ReferenceVideoPrep } from '../video-style/prepare.js';
 import type { TaskUpload } from '../db/mysql.js';
 import { buildZip, findFilesOfKind, listDeliverables, MAX_VERIFY_FILES, MAX_ZIP_BYTES, mergeDocumentReports, unverifiedFilesCheck, ZIP_NAME, type FileViewport } from './deliverables.js';
 import { alreadyHasFixIssues, hasNotesContent, mergeFixIssues, readNotesFromSandbox, writeNotesToSandbox } from '../agent/notes.js';
@@ -1070,7 +1071,12 @@ export function createLifecycle(deps: LifecycleDeps) {
         ? await prepareTemplates({ sandbox, staged, warn: (m) => logger.warn(`任务 ${taskId} ${m}`) })
         : [];
       if (templates.length) await progress.log(`已为 ${templates.length} 个文件生成页面图和格式说明`);
-      const canViewUploads = hasImageUpload(staged) || hasTemplatePages(templates);
+      // 3.29.0：参考视频上传文件 → ffprobe 元数据 + 3×3 带时间戳分镜拼图，开放 view_image 给 agent 看
+      const refVideos: ReferenceVideoPrep[] = staged.length
+        ? await prepareReferenceVideos({ sandbox, staged, warn: (m) => logger.warn(`任务 ${taskId} ${m}`) })
+        : [];
+      if (hasReferenceVideoSheets(refVideos)) await progress.log(`已为 ${refVideos.length} 个参考视频生成 3×3 分镜拼图`);
+      const canViewUploads = hasImageUpload(staged) || hasTemplatePages(templates) || hasReferenceVideoSheets(refVideos);
 
       const history = historyToChatMessages(await deps.db.getHistory(taskId));
       const required = requiredArtifactFor(task.type);
@@ -1079,7 +1085,7 @@ export function createLifecycle(deps: LifecycleDeps) {
         taskType: task.type,
         // issue #114 审查意见：render_video 只给视频任务，其余类型保持 6 个通用工具。
         tools: toolsForTask(task.type, { viewImage: canViewUploads }),
-        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}${takeover && restored ? TAKEOVER_PROMPT_NOTE : !takeover && restored && message.resume ? RESUME_PROMPT_NOTE : ''}`,
+        prompt: `${task.prompt}${uploadsPromptSection(staged)}${templatePromptSection(templates, task.type)}${referenceVideoPromptSection(refVideos)}${takeover && restored ? TAKEOVER_PROMPT_NOTE : !takeover && restored && message.resume ? RESUME_PROMPT_NOTE : ''}`,
         history,
         notes,
         handoff: handoff ?? undefined,

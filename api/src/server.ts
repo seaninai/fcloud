@@ -20,6 +20,7 @@ import type { ApiConfig } from './config.js';
 import type { FetchLike } from '@fcloud/web-tools';
 import { registerConversationTaskRoutes } from './conversations.js';
 import { registerMemoryRoutes } from './memory-routes.js';
+import { registerSecurityAuditRoutes } from './security-audit.js';
 import { registerProgressRoutes } from './progress.js';
 import { registerQueuePositionRoutes } from './queue-position.js';
 import { registerTaskMetricsRoutes } from './task-metrics.js';
@@ -111,6 +112,7 @@ export function buildServer(
     signer: uploadSigner,
   });
   registerMemoryRoutes(app, { mysql, redis });
+  registerSecurityAuditRoutes(app, { mysql, redis });
   registerAdminTaskRoutes(app, { mysql, redis });
   // issue #115：任务的重活记录 + 近 7 天按 kind 汇总
   registerOpsRoutes(app, { mysql, redis });

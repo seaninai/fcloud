@@ -1,11 +1,12 @@
 {
   "name": "@fcloud/shared",
   "license": "Apache-2.0",
-  "version": "3.28.0",
+  "version": "3.29.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./security-audit": "./src/security-audit/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
