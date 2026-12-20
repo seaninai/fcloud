@@ -1692,24 +1692,55 @@ Design rule: **keep the history prefix strictly append-only (protect Prompt Cach
 - **Prevent text leakage in multimodal evals**: the first draft asked Turn 1 to describe Image 1's colour, letting the broken baseline pass 3/3 from text alone. Restricting Turn 1 to a two-character acknowledgement immediately exposed the real `0/3 → 3/3` signal.
 - **Filter before truncating**: slicing a mixed attachment list before filtering for images lets PDFs/DOCX files silently evict earlier images.
 
-## 35. Sandbox egress port allowlisting, rolling-update lease drop fix, and agent tool efficiency (v3.27.1 → v3.28.0)
+## 35. Four real production pitfalls & sandbox egress hardening (v3.26.0 → v3.27.1)
 
-**What happened**
-1. **Unrestricted sandbox egress ports (security gap)**: `k8s/02-sandbox-netpol.yaml` and Helm `charts/fcloud/templates/sandbox.yaml` blocked private CIDRs and the host IP, but allowed `0.0.0.0/0` on **all ports** — meaning arbitrary code in a sandbox could dial external TCP 22 (SSH brute force), 25/465/587 (SMTP spam), 3389 (RDP), database ports, or arbitrary UDP floods.
-2. **Rolling-update `lease-fresh` retry permanently dropped a live task**: a user submitted a Word task at the exact second `v3.27.0` rolled out. The old worker marked `status = 'running'` with a fresh `heartbeat_at` and exited; RabbitMQ redelivered (`redelivered = true`) to the new worker. Seeing a fresh heartbeat (<90s), the new worker deferred the message to `fcloud.retry` with header `x-retry-reason: lease-fresh` and `ack`ed the original. **30s later, when `fcloud.retry` dead-lettered the message back to `fcloud.tasks`, RabbitMQ reset `redelivered = false`**. Because `lifecycle.ts` only checked `delivery.redelivered`, it fell through to normal `queued`-only claiming, saw `running`, and `ack`ed/dropped the task forever (stuck at `Thinking... 54m`).
-3. **Efficiency & visual gaps exposed by the 13-case eval baseline + OSS survey**:
-   - `EXEC_OUTPUT_CAP = 200_000` chars (~50k tokens) in `worker/src/tools/index.ts` let a single verbose build consume half the context window;
-   - `buildFixPrompt` in `verify/report.ts` concatenated raw natural-language details without deduping repeated console/network errors;
-   - The game prompt forced bare HTML/Canvas, producing `fillRect` block visuals and 949s / 92.7k output tokens on `game-2048`.
+Rolling out §31 (task isolation) and §33 (heavy-work token gate) and testing under real concurrency and rolling deployments surfaced four textbook cloud-native / distributed-systems bugs, all reproduced and fixed:
 
-**What I changed**
-1. **Kernel-level egress port allowlist (#118)**: restricted public egress in both k8s and Helm NetworkPolicies to `ports: [TCP 80, TCP 443]` (keeping DNS 53), guarded by 12 structural tests keeping both manifests in sync, and patched live k3s without touching the host-IP exclusion.
-2. **Fix `lease-fresh` takeover drop (v3.27.1, #119)**: updated `takeover` in `lifecycle.ts` to `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`, plus 2 regression tests (verifying ordinary non-redelivered duplicates are still skipped).
-3. **Agent tool efficiency & visual baseline (v3.28.0, #121–#124, #128)**:
-   - **`exec` 32 KB head/tail preview + spill-to-disk + `grep_log`**: surrogate-pair-safe truncation, proportional dual-stream budgeting (1,024-char floor each), full output spilled to `/workspace/.fcloud/logs/cmd-<n>.log` (excluded from S3 source archives), and `grep_log` with strict `^cmd-\d+$` validation + 32 MB read cap;
-   - **Structured FinalCheck fix prompt**: unified `VERIFY_CHECK_PRIORITY`, fixed per-item blocks (symptom, top-3 deduped errors, location clue, tool-specific action) within a 2,600-char budget;
-   - **Prebundled MIT Phaser 3.90 + ZzFX + cheatsheet in sandbox `/opt/fcloud-game/`**: build-time MIT license assertion + 27/27 headless Chromium smoke test, plus concise game visual/juice rules;
-   - **6 zero-CDN design token presets (`apply_design` on-demand tool)** and a zero-behavior-change split of the 2,007-line `web/src/workbench/panels.tsx` into 11 sub-modules (#127).
+1. **Helm `7.2e+06` scientific-notation trap (v3.26.0, #113)**
+   - **Pitfall**: Setting `consumerTimeoutMs: 7200000` in Helm `values.yaml` caused Go templates (which parse numbers as `float64`) to render `{consumer_timeout, 7.2e+06}` into RabbitMQ's `20-fcloud.conf`, crashing RabbitMQ on boot and hanging CI `install` for 12 minutes.
+   - **Fix**: Pipe through `| int64` (`{{ .Values.rabbitmq.consumerTimeoutMs | int64 }}`) and lock with a unit test.
+
+2. **Prepending shell `exec` to `cd ... && ...` broke `render_video` with `exit=127` (v3.26.1 P0 hotfix, #114)**
+   - **Pitfall**: `wrapWithProcessGroup` wrapped heavy commands in `setsid` and prepended the shell keyword `exec`, turning `render_video`'s command into `exec cd /workspace/video && npx remotion render ...`. Because `cd` is a shell builtin rather than an executable, `render_video` failed in 320 ms (`exit=127`), forcing the agent to fall back to raw `exec` (bypassing heavy tokens and burning **818k–1.34M input tokens**). Because we only smoke-tested site tasks after deploy, this wasn't caught until a 3-concurrent video test ran.
+   - **Fix**: Removed the redundant `exec ` (`kill -TERM -<pgid>` already kills the entire process group) and added a `cd ... && ...` regression test. Live video verification after hotfix: `render_video` **2/2 `exit=0`**, all heavy steps acquired tokens (`token_degraded=0`), input tokens dropped 73%–84% (**218k**), and wall time dropped from 705–796s to 575s.
+
+3. **Rolling-update `lease-fresh` retry permanently dropped a live task (v3.27.1, #119)**
+   - **Pitfall**: A user submitted a Word task at the exact second `v3.27.0` rolled out. The old worker wrote `status = 'running'` + fresh `heartbeat_at` and exited; RabbitMQ redelivered (`redelivered = true`) to the new worker. Seeing a fresh heartbeat (<90s), the new worker deferred the message to `fcloud.retry` (`x-retry-reason: lease-fresh`) and `ack`ed the original. **30s later, when `fcloud.retry` dead-lettered back to `fcloud.tasks`, RabbitMQ reset `redelivered = false`**. Because `lifecycle.ts` only checked `delivery.redelivered`, it fell through to normal `queued`-only claiming, saw `running`, and `ack`ed/dropped the task forever (`Thinking... 54m`).
+   - **Fix**: Updated `takeover` to `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`, plus 2 regression tests (confirming ordinary non-redelivered duplicates are still skipped).
+
+4. **Unrestricted sandbox egress ports (security hardening, #118)**
+   - **Pitfall**: Both `k8s/02-sandbox-netpol.yaml` and `charts/fcloud/templates/sandbox.yaml` blocked private CIDRs and the host IP, but allowed `0.0.0.0/0` on **all ports** — enabling outbound SSH (22), SMTP (25/465/587), RDP (3389), DB scans, or arbitrary UDP floods.
+   - **Fix**: Added explicit `ports: [TCP 80, TCP 443]` (keeping DNS 53) to both manifests, guarded by 12 structural sync tests, verified by Helm CI, and patched live k3s without touching the host-IP exclusion.
+
+**Lessons**
+- **Always pipe large Helm integers through `| int64`**: Go templates render >6-digit numbers in scientific notation (`7.2e+06`).
+- **Read wrapper implementations in full, test compound shell commands (`cd &&`), and smoke-test the exact changed task type in prod**.
+- **Dead-letter retry queues clear `redelivered`**: carry lease-takeover intent in an explicit AMQP header.
+- **Enforce egress port allowlists in NetworkPolicy**: blocking private CIDRs protects yourself; locking public egress to `TCP 80/443` prevents abuse against third parties.
+
+---
+
+## 36. Agent evaluation rubric & tool efficiency results (v3.25.0 → v3.28.0)
+
+**Evaluation harness & pass/fail rubric (`scripts/eval`, v3.25.0 #112)**
+Built `scripts/eval/run.mjs` + `compare.mjs` (calling public APIs + `GET /api/tasks/:id/metrics`) so every tool/prompt change is backed by numbers:
+- **Pass/Fail criteria**:
+  1. **Build intent (`mustBuild` / `firstMustBuild`)**: must build when required, and must NOT trigger a task on pure Q&A or Turn-1 acknowledgement;
+  2. **Terminal task status**: build cases must finish in `done` (`failed` / `canceled` / stuck `running` = fail);
+  3. **Deliverable type (`deliverableType`)**: must match expected (`site` / `docx` / `pptx` / `xlsx`);
+  4. **Keywords & verification**: reply/summary must contain expected keywords alongside recorded FinalCheck results.
+- **Tracked metrics**: pass rate, wall time, average turns (`turns`), average tool calls (`toolCalls`), total tokens (`tokensIn + tokensOut`), and auto-continue rate.
+- **3 pitfalls fixed while building the eval**:
+  1. Concurrent `repeat` completion order flaked `run.test.mjs` in CI → `.sort()` result keys;
+  2. `pptx-pitch` omitted the product name, legitimately triggering a clarifying question instead of building → specified a concrete product and unlocked real 6-slide PPTX runs;
+  3. `multi-turn-images-combine` v1 asked Turn 1 to describe colors, leaking the answer via text → changed Turn 1 to reply only "收到", revealing the true `0/3 → 3/3` signal.
+
+**v3.28.0 tool efficiency & visual baseline upgrades (#121–#124, #127, #128)**
+1. **`exec` 32 KB head/tail preview + spill-to-disk + `grep_log` (#121)**: lowered cap from `200_000` to `32_768` chars (surrogate-pair safe, proportional dual-stream budget with 1,024-char floor), spilled full output to `/workspace/.fcloud/logs/cmd-<n>.log` (excluded from S3 source archives), and added `grep_log` (`^cmd-\d+$` traversal guard + 32 MB read cap).
+2. **Structured FinalCheck fix prompt (#122)**: unified `VERIFY_CHECK_PRIORITY`, fixed per-item blocks (symptom, top-3 deduped errors, location clue, tool-specific action) within a 2,600-char budget.
+3. **Prebundled MIT Phaser 3.90 + ZzFX + cheatsheet (#123)**: build-time MIT LICENSE assertion + 27/27 headless Chromium smoke test, plus concise game visual/juice rules (banning bare single-color `fillRect` sprites).
+   - **CI pitfalls fixed**: under non-root `USER 10001`, Chromium needed a writable `/tmp` `HOME` & `--user-data-dir`; and nesting single quotes inside `docker run ... sh -c '... grep -q '"fails":0' ...'` stripped the double quotes, falsely failing a 27/27 passing smoke test.
+4. **6 zero-CDN design token presets (`apply_design`, #124)** and a zero-behavior-change split of the 2,007-line `web/src/workbench/panels.tsx` into 11 sub-modules (#127).
 
 **Result (live `baseline-3.27.0` vs `after-3.28.0`, repeat=1)**
 
@@ -1717,14 +1748,13 @@ Design rule: **keep the history prefix strictly append-only (protect Prompt Cach
 |---|---|---|---|
 | `game-2048` | 949s / 9 turns / 20 tools / 184k tok | **854s / 4 turns / 13 tools / 118k tok** | New Phaser sandbox + tool caps: **-56% turns, -35% tools, -36% total tokens** ✅ |
 | `web-landing` | 312s / 7 turns / 114k tok | **219s / 9 turns / 136k tok** | **-30% wall time** ✅ |
-| `pptx-pitch` | 7s (asked clarifying Q) | **331s / 13 turns / 199k tok (delivered 6-slide `.pptx`)** | Specifying product name in case unlocked real 6-slide PPTX + PDF verification ✅ |
+| `pptx-pitch` | 7s (asked clarifying Q) | **331s / 13 turns / 199k tok (delivered 6-slide `.pptx`)** | Specifying product name unlocked real 6-slide PPTX + PDF verification ✅ |
+| `game-snake` | 266s / 7 turns / 114k tok | 651s / 12 turns / 415k tok | Passed (richer Phaser 3.90 build, slightly more turns) |
 | `docx-from-attachment` | 474s / 13 turns / 277k tok | 562s / 39 turns / 1,177k tok (passed) | Flagged high-turn trial-and-error variance for next trace-level optimization ⚠️ |
 
 **Lessons**
-- **Dead-letter retry queues clear `redelivered`**: a message returning from `fcloud.retry` is a fresh delivery with `redelivered = false`. Lease-deferral retries must carry takeover intent in an explicit AMQP header.
-- **Enforce egress port allowlists in NetworkPolicy**: blocking private CIDRs protects yourself; restricting public egress to `TCP 80/443` stops sandboxes from being abused as a jump host against others.
-- **Never nest single quotes inside `sh -c '...'`**: an embedded single quote silently closed the outer string and stripped double quotes from `grep -q '"fails":0'`, causing a 27/27 passing Chromium smoke test to fail in CI.
-- **Audit LICENSE files before bundling**: verifying licenses up front avoided Remotion (>3-person commercial limits), proprietary UI kits, and GPL/AGPL scanners, keeping the sandbox image strictly MIT-gated at build time.
+- **Unit tests catch logic bugs; live evals catch turn/token regressions**: `repeat=1` already surfaced major wins and variance; use `repeat=3` on key comparisons to reduce noise.
+- **Audit LICENSE files before bundling**: verifying licenses up front avoided Remotion (>3-person commercial limits), proprietary UI kits, and GPL/AGPL scanners, keeping the sandbox strictly MIT-gated at build time.
 
 ---
 
