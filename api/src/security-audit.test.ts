@@ -95,7 +95,7 @@ describe('security-audit API routes', () => {
       domain: 'example.com',
       scheme: 'https' as const,
       findings: [{ id: 'headers/missing-hsts', severity: 'medium' as const, title: '缺少 HSTS', evidence: 'no header', remediation: 'add HSTS' }],
-      checksRun: ['headers', 'cookies', 'cors', 'exposure', 'tls'],
+      checksRun: ['headers', 'cookies', 'cors', 'exposure', 'tls'] as Array<'headers' | 'cookies' | 'cors' | 'exposure' | 'tls'>,
       errors: [],
       requestCount: 5,
     }));
