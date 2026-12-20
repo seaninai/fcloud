@@ -1758,6 +1758,32 @@ Built `scripts/eval/run.mjs` + `compare.mjs` (calling public APIs + `GET /api/ta
 
 ---
 
+## 37. Tool "cognitive tax", reference-video vision wiring & K8s initContainer deploy pitfall (v3.28.0 → v3.29.1)
+
+Live browser testing of v3.28.0 (game tooling) and v3.29.0 (reference-video replication #126 + domain-verified web security audit #125) surfaced four high-signal production lessons:
+
+1. **Forcing a heavy game framework degraded visuals and added bugs (Phaser 3.90 anti-pattern)**
+   - **Symptom**: A live Phaser 3.90 vertical shooter loaded `phaser.min.js` + `zzfx.min.js` cleanly with 0 console errors, yet looked like geometric stick-figures, stalled player bullets near `y≈970` (score stuck at `000000`), clipped its nebula backdrop to a rectangle, and overlapped the HUD — noticeably worse than earlier plain HTML5 Canvas 2D games.
+   - **Root cause**: Plain Canvas 2D is the model's native dialect (radial gradients, `shadowBlur`, Bezier curves, transparent array state). Phaser 3 is designed to orchestrate pre-drawn PNG/sprite-sheet assets; its `Graphics` API is weaker than Canvas 2D for procedural drawing, and its Arcade physics pools carry hidden state-reset traps. Bundling an engine without sprite assets imposed pure "framework cognitive tax".
+   - **Rule**: Good agent tools **reduce cognitive load or supply capabilities the model cannot hand-code** (e.g., stateless 1.2 KB ZzFX audio, CC0 sprite packs, ready-made design tokens) — never force a complex framework over a native API the model already masters.
+
+2. **Uploading a reference `.mp4` left the worker without `view_image`, causing 4m blind coding (v3.29.0, #131)**
+   - **Symptom**: A user uploaded a 42.2 MB reference `.mp4`. The chat agent (which cannot read video) hallucinated "dark sci-fi" into the brief; the worker ran `ffmpeg` into `/tmp/ref` on its own, then wrote `"I can't view images"`, stalled for 4m20s, and blind-coded a mismatched 75s blue video.
+   - **Root cause**: `hasImageUpload()` only matched images, so `view_image` was never attached for video uploads, and `/tmp/ref` is outside `view_image`'s allowed paths.
+   - **Fix**: Added `worker/src/video-style/prepare.ts` to auto-run `ffprobe` + a 3×3 26px-timestamped contact sheet into `/workspace/.fcloud/ref-videos/`, auto-enable `view_image`, inject exact metadata + sheet path into the prompt, and instruct chat never to guess reference video styles.
+   - **Live result**: Re-running the same video, the agent called `view_image` in **838 ms**, identified the exact warm-brown + amber-gold flowing silk aesthetic, self-critiqued and re-baked its own silk background twice via `view_image`, and delivered a dramatic visual jump.
+
+3. **CPU-only 30fps×40s (1,200 frames) rendering + black transition mask hitting 65% blank-frame check (v3.29.1)**
+   - **Symptom**: Matching the reference's 30fps × 40s (1,200 frames) took ~20 min on CPU-only Chromium, and a full-black scene-transition mask landed right on the 65% verification frame (luma 2.5), triggering a costly full re-render.
+   - **Fix**: Added explicit CPU-budget defaults in the reference-video prompt — **default to `24 fps` and `15–25 s` (360–600 frames across 4–6 punchy scenes)** unless the user requests longer/higher fps, and avoid full-black inter-scene masks.
+
+4. **Updating only the main `api` container skipped `initContainer: migrate` and caused live 500s (v3.29.0)**
+   - **Symptom**: After deploying `/security` (#125), live browser testing showed `127.0.0.1` properly rejected with HTTP 400, but listing/creating valid domains returned **HTTP 500**.
+   - **Root cause**: `deployment/api` runs DB migrations in `initContainer: migrate`; running `kubectl set image deployment/api api=...` left `migrate` on the old image without `016_domain_auth.sql`.
+   - **Fix**: Always update both `api` and `migrate` container images together. Immediately after syncing `migrate`, live browser verification of `/security` passed end-to-end (200 list / 400 private-IP reject / 201 DNS TXT token / 200 honest `dns_not_found` / 204 delete).
+
+---
+
 ## Mapping to standard practice
 
 | What I did here | What the industry calls it |

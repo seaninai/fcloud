@@ -58,6 +58,9 @@ describe('video-style/prepare', () => {
     expect(prompt).toContain('1080×1920');
     expect(prompt).toContain('9:16');
     expect(prompt).toContain('以拼图为准');
+    expect(prompt).toContain('24 fps');
+    expect(prompt).toContain('15–25 秒');
+    expect(prompt).toContain('纯黑遮罩');
   });
 
   it('contact sheet 失败时保留元数据并降级，不抛错', async () => {
