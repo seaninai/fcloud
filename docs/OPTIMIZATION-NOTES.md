@@ -1671,6 +1671,40 @@ CLOSED（正常）──致命错误──▶ OPEN（冷却期：新任务原样
 - **评测题要先防「文字漏题」**：第一版用例第 1 轮让模型描述图 1 颜色，结果改前代码丢了图也能靠文字历史蒙混 3/3；把第 1 轮改成只回「收到」后，改前立刻暴露 0/3，改后 3/3，评测才真正测到了想测的能力。
 - **过滤和截断的顺序不能反**：先按总量截断再挑图片，PDF/Word 会把真正的历史图挤出去；先过滤图片再按上限截断，才是真实意图。
 
+## 35. 沙箱端口白名单、滚动更新租约丢单与 Agent 工具提效（3.27.1 → 3.28.0）
+
+**背景与发现的问题**
+1. **沙箱公网出口无端口限制（安全隐患）**：复查 `k8s/02-sandbox-netpol.yaml` 和 Helm `charts/fcloud/templates/sandbox.yaml`，公网出站 `0.0.0.0/0` 只排除了内网段和宿主机 IP，但**没限制端口**——恶意用户可在沙箱内直连外部 TCP 22（SSH 爆破）、25/465/587（垃圾邮件）、3389（RDP）、数据库端口或发起任意 UDP 攻击。
+2. **滚动更新期间 `lease-fresh` 延迟重投丢单卡死（真实线上事故）**：一次 `3.27.0` 滚动发布恰好撞上用户刚提交的 Word 任务。旧 worker 刚写完 `status = 'running'` + `heartbeat_at` 就退出，RabbitMQ 重投给新 worker（`redelivered = true`）。新 worker 查到心跳新鲜（<90s），把消息推迟到 `fcloud.retry`（带头 `x-retry-reason: lease-fresh`）并 `ack` 了原消息；**30 秒后消息死信回主队列时，RabbitMQ 把 `redelivered` 重置为 `false`**！新 worker 只认 `delivery.redelivered` 才走租约接管，看到 `false` 就走普通抢单（只抢 `queued`），撞上 `running` 直接 `ack` 跳过，任务永久卡死在 `running`（前端停在 `Thinking... 54m`）。
+3. **13 题全量 Eval 基线 + 开源调研暴露的效率与审美瓶颈**：
+   - `worker/src/tools/index.ts` 的 `EXEC_OUTPUT_CAP = 200_000` 字符（≈5 万 token），单次构建日志就能吃掉半个上下文窗口；
+   - `verify/report.ts` 的 `buildFixPrompt` 仅拼自然语言 detail，未对重复 console/network 报错去重；
+   - 网页游戏提示词要求「纯裸 HTML」，导致模型默认画 `fillRect` 单色方块，且 `game-2048` 耗时 949s、吐出 9.27 万输出 token。
+
+**怎么改的**
+1. **内核层锁死沙箱公网端口（#118）**：两份 NetworkPolicy 清单同步加 `ports: [TCP 80, TCP 443]`（DNS 53 规则保留），并补 12 条结构断言锁死两份清单端口集合完全一致，CI 真 Helm 校验通过后安全 patch 到线上。
+2. **修复 `lease-fresh` 接管丢单（3.27.1，#119）**：`lifecycle.ts` 将 `takeover` 判定改为 `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`，补 2 条回归单测（同时验证无该头的普通重复投递仍跳过）。
+3. **工具提效与审美下限升级（3.28.0，#121–#124、#128）**：
+   - **`exec` 32KB 头尾预览 + 全量落盘 + `grep_log` 回查**：按 UTF-16 代理对安全截断，双流按比例分预算（各保底 1024 字符），超限全量落盘 `/workspace/.fcloud/logs/cmd-<n>.log`（排除出 S3 源码归档），`grep_log` 严格校验 `^cmd-\d+$` 防路径穿越 + 32MB 读保护；
+   - **FinalCheck 结构化回喂提示**：统一 `VERIFY_CHECK_PRIORITY` 表，每项固定「现象 / 前 3 条去重报错 / 定位线索 / 按类型工具动作」，总预算 2600 字符；
+   - **沙箱预装 MIT Phaser 3.90 + ZzFX + 速查卡**：构建期强制核对 MIT License + 无头 Chromium 27/27 冒烟通过，追加 497 字游戏视觉与手感底线提示；
+   - **6 套原创零外网网页设计 Token + `apply_design` 按需工具**，以及把 2007 行 `web/src/workbench/panels.tsx` 零破坏拆成 11 个独立子模块（#127）。
+
+**改完实测（线上 `baseline-3.27.0` vs `after-3.28.0` 对比，repeat=1）**
+
+| 题目 | 改前（`3.27.0`） | 改后（`3.28.0`） | 观察与结论 |
+|---|---|---|---|
+| `game-2048` | 949s / 9 轮 / 20 工具 / 184k token | **854s / 4 轮 / 13 工具 / 118k token** | 新 Phaser 沙箱 + 工具优化：**轮数 -56%、工具 -35%、总 token -36%** ✅ |
+| `web-landing` | 312s / 7 轮 / 114k token | **219s / 9 轮 / 136k token** | 耗时 **-30%** ✅ |
+| `pptx-pitch` | 7s（反问未建任务） | **331s / 13 轮 / 199k token（交付 6 页真 `.pptx`）** | 题库补明产品名后一次完成 6 页 PPTX + LibreOffice PDF 校验 ✅ |
+| `docx-from-attachment` | 474s / 13 轮 / 277k token | 562s / 39 轮 / 1177k token（通过） | 暴露长文档偶发多轮小步试错，列入下一轮轨迹专项排查 ⚠️ |
+
+**经验**
+- **延迟重试队列会洗掉 `redelivered` 标记**：RabbitMQ 死信回主队列的消息是「新投递」，`redelivered` 必为 `false`。凡是靠延迟队列做租约重试的逻辑，必须靠自定义 header 传递接管语义，不能只信 `redelivered`。
+- **端口白名单必须写死在 NetworkPolicy 内核层**：只挡内网 IP 只能防「打自己」，锁死 `TCP 80/443` 才能防沙箱被当成跳板去打别人。
+- **Shell 单引号块里别嵌单引号**：`docker run ... sh -c '... grep -q '"fails":0' ...'` 里的内嵌单引号会悄悄闭合外层引号把双引号剥掉，导致 27/27 全过的冒烟测试在 CI 里误报失败。
+- **开源引入前必须逐仓库核对 LICENSE 原文**：调研提前避开了 Remotion（>3 人对外自动化需付费）、Aceternity UI（闭源）、semgrep-rules / AGPL / GPL 等授权雷区，最终只把纯 MIT 组件打进镜像并在构建期用脚本硬断言。
+
 | 这里做的事 | 行业里的叫法 |
 |---|---|
 | 先装监控、再优化 | Observability first / USE 方法（Utilization 利用率、Saturation 饱和度、Errors 错误） |
@@ -1708,3 +1742,4 @@ CLOSED（正常）──致命错误──▶ OPEN（冷却期：新任务原样
 | 解题 / 答作业直接回答、只有明确要文件才动手；追问时自动带上最近一条消息里的图片（窗口 + 张数上限） | 意图识别的正反规则 / 多模态上下文的携带策略（窗口 + 上限）/ token 预算 |
 | 外层保底（MQ ack 超时）调到长于内层（容量等待 + 任务时长）、断线只停止领新消息不中止任务、按任务计时的看门狗 + `heartbeat_at` 租约、沙箱名带 attempt 且删除带 uid 前置条件 | 分层截止期限（外层超时必须大于内层预算）/ 断线与失败分离（disconnect ≠ failure）/ 租约与心跳（lease & heartbeat）/ 按粒度设最后期限（per-task watchdog）/ 带前置条件的删除（conditional delete / compare-and-delete） |
 | 历史消息只留纯文本固定锚点保前缀不变、多轮图片（历史+本轮最多 8 张）集中挂在最新消息；评测先防文字漏题再测前后对比 | Prompt Cache 前缀稳定性（append-only prefix）/ 滑动多模态窗口（sliding vision window）/ 无泄漏对照评测（leak-free before/after eval） |
+| 沙箱出站端口白名单（TCP 80/443）、延迟重试用自定义 header 保留租约接管语义、大日志 32KB 头尾预览 + 落盘 `grep_log` 按需回查、构建期开源协议硬断言 | 最小权限出站策略（egress port allowlisting）/ 死信队列语义保真 / 工具输出落盘与按需检索（spill-to-disk + grep）/ 供应链许可证门禁（license gate） |
