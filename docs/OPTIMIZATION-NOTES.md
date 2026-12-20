@@ -1671,39 +1671,70 @@ CLOSED（正常）──致命错误──▶ OPEN（冷却期：新任务原样
 - **评测题要先防「文字漏题」**：第一版用例第 1 轮让模型描述图 1 颜色，结果改前代码丢了图也能靠文字历史蒙混 3/3；把第 1 轮改成只回「收到」后，改前立刻暴露 0/3，改后 3/3，评测才真正测到了想测的能力。
 - **过滤和截断的顺序不能反**：先按总量截断再挑图片，PDF/Word 会把真正的历史图挤出去；先过滤图片再按上限截断，才是真实意图。
 
-## 35. 沙箱端口白名单、滚动更新租约丢单与 Agent 工具提效（3.27.1 → 3.28.0）
+## 35. 四个真实工程暗坑与沙箱安全加固（3.26.0 → 3.27.1）
 
-**背景与发现的问题**
-1. **沙箱公网出口无端口限制（安全隐患）**：复查 `k8s/02-sandbox-netpol.yaml` 和 Helm `charts/fcloud/templates/sandbox.yaml`，公网出站 `0.0.0.0/0` 只排除了内网段和宿主机 IP，但**没限制端口**——恶意用户可在沙箱内直连外部 TCP 22（SSH 爆破）、25/465/587（垃圾邮件）、3389（RDP）、数据库端口或发起任意 UDP 攻击。
-2. **滚动更新期间 `lease-fresh` 延迟重投丢单卡死（真实线上事故）**：一次 `3.27.0` 滚动发布恰好撞上用户刚提交的 Word 任务。旧 worker 刚写完 `status = 'running'` + `heartbeat_at` 就退出，RabbitMQ 重投给新 worker（`redelivered = true`）。新 worker 查到心跳新鲜（<90s），把消息推迟到 `fcloud.retry`（带头 `x-retry-reason: lease-fresh`）并 `ack` 了原消息；**30 秒后消息死信回主队列时，RabbitMQ 把 `redelivered` 重置为 `false`**！新 worker 只认 `delivery.redelivered` 才走租约接管，看到 `false` 就走普通抢单（只抢 `queued`），撞上 `running` 直接 `ack` 跳过，任务永久卡死在 `running`（前端停在 `Thinking... 54m`）。
-3. **13 题全量 Eval 基线 + 开源调研暴露的效率与审美瓶颈**：
-   - `worker/src/tools/index.ts` 的 `EXEC_OUTPUT_CAP = 200_000` 字符（≈5 万 token），单次构建日志就能吃掉半个上下文窗口；
-   - `verify/report.ts` 的 `buildFixPrompt` 仅拼自然语言 detail，未对重复 console/network 报错去重；
-   - 网页游戏提示词要求「纯裸 HTML」，导致模型默认画 `fillRect` 单色方块，且 `game-2048` 耗时 949s、吐出 9.27 万输出 token。
+这一阶段在把 §31（任务隔离）和 §33（重活令牌）推上线、并做真实并发与滚动更新验证时，一连抓出 4 个非常典型的云原生 / 分布式工程暗坑，全部在真实环境复现并修掉：
 
-**怎么改的**
-1. **内核层锁死沙箱公网端口（#118）**：两份 NetworkPolicy 清单同步加 `ports: [TCP 80, TCP 443]`（DNS 53 规则保留），并补 12 条结构断言锁死两份清单端口集合完全一致，CI 真 Helm 校验通过后安全 patch 到线上。
-2. **修复 `lease-fresh` 接管丢单（3.27.1，#119）**：`lifecycle.ts` 将 `takeover` 判定改为 `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`，补 2 条回归单测（同时验证无该头的普通重复投递仍跳过）。
-3. **工具提效与审美下限升级（3.28.0，#121–#124、#128）**：
-   - **`exec` 32KB 头尾预览 + 全量落盘 + `grep_log` 回查**：按 UTF-16 代理对安全截断，双流按比例分预算（各保底 1024 字符），超限全量落盘 `/workspace/.fcloud/logs/cmd-<n>.log`（排除出 S3 源码归档），`grep_log` 严格校验 `^cmd-\d+$` 防路径穿越 + 32MB 读保护；
-   - **FinalCheck 结构化回喂提示**：统一 `VERIFY_CHECK_PRIORITY` 表，每项固定「现象 / 前 3 条去重报错 / 定位线索 / 按类型工具动作」，总预算 2600 字符；
-   - **沙箱预装 MIT Phaser 3.90 + ZzFX + 速查卡**：构建期强制核对 MIT License + 无头 Chromium 27/27 冒烟通过，追加 497 字游戏视觉与手感底线提示；
-   - **6 套原创零外网网页设计 Token + `apply_design` 按需工具**，以及把 2007 行 `web/src/workbench/panels.tsx` 零破坏拆成 11 个独立子模块（#127）。
+1. **Helm `7.2e+06` 科学计数法暗坑（3.26.0，#113）**
+   - **坑**：把 RabbitMQ 消费者超时 `consumerTimeoutMs: 7200000` 放进 Helm `values.yaml`，Go 模板默认按 `float64` 渲染大整数，把配置文件 `20-fcloud.conf` 写成了 `{consumer_timeout, 7.2e+06}`，RabbitMQ 启动直接崩溃，CI 的 `install` 步卡死 12 分钟。
+   - **解法**：模板改成 `{{ .Values.rabbitmq.consumerTimeoutMs | int64 }}` 强制整型输出，并补单测守护。
 
-**改完实测（线上 `baseline-3.27.0` vs `after-3.28.0` 对比，repeat=1）**
+2. **进程组包装误加 `exec` 导致 `render_video` 127 崩溃（3.26.1 线上 P0 热修，#114）**
+   - **坑**：为了按进程组强杀失控重活，用 `wrapWithProcessGroup` 给重活命令包 `setsid`，但函数里顺手在命令前拼了 shell 关键字 `exec`，结果 `render_video` 的真实命令变成了 `exec cd /workspace/video && npx remotion render ...`。`cd` 是 shell 内建命令不是外部可执行文件，直接 320ms 报 `exit=127` 失败！模型被迫退回普通 `exec` 绕开重活令牌手搓渲染，单次输入飙到 **81.8 万–134 万 token**。而且上线时只测了建站、没测视频，直到跑 3 并发视频才第一时间抓出回归。
+   - **解法**：去掉多余的 `exec `（`kill -TERM -<pgid>` 本身就会杀掉整个进程组），在单测里补上复合命令 `cd ... && ...` 回归用例；热修上线后线上真视频实测：`render_video` **2/2 `exit=0`**，全部正常走重活令牌（`token_degraded=0`），输入 token 从 81.8 万–134 万降到 **21.8 万（-73%~-84%）**，耗时 705–796s → 575s。
+
+3. **滚动更新期间 `lease-fresh` 延迟重投丢单卡死（3.27.1，#119）**
+   - **坑**：一次滚动发布恰好撞上用户刚提交的 Word 任务。旧 worker 写完 `status = 'running'` + `heartbeat_at` 后退出，RabbitMQ 重投给新 worker（`redelivered = true`）。新 worker 查到心跳新鲜（<90s），把消息推迟到 `fcloud.retry`（带头 `x-retry-reason: lease-fresh`）并 `ack` 原消息；**30 秒后死信回主队列时，RabbitMQ 把 `redelivered` 重置为 `false`**！新 worker 只认 `delivery.redelivered` 才走租约接管，看到 `false` 就走普通抢单（只抢 `queued`），撞上 `running` 直接 `ack` 跳过，任务永久卡死在 `running`（前端停在 `Thinking... 54m`）。
+   - **解法**：`lifecycle.ts` 将接管判定改为 `delivery.redelivered || delivery.raw?.properties?.headers?.['x-retry-reason'] === 'lease-fresh'`，补 2 条回归单测（同时验证无该头的普通重复投递仍跳过）。
+
+4. **沙箱公网出口无端口白名单（安全加固，#118）**
+   - **坑**：`k8s/02-sandbox-netpol.yaml` 和 Helm `charts/fcloud/templates/sandbox.yaml` 只排除了内网段与宿主机 IP，公网 `0.0.0.0/0` **未限制端口**——恶意代码可在沙箱内直连外部 TCP 22（SSH 爆破）、25/465/587（垃圾邮件）、3389（RDP）、数据库端口或任意 UDP 攻击。
+   - **解法**：两份 NetworkPolicy 同步加 `ports: [TCP 80, TCP 443]`（DNS 53 保留），补 12 条结构断言锁死两份清单完全一致，CI 真 Helm 校验通过后安全 patch 到线上。
+
+**经验**
+- **Helm 超过 6 位的大整数必须加 `| int64`**：Go 模板默认按 `float64` 渲染，配置文件里冒出 `7.2e+06` 很难一眼看出来。
+- **接包装函数前必读完整实现 + 测复合 shell 命令 + 改哪类任务上线必测哪类**：`exec cd &&` 是经典 shell 陷阱，单测如果只测简单命令（`sleep 1`）永远抓不到。
+- **延迟重试队列会洗掉 `redelivered` 标记**：死信回主队列的消息是「新投递」，凡是靠延迟队列做租约重试的逻辑，必须靠自定义 AMQP header 传递接管语义。
+- **沙箱端口白名单必须写死在内核 NetworkPolicy 层**：挡内网 IP 只能防「打自己」，锁死 `TCP 80/443` 才能防被当成跳板去打别人。
+
+---
+
+## 36. Agent 量化评测标准与工具提效实测（3.25.0 → 3.28.0）
+
+**评测体系与判定标准（`scripts/eval`，3.25.0 #112）**
+为了不再靠「人点几下凭感觉」判断优化有没有用，建立了端到端评测脚本 `scripts/eval/run.mjs` 与对比脚本 `compare.mjs`（走真实公开 API + `GET /api/tasks/:id/metrics`）：
+- **Pass / Fail 硬判定标准**：
+  1. **建任务意图（`mustBuild` / `firstMustBuild`）**：该建任务的必须建、纯问答/首轮收图不该建的不能误建；
+  2. **任务终态**：需要建任务时终态必须为 `done`（`failed` / `canceled` / 卡在 `running` 均判 fail）；
+  3. **成品类型（`deliverableType`）**：必须与题目要求一致（`site` / `docx` / `pptx` / `xlsx`）；
+  4. **关键词与验收**：回复/摘要须命中题目约定的核心关键词，且记录 FinalCheck 验收结果。
+- **量化对比指标**：通过率、平均耗时、平均轮数（`turns`）、平均工具调用次数（`toolCalls`）、总 token（`tokensIn + tokensOut`）、自动「继续」触发率。
+- **建评测本身踩过的 3 个坑**：
+  1. 并发 `repeat` 落盘时返回顺序不固定导致单测 CI 偶发红 → 结果键 `.sort()` 固定顺序；
+  2. `pptx-pitch` 原题没写明「推介什么产品」，导致模型正确触发反问而不建任务 → 题库补明具体产品名后立刻正常产出 6 页 PPTX；
+  3. `multi-turn-images-combine` 首版第 1 轮让模型描述颜色造成文字漏题（改前也能蒙混 3/3）→ 改为首轮只回「收到」，立刻暴露真实 `0/3 → 3/3` 信号。
+
+**3.28.0 工具与审美下限优化（#121–#124、#127、#128）**
+基于 13 题基线（12/13 通过）和 615 行开源生态调研，落地 4 项改动：
+1. **`exec` 32KB 头尾预览 + 全量落盘 + `grep_log` 回查（#121）**：输出上限从 `200_000` 降为 `32_768`（UTF-16 代理对安全截断，双流按比例分预算、各保底 1024 字符），超限完整日志落盘 `/workspace/.fcloud/logs/cmd-<n>.log`（排除出 S3 源码归档），`grep_log` 严格校验 `^cmd-\d+$` 防路径穿越 + 32MB 读保护。
+2. **FinalCheck 结构化回喂提示（#122）**：统一 `VERIFY_CHECK_PRIORITY` 表，每项固定「现象 / 前 3 条去重报错 / 定位线索 / 按类型工具动作」，总预算 2600 字符。
+3. **沙箱预装 MIT Phaser 3.90 + ZzFX + 速查卡（#123）**：构建期脚本硬核对 MIT LICENSE 原文（拒绝 GPL/AGPL/CC BY-NC）+ 无头 Chromium 27/27 冒烟通过，追加 497 字游戏视觉与手感底线提示（禁单色 `fillRect` 裸方块）。
+   - **CI 踩坑**：`sandbox-image-check.sh` 以非 root `USER 10001` 跑无头 Chromium 冒烟时，一是要把 `HOME` / `--user-data-dir` 指到可写的 `/tmp`；二是 `docker run ... sh -c '... grep -q '"fails":0' ...'` 的单引号块里嵌了单引号，把双引号剥掉导致 27/27 全过的冒烟测试在 CI 误报失败。改用双引号正则后立即全绿。
+4. **6 套原创零外网网页设计 Token + `apply_design` 按需工具（#124）**，以及将 2007 行 `web/src/workbench/panels.tsx` 零破坏拆成 11 个独立子模块（#127）。
+
+**改完实测（线上 `baseline-3.27.0` vs `after-3.28.0`，repeat=1）**
 
 | 题目 | 改前（`3.27.0`） | 改后（`3.28.0`） | 观察与结论 |
 |---|---|---|---|
 | `game-2048` | 949s / 9 轮 / 20 工具 / 184k token | **854s / 4 轮 / 13 工具 / 118k token** | 新 Phaser 沙箱 + 工具优化：**轮数 -56%、工具 -35%、总 token -36%** ✅ |
 | `web-landing` | 312s / 7 轮 / 114k token | **219s / 9 轮 / 136k token** | 耗时 **-30%** ✅ |
 | `pptx-pitch` | 7s（反问未建任务） | **331s / 13 轮 / 199k token（交付 6 页真 `.pptx`）** | 题库补明产品名后一次完成 6 页 PPTX + LibreOffice PDF 校验 ✅ |
-| `docx-from-attachment` | 474s / 13 轮 / 277k token | 562s / 39 轮 / 1177k token（通过） | 暴露长文档偶发多轮小步试错，列入下一轮轨迹专项排查 ⚠️ |
+| `game-snake` | 266s / 7 轮 / 114k token | 651s / 12 轮 / 415k token | 通过（Phaser 3.90 画面更丰富，轮数略增） |
+| `docx-from-attachment` | 474s / 13 轮 / 277k token | 562s / 39 轮 / 1177k token（通过） | 暴露长文档偶发多轮小步试错，列入下轮轨迹专项排查 ⚠️ |
 
 **经验**
-- **延迟重试队列会洗掉 `redelivered` 标记**：RabbitMQ 死信回主队列的消息是「新投递」，`redelivered` 必为 `false`。凡是靠延迟队列做租约重试的逻辑，必须靠自定义 header 传递接管语义，不能只信 `redelivered`。
-- **端口白名单必须写死在 NetworkPolicy 内核层**：只挡内网 IP 只能防「打自己」，锁死 `TCP 80/443` 才能防沙箱被当成跳板去打别人。
-- **Shell 单引号块里别嵌单引号**：`docker run ... sh -c '... grep -q '"fails":0' ...'` 里的内嵌单引号会悄悄闭合外层引号把双引号剥掉，导致 27/27 全过的冒烟测试在 CI 里误报失败。
-- **开源引入前必须逐仓库核对 LICENSE 原文**：调研提前避开了 Remotion（>3 人对外自动化需付费）、Aceternity UI（闭源）、semgrep-rules / AGPL / GPL 等授权雷区，最终只把纯 MIT 组件打进镜像并在构建期用脚本硬断言。
+- **单测能抓逻辑，真 Eval 才能抓耗时/轮数与回归**：`repeat=1` 已能暴露大方向趋势（如 `game-2048` 轮数腰斩、`docx` 39 轮波动），后续关键对比保持 `repeat=3` 消噪。
+- **开源引入前必须逐仓库核对 LICENSE 原文**：调研提前避开了 Remotion（>3 人对外自动化需付费）、Aceternity UI（闭源）、semgrep-rules / AGPL / GPL 等授权雷区，镜像只收纯 MIT 组件并在构建期硬断言。
 
 | 这里做的事 | 行业里的叫法 |
 |---|---|
