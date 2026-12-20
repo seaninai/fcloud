@@ -123,7 +123,7 @@ export interface ObjectStore {
 // .fcloud/uploads：用户上传的附件（3.7.0），每轮任务从 uploads 桶重新放进沙箱，不进源码归档
 // .fcloud/logs（2026-12）：exec 超长输出的完整日志（可能几十 MB），重试时重跑命令就能再生成，
 //   跨轮带上它只会让 src 归档变肥、恢复变慢；工程笔记（.fcloud/ 下其他文件）仍然进归档。
-const SOURCE_EXCLUDES = ['node_modules', '.git', '.cache', '*.mp4', '*.webm', '*.mov', '.fcloud/uploads', '.fcloud/logs'];
+const SOURCE_EXCLUDES = ['node_modules', '.git', '.cache', '*.mp4', '*.webm', '*.mov', '.fcloud/uploads', '.fcloud/logs', '.fcloud/ref-videos'];
 
 /** 时钟偏差错误（issue #24）：RustFS / MinIO 在客户端时钟偏差过大时回这个，带服务器时间，校正后即可通过。 */
 export function isClockSkewError(e: unknown): boolean {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Conversation, TaskType } from '@fcloud/shared';
-import { LayoutDashboard, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Sun, X } from 'lucide-react';
+import { LayoutDashboard, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, ShieldCheck, Sun, X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, ApiRequestError, type ChatTurnRef } from '../api.js';
 import { anyRunning, markAllFinishedSeen, mergeActivity, readSeen, sessionDot, writeSeen } from './session-dots.js';
@@ -435,6 +435,7 @@ export function Workbench({ email, isAdmin = false, onLogout, onUnauthorized }: 
           >
             <Settings size={16} aria-hidden />
           </button>
+          <Link to="/security" className="icon-btn" aria-label={t('wb.securityAudit')} title={t('wb.securityAudit')}><ShieldCheck size={16} aria-hidden /></Link>
           {isAdmin && (
             <Link to="/admin" className="icon-btn" aria-label={t('wb.admin')} title={t('wb.admin')}><LayoutDashboard size={16} aria-hidden /></Link>
           )}
